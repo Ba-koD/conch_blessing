@@ -782,6 +782,8 @@ def build(samples: int, seed: int) -> str:
     w("Butt, Nancy). The mine carries that one flag when the holder's bombs have it (Nancy Bombs' tenth gives")
     w("one of the other nine at random), so a held synergy rides on one mine in ten. Bobby-Bomb's legs need no")
     w("roll and stay on every mine. Each roll is a single draw, and the two are independent draws of one seed.")
+    w("A holder of Nancy Bombs skips the second roll: every held synergy rides on every mine, plus one of the")
+    w("nine at random from the mine's seed, and the synergy lines' %LANDMINE_SYNERGY% reads 100%.")
     w("")
     rows = []
     hits = sum(1 for _ in range(samples) if rng.random() < dud)

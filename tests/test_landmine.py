@@ -823,15 +823,66 @@ class LandmineTests(unittest.TestCase):
             local slots={}
             for _,roll in ipairs({0,0.099,0.1,0.95,0.9999,1}) do slots[#slots+1]=tostring(T.slotOf(roll)) end
             slots[#slots+1]=tostring(T.slotOf(nil))
-            local before=name(on(0.95))
-            p.items={[CollectibleType.COLLECTIBLE_NANCY_BOMBS]=true}
-            local nancy=name(on(0.95))
-            return table.concat(slots," "), name(on(0.15)), name(on(0.45)), name(on(0.05)), before,
-                nancy~="none" and nancy~="other" and nancy~="TEAR_HOMING", name(T.mineFlags(nil,{bombRoll=0.15}))
+            return table.concat(slots," "), name(on(0.15)), name(on(0.45)), name(on(0.05)), name(on(0.95)),
+                name(T.mineFlags(nil,{bombRoll=0.15}))
         ''')
         # Ten tenths in order; a held synergy rides on its own tenth only, one
-        # not held gives nothing, Nancy Bombs' tenth gives one of the other nine.
-        self.assertEqual(result, ('1 1 2 10 10 nil nil', 'TEAR_BURN', 'TEAR_SCATTER_BOMB', 'none', 'none', True, 'none'))
+        # not held gives nothing, and Nancy Bombs' tenth gives nothing without it.
+        self.assertEqual(result, ('1 1 2 10 10 nil nil', 'TEAR_BURN', 'TEAR_SCATTER_BOMB', 'none', 'none', 'none'))
+
+    def test_nancy_bombs_put_every_held_synergy_on_every_mine(self):
+        result = self.run_lua('''
+            local p=player()
+            p.bombFlags=TearFlags.TEAR_BURN|TearFlags.TEAR_SCATTER_BOMB|TearFlags.TEAR_HOMING|TearFlags.TEAR_EGG
+            p.items={[CollectibleType.COLLECTIBLE_NANCY_BOMBS]=true}
+            local H=T.hasFlag
+            local every=true
+            for _,roll in ipairs({0,0.05,0.45,0.95,0.9999,1}) do
+                local f=T.mineFlags(p,{bombRoll=roll,seed=5})
+                if not (H(f,TearFlags.TEAR_BURN) and H(f,TearFlags.TEAR_SCATTER_BOMB)) then every=false end
+            end
+            local noRoll=T.mineFlags(p,{seed=9})
+            local homing=false
+            for seed=1,40 do if H(T.mineFlags(p,{bombRoll=0.05,seed=seed}),TearFlags.TEAR_HOMING) then homing=true end end
+            local q=player(); q.items={[CollectibleType.COLLECTIBLE_NANCY_BOMBS]=true}
+            local bare=T.mineFlags(q,{bombRoll=0.05,seed=5})
+            return every, H(noRoll,TearFlags.TEAR_BURN), homing, bare~=nil, T.synergyChanceFor(p),
+                T.synergyChanceFor(player())
+        ''')
+        # User decision 2026-11-29: with Nancy Bombs every held bomb synergy rides
+        # on every mine whatever its roll, plus Nancy's own random one (so a
+        # holder with no other bomb item still gets one); Bobby-Bomb's homing
+        # stays the legs' own, never a slot.
+        self.assertEqual(result, (True, True, False, True, 1, 0.1))
+
+    def test_the_synergy_lines_show_100_percent_with_nancy_bombs(self):
+        result = self.run_lua('''
+            local token=ConchBlessing.EIDDynamicTokens.LANDMINE_SYNERGY
+            local p=player()
+            local plain=token()
+            p.items={[CollectibleType.COLLECTIBLE_NANCY_BOMBS]=true}
+            local held=token()
+            ConchBlessing.Locale={formatPercent=function(v) return "F"..v end}
+            local formatted=token(p)
+            ConchBlessing.Locale=nil
+            return plain, held, formatted
+        ''')
+        # The bomb synergy lines read %LANDMINE_SYNERGY%: 10% without Nancy
+        # Bombs, 100% with them, through the locale's percent format.
+        self.assertEqual(result, ('10%', '100%', 'F100'))
+
+    def test_the_bomb_synergy_lines_carry_the_live_chance(self):
+        import re
+        keys = ("bomber_boy", "hot_bombs", "bobs_curse", "sad_bombs", "scatter_bombs", "brimstone_bombs",
+                "ghost_bombs", "sticky_bombs", "butt_bombs")
+        for lang in ("kr", "en", "urimal"):
+            text = (ROOT / "scripts" / "locale" / f"{lang}.lua").read_text(encoding="utf-8")
+            block = text[text.index("        LANDMINE = {"):text.index("        UNDERDOG = {")]
+            for key in keys:
+                line = re.search(r"\n\s+%s = \"([^\"]*)\"" % key, block).group(1)
+                self.assertTrue(line.startswith("%LANDMINE_SYNERGY% "), (lang, key, line))
+            nancy = re.search(r"\n\s+nancy_bombs = \"([^\"]*)\"", block).group(1)
+            self.assertNotIn("%LANDMINE_SYNERGY%", nancy)
 
     def test_no_bomb_flags_means_no_synergy_on_any_tenth(self):
         result = self.run_lua('''

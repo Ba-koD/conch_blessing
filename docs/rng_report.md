@@ -506,12 +506,14 @@ The shares c below are the vanilla pools' (extracted itempools.xml, collectibles
 ## 16. Landmine
 
 Every mine is laid with a seed of its own (the next value of its tear's RNG, else a fresh one).
-Its first `RandomFloat()` makes it a dud (a real bomb) when below dudChance = 0.1 (`scripts/items/collectibles/landmine.lua:134`); its second
+Its first `RandomFloat()` makes it a dud (a real bomb) when below dudChance = 0.1 (`scripts/items/collectibles/landmine.lua:135`); its second
 picks one of the ten bomb synergies besides Bobby-Bomb's, each owning synergyChance = 0.1
-(`scripts/items/collectibles/landmine.lua:133`) of it in order (Bomber Boy, Hot, Bob's Curse, Sad, Scatter, Brimstone, Ghost, Sticky,
+(`scripts/items/collectibles/landmine.lua:134`) of it in order (Bomber Boy, Hot, Bob's Curse, Sad, Scatter, Brimstone, Ghost, Sticky,
 Butt, Nancy). The mine carries that one flag when the holder's bombs have it (Nancy Bombs' tenth gives
 one of the other nine at random), so a held synergy rides on one mine in ten. Bobby-Bomb's legs need no
 roll and stay on every mine. Each roll is a single draw, and the two are independent draws of one seed.
+A holder of Nancy Bombs skips the second roll: every held synergy rides on every mine, plus one of the
+nine at random from the mine's seed, and the synergy lines' %LANDMINE_SYNERGY% reads 100%.
 
 | A mine is | Exact P | Measured |
 |---|---|---|

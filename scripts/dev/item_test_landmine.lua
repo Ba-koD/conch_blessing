@@ -668,17 +668,28 @@ local BOMB_SYNERGIES = {
     { "SAD_BOMBS", "sad_bombs" }, { "SCATTER_BOMBS", "scatter_bombs" }, { "BRIMSTONE_BOMBS", "brimstone_bombs" },
     { "GHOST_BOMBS", "ghost_bombs" }, { "STICKY_BOMBS", "sticky_bombs" }, { "BUTT_BOMBS", "butt_bombs" },
     { "NANCY_BOMBS", "nancy_bombs" }, { "BOBBY_BOMB", "bobby_bomb" },
+    -- Nancy Bombs put every held synergy on every mine (user decision
+    -- 2026-11-29): Hot and Sad Bombs held, the roll on Bomber Boy's tenth.
+    { "NANCY_BOMBS", "nancy_all", extras = { "HOT_BOMBS", "SAD_BOMBS" }, roll = "bomber_boy" },
 }
 local SYNERGY_NAMES = {}
-for _, entry in ipairs(BOMB_SYNERGIES) do SYNERGY_NAMES[#SYNERGY_NAMES + 1] = entry[2] end
+for _, entry in ipairs(BOMB_SYNERGIES) do
+    if not entry.extras then SYNERGY_NAMES[#SYNERGY_NAMES + 1] = entry[2] end
+end
 
-local function bombRound(plan, itemName, key)
+local function bombRound(plan, itemName, key, entry)
     local label = key
     local crawls = key == "bobby_bomb"
     plan.act(function(player, ctx)
         local room = Game():GetRoom()
         ctx.itemId = CollectibleType["COLLECTIBLE_" .. itemName]
         player:AddCollectible(ctx.itemId, 0, false)
+        ctx.extraIds = {}
+        for _, extra in ipairs(entry and entry.extras or {}) do
+            local id = CollectibleType["COLLECTIBLE_" .. extra]
+            ctx.extraIds[#ctx.extraIds + 1] = id
+            player:AddCollectible(id, 0, false)
+        end
         clearMines()
         T().resetEvidence()
         ctx.spot = Vector(room:GetCenterPos().X + 60, room:GetCenterPos().Y)
@@ -712,7 +723,8 @@ local function bombRound(plan, itemName, key)
     plan.act(function(player, ctx)
         ctx.mine = lay(player, ctx.spot)
         -- The mine's roll falls on this item's tenth (Bobby-Bomb needs none).
-        if ctx.mine and T().slotRoll(key) then ctx.mine.bombRoll = T().slotRoll(key) end
+        local rollKey = entry and entry.roll or key
+        if ctx.mine and T().slotRoll(rollKey) then ctx.mine.bombRoll = T().slotRoll(rollKey) end
         -- Bomber Boy: a second mine 75 away, past the mine's own blast but inside its arm's.
         if key == "bomber_boy" then ctx.extra = lay(player, ctx.spot + Vector(75, 0)) end
         ctx.firedBefore = evidence().fired
@@ -817,6 +829,14 @@ local function bombRound(plan, itemName, key)
         end },
         sticky_bombs = { "the enemy was slowed", function(_, ctx) return ctx.statuses.FLAG_SLOW == true, "slow" end },
         butt_bombs = { "the enemy was confused", function(_, ctx) return ctx.statuses.FLAG_CONFUSION == true, "confusion" end },
+        nancy_all = { "Hot and Sad Bombs both rode on a mine whose roll fell on neither", function(_, ctx)
+            local flags = evidence().flags
+            local burn = T().hasFlag(flags, TearFlags.TEAR_BURN)
+            local sad = T().hasFlag(flags, TearFlags.TEAR_SAD_BOMB)
+            return burn and sad and ctx.statuses.FLAG_BURN == true and ctx.tears >= 8,
+                string.format("burn flag=%s sad flag=%s burned=%s tears=%d", tostring(burn), tostring(sad),
+                    tostring(ctx.statuses.FLAG_BURN == true), ctx.tears)
+        end },
         nancy_bombs = { "the mine carried a bomb flag", function()
             local flags = evidence().flags
             local some = flags ~= nil and TearFlags and flags ~= TearFlags.TEAR_NORMAL
@@ -855,6 +875,7 @@ local function bombRound(plan, itemName, key)
         end
         Game():GetRoom():RemoveGridEntity(ctx.rockIndex, 0, false)
         player:RemoveCollectible(ctx.itemId)
+        for _, id in ipairs(ctx.extraIds or {}) do player:RemoveCollectible(id) end
     end)
     plan.wait(5)
 end
@@ -871,10 +892,12 @@ S.add("LANDMINE", "bomb_synergies", { synergies = true, conditions = true }, fun
     end)
     for _, entry in ipairs(BOMB_SYNERGIES) do
         local itemName, key = entry[1], entry[2]
-        plan.require(key .. ": " .. itemName .. " is a collectible", function()
-            return type(CollectibleType["COLLECTIBLE_" .. itemName]) == "number" or nil, itemName
-        end)
-        bombRound(plan, itemName, key)
+        for _, name in ipairs({ itemName, table.unpack(entry.extras or {}) }) do
+            plan.require(key .. ": " .. name .. " is a collectible", function()
+                return type(CollectibleType["COLLECTIBLE_" .. name]) == "number" or nil, name
+            end)
+        end
+        bombRound(plan, itemName, key, entry)
     end
 end, SYNERGY_NAMES)
 

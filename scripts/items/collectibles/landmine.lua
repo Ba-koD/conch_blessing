@@ -792,6 +792,27 @@ local SLOT_KEYS = { "bomber_boy", "hot_bombs", "bobs_curse", "sad_bombs", "scatt
     "ghost_bombs", "sticky_bombs", "butt_bombs", "nancy_bombs" }
 local NANCY = CollectibleType and CollectibleType.COLLECTIBLE_NANCY_BOMBS
 
+-- Whether `player` holds Nancy Bombs, which put every bomb synergy on every
+-- mine (user decision 2026-11-29).
+local function allSynergies(player)
+    return NANCY ~= nil and player ~= nil and type(player.HasCollectible) == "function"
+        and player:HasCollectible(NANCY) == true
+end
+
+-- The chance each held bomb synergy rides on a mine of `player`'s: 1 with
+-- Nancy Bombs, else its tenth.
+local function synergyChanceFor(player)
+    if allSynergies(player) then return 1 end
+    return tonumber(M.data.synergyChance) or 0
+end
+
+local function joinFlags(a, b)
+    if a == nil then return b end
+    if b == nil then return a end
+    local ok, joined = pcall(function() return a | b end)
+    return ok and joined or a
+end
+
 -- Which synergy a roll in [0, 1) falls on: 1 to 10, or nil.
 local function slotOf(roll)
     local width = tonumber(M.data.synergyChance) or 0
@@ -821,9 +842,19 @@ end
 
 -- The bomb synergy a mine of `owner`'s carries, or nil: its slot's flags
 -- when the holder's bombs have that item, Nancy Bombs' slot another of the
--- nine at random.
+-- nine at random. A holder of Nancy Bombs gets every slot on every mine: the
+-- flags of each of the nine their bombs have, and one of the nine at random.
 local function mineFlags(owner, record)
     if not owner then return nil end
+    if allSynergies(owner) then
+        local held, flags = bombFlags(owner), nil
+        if held then
+            for index = 1, #SLOT_FLAGS do flags = joinFlags(flags, slotFlags(index, held)) end
+        end
+        local rng = RNG()
+        rng:SetSeed(math.max(1, tonumber(record.seed) or 1), 41)
+        return joinFlags(flags, slotFlags(rng:RandomInt(#SLOT_FLAGS) + 1, nil))
+    end
     local slot = slotOf(record.bombRoll)
     if not slot then return nil end
     if slot <= #SLOT_FLAGS then
@@ -1404,12 +1435,42 @@ function M.mines()
     return mines
 end
 function M.mineVariant() return mineVariant end
+M.allSynergies = allSynergies
+M.synergyChanceFor = synergyChanceFor
+
+-- The chance shown in the bomb synergies' EID lines (%LANDMINE_SYNERGY%):
+-- 100% while the described player holds Nancy Bombs, else 10%. EID passes no
+-- player: its item reminder's player while Tab is held, else the first living
+-- holder of Landmine, else player 0 (display only).
+ConchBlessing.EIDDynamicTokens = ConchBlessing.EIDDynamicTokens or {}
+ConchBlessing.EIDDynamicTokens.LANDMINE_SYNERGY = function(player)
+    if not player then
+        local tab = type(EID) == "table" and EID.holdTabPlayer or nil
+        player = tab and type(tab.ToPlayer) == "function" and tab:ToPlayer() or nil
+    end
+    if not player and ID and ID > 0 then
+        for i = 0, Game():GetNumPlayers() - 1 do
+            local candidate = Isaac.GetPlayer(i)
+            if candidate and isActingPlayer(candidate) and candidate:HasCollectible(ID) then
+                player = candidate
+                break
+            end
+        end
+    end
+    player = player or Isaac.GetPlayer(0)
+    local percent = string.format("%g", synergyChanceFor(player) * 100)
+    local Locale = ConchBlessing.Locale
+    if Locale and type(Locale.formatPercent) == "function" then return Locale.formatPercent(percent) end
+    return percent .. "%"
+end
 
 M._test = {
     rolls = rolls,
     slotOf = slotOf,
     mineFlags = mineFlags,
     slotFlags = slotFlags,
+    allSynergies = allSynergies,
+    synergyChanceFor = synergyChanceFor,
     slotRoll = function(key)
         for i, name in ipairs(SLOT_KEYS) do
             if name == key then return (i - 0.5) * M.data.synergyChance end
