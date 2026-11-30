@@ -51,8 +51,9 @@ function update(p)
     frame=frame+1
 end
 loaded=true
+roomSave={}
 ConchBlessing={SaveManager={IsLoaded=function() return loaded end,
-    GetNoRerollPickupSave=function(p) return p.save end}}
+    GetNoRerollPickupSave=function(p) return p.save end, GetRoomSave=function() return roomSave end}}
 -- Seeds whose roll is under / over a chance.
 function seedUnder(chance, from)
     for seed=from or 1,1000000 do if M.roll(seed)<chance then return seed end end
@@ -337,6 +338,29 @@ class GiveawayTests(unittest.TestCase):
             update(q)
             return p.Price..","..q.Price''')
         self.assertEqual(out, '-1000,15')
+
+
+    def test_a_seed_laid_again_rolls_anew(self):
+        # The Restock machine lays a slot's new pickup with the same seed every
+        # time; each new pickup is judged with how many came before on that seed.
+        out = self.run_lua('''
+            player(1)
+            local seed, values, frees = 4242, {}, 0
+            for i = 1, 40 do
+                local p = pickup(15, seed)   -- a new pickup each time: new save
+                update(p)
+                values[M._test.rolled(p)] = true
+                if p.Price == FREE then frees = frees + 1 end
+            end
+            local distinct = 0
+            for _ in pairs(values) do distinct = distinct + 1 end
+            return distinct..","..roomSave.giveawaySeeds[tostring(seed)]..","..tostring(frees > 0 and frees < 40)''')
+        self.assertEqual(out, '40,40,true')
+
+    def test_the_first_judgment_of_a_seed_is_its_plain_roll(self):
+        out = self.run_lua('''
+            return tostring(M.roll(77) == M.roll(77, 0)) .. "," .. tostring(M.roll(77, 1) ~= M.roll(77, 0))''')
+        self.assertEqual(out, 'true,true')
 
 
 if __name__ == '__main__':

@@ -101,14 +101,25 @@ LABEL = [
 ]
 
 
+# A near-black ring one pixel round every letter, so the tinted letters read on
+# any floor (the user found the plain red hard to see on some floors,
+# 2026-11-30); the code's tint multiplies it and it stays dark.
+LABEL_RIM = (12, 8, 8, 255)
+
+
 def label():
     width = len(LABEL[0])
     assert len(LABEL) == 16 and all(len(row) == width for row in LABEL), "label rows must be 16 x %d" % width
-    image = Image.new("RGBA", (width, 16))
-    for y, row in enumerate(LABEL):
-        for x, ch in enumerate(row):
-            if ch == "W":
-                image.putpixel((x, y), (255, 255, 255, 255))
+    letters = {(x + 1, y) for y, row in enumerate(LABEL) for x, ch in enumerate(row) if ch == "W"}
+    image = Image.new("RGBA", (width + 2, 16))
+    for x, y in letters:
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                at = (x + dx, y + dy)
+                if at not in letters and 0 <= at[0] < width + 2 and 0 <= at[1] < 16:
+                    image.putpixel(at, LABEL_RIM)
+    for at in letters:
+        image.putpixel(at, (255, 255, 255, 255))
     return image
 
 

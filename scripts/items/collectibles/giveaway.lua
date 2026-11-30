@@ -48,7 +48,9 @@ M.data = {
     label = "FREE!",
     labelAnm2 = "gfx/items/shop/conch_giveaway_free.anm2",
     labelY = 12,            -- the price tag's middle below the pickup, as the engine draws it
-    labelColor = { 180 / 255, 0, 0 }, -- the engine's sale price red (NumbersRed)
+    -- A sale-price red a little brighter than the engine's (180, 0, 0), over the
+    -- picture's dark rim, so it reads on dark floors too.
+    labelColor = { 235 / 255, 45 / 255, 45 / 255 },
 }
 
 local function isActingPlayer(player)
@@ -80,11 +82,15 @@ local function chanceFor(copies)
 end
 M.chanceFor = chanceFor
 
--- A pickup's own roll in [0, 1), from its seed alone. The seed is mixed first:
--- the engine's RNG returns a small first value for a small seed, and a plain
--- seed fraction would follow the seed's low bits.
-local function roll(seed)
-    local h = (math.floor(tonumber(seed) or 0) ~ M.data.salt) & 0xffffffff
+-- A pickup's own roll in [0, 1), from its seed and how many pickups of this
+-- room were judged with that same seed before it (`earlier`, 0 for the first).
+-- The count matters because the shop's Restock machine lays each slot's new
+-- pickup with the same seed every time (measured 2026-11-30: three uses gave
+-- three different items on one seed), and a new item must roll anew. The seed
+-- is mixed first: the engine's RNG returns a small first value for a small
+-- seed, and a plain seed fraction would follow the seed's low bits.
+local function roll(seed, earlier)
+    local h = (math.floor(tonumber(seed) or 0) ~ M.data.salt ~ ((earlier or 0) * 0x9e3779b9)) & 0xffffffff
     h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
     h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
     h = h ~ (h >> 16)
@@ -96,7 +102,7 @@ M.roll = roll
 -- away (pointer -> the seed last marked judged; a reroll keeps the giveaway)
 -- and the ones whose price tag is hidden (pointer -> { ref, color }). All go
 -- on every new room, game start and exit; a removed pickup's go with it.
-local visit = { seen = {}, free = {}, hidden = {} }
+local visit = { seen = {}, free = {}, hidden = {}, rolled = {} }
 
 -- The engine's price tag of a pickup, or nil without REPENTOGON's accessor.
 local function priceSprite(pickup)
@@ -138,7 +144,7 @@ end
 
 function M.reset()
     for hash in pairs(visit.hidden) do showPrice(hash) end
-    visit.seen, visit.free, visit.hidden = {}, {}, {}
+    visit.seen, visit.free, visit.hidden, visit.rolled = {}, {}, {}, {}
 end
 
 -- The pickup's own judged mark, kept for the floor in its no-reroll save (a
@@ -157,17 +163,34 @@ local function onSale(pickup)
     return price ~= 0 and price ~= FREE and pickup.AutoUpdatePrice == true
 end
 
+-- How many pickups of this room were judged with each seed, kept in the
+-- room's own save for the floor (keys are strings for the save file). nil
+-- when the save is not loaded.
+local function seedCounts()
+    local SaveManager = ConchBlessing.SaveManager
+    if not (SaveManager and SaveManager.IsLoaded and SaveManager.IsLoaded()) then return nil end
+    local ok, save = pcall(SaveManager.GetRoomSave)
+    if not (ok and type(save) == "table") then return nil end
+    save.giveawaySeeds = save.giveawaySeeds or {}
+    return save.giveawaySeeds
+end
+
 -- The first look at a pickup this visit: judge it unless it was judged before.
 local function look(pickup, hash, seed)
     visit.seen[hash] = seed
-    local save = judgedSave(pickup)
-    if not save then
+    local save, counts = judgedSave(pickup), seedCounts()
+    if not (save and counts) then
         visit.seen[hash] = nil -- the save is not ready: look again next update
         return
     end
     if save.giveaway then return end
+    local key = tostring(seed)
+    local earlier = counts[key] or 0
+    counts[key] = earlier + 1
     save.giveaway = true
-    if roll(seed) < chanceFor(M.copiesHeld()) then visit.free[hash] = seed end
+    local value = roll(seed, earlier)
+    visit.rolled[hash] = value
+    if value < chanceFor(M.copiesHeld()) then visit.free[hash] = seed end
 end
 
 -- Whether a given-away pickup is gone from sale: bought (an emptied pedestal or
@@ -179,8 +202,10 @@ end
 
 -- MC_POST_PICKUP_UPDATE: judge a pickup on sale the first time it is seen with
 -- a living holder, and write FREE over the engine's price on a given-away one.
+local calls = {} -- dev-only
 function M.onPickupUpdate(_, pickup)
     local hash = GetPtrHash(pickup)
+    calls[hash] = (calls[hash] or 0) + 1 -- dev-only
     if M.copiesHeld() <= 0 then
         if visit.hidden[hash] then showPrice(hash, pickup) end
         return
@@ -214,7 +239,7 @@ end
 function M.onEntityRemove(_, entity)
     if entity.Type ~= EntityType.ENTITY_PICKUP then return end
     local hash = GetPtrHash(entity)
-    visit.seen[hash], visit.free[hash], visit.hidden[hash] = nil, nil, nil
+    visit.seen[hash], visit.free[hash], visit.hidden[hash], visit.rolled[hash] = nil, nil, nil, nil
 end
 
 -- Whether a pickup is given away now (the label, benches).
@@ -315,6 +340,14 @@ M._test = {
     chanceFor = chanceFor,
     resetHeld = function() held.frame, held.copies = -1, 0 end,
     visit = function() return visit end,
+    -- The roll a pickup was judged with this visit, or nil.
+    rolled = function(pickup) return visit.rolled[GetPtrHash(pickup)] end,
+    -- What the item knows about a pickup: seen seed, given-away seed, judged mark.
+    inspect = function(pickup)
+        local hash = GetPtrHash(pickup)
+        local save = judgedSave(pickup)
+        return visit.seen[hash], visit.free[hash], save and save.giveaway, calls[hash] or 0, M.copiesHeld()
+    end,
     evidence = function() return evidence end,
     resetEvidence = function()
         evidence.renders, evidence.drawn, evidence.pictures, evidence.price, evidence.noFont = 0, 0, 0, nil, 0

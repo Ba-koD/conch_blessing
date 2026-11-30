@@ -821,8 +821,10 @@ def build(samples: int, seed: int) -> str:
     w(f"given away (free until the room is left) when its own roll is below freeChance = {free:g} ({free_cite})")
     w("times the copies every living player holds together, at most 1. The roll is the pickup's seed mixed with")
     w(f"salt = {salt_line[0][1]} ({salt_cite}) through the same 32-bit finaliser as Conch Pearl's seed mix, then")
-    w("divided by 2^32, so the same item always rolls the same. The model below runs that exact expression over")
-    w("random 32-bit seeds (as the engine hands out) and over small sequential ones.")
+    w("divided by 2^32, so the same item always rolls the same. A pickup laid with a seed the room already judged")
+    w("(the shop's Restock machine lays each slot with the same seed every time) also mixes in how many came before")
+    w("on that seed (times 0x9e3779b9), so it rolls anew; the first judgment of a seed is the plain roll modelled")
+    w("below over random 32-bit seeds (as the engine hands out) and over small sequential ones.")
     w("")
     rows = []
     random_seeds = [rng.getrandbits(32) for _ in range(samples)]

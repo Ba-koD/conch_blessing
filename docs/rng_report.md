@@ -523,11 +523,13 @@ nine at random from the mine's seed, and the synergy lines' %LANDMINE_SYNERGY% r
 ## 17. Giveaway
 
 A pickup for sale is judged once, the first time it is on sale while a living player holds Giveaway: it is
-given away (free until the room is left) when its own roll is below freeChance = 0.2 (`scripts/items/collectibles/giveaway.lua:30`)
+given away (free until the room is left) when its own roll is below freeChance = 0.2 (`scripts/items/collectibles/giveaway.lua:46`)
 times the copies every living player holds together, at most 1. The roll is the pickup's seed mixed with
-salt = 0x6a09e667 (`scripts/items/collectibles/giveaway.lua:31`) through the same 32-bit finaliser as Conch Pearl's seed mix, then
-divided by 2^32, so the same item always rolls the same. The model below runs that exact expression over
-random 32-bit seeds (as the engine hands out) and over small sequential ones.
+salt = 0x6a09e667 (`scripts/items/collectibles/giveaway.lua:47`) through the same 32-bit finaliser as Conch Pearl's seed mix, then
+divided by 2^32, so the same item always rolls the same. A pickup laid with a seed the room already judged
+(the shop's Restock machine lays each slot with the same seed every time) also mixes in how many came before
+on that seed (times 0x9e3779b9), so it rolls anew; the first judgment of a seed is the plain roll modelled
+below over random 32-bit seeds (as the engine hands out) and over small sequential ones.
 
 | Copies held | Exact P (free) | Measured, random seeds | Measured, seeds 1.. |
 |---|---|---|---|

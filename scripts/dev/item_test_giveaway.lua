@@ -68,6 +68,14 @@ local function hiddenTags(list)
     return hidden
 end
 
+-- The roll a pickup was judged with this visit (the item counts earlier
+-- judgments of the same seed), else its seed's first roll.
+local function rollOf(p)
+    local value = T().rolled(p)
+    if value then return value end
+    return T().roll(p.InitSeed)
+end
+
 local function removeAll(list)
     for _, pickup in ipairs(list or {}) do
         if pickup and pickup:Exists() then pickup:Remove() end
@@ -81,7 +89,7 @@ local function pricesMatch(list, copies, engine)
     local chance = math.min(1, CHANCE * copies)
     local wrong, free, rows = 0, 0, {}
     for _, pickup in ipairs(list) do
-        local want = (copies > 0 and T().roll(pickup.InitSeed) < chance) and FREE or engine
+        local want = (copies > 0 and rollOf(pickup) < chance) and FREE or engine
         if pickup.Price == FREE then free = free + 1 end
         if pickup.Price ~= want then
             wrong = wrong + 1
@@ -401,7 +409,7 @@ S.add("GIVEAWAY", "reroll", { conditions = true }, function(plan, id)
         for i, p in ipairs(ctx.fixtures) do
             if not ctx.before[i].free then
                 total = total + 1
-                local want = T().roll(p.InitSeed) < CHANCE
+                local want = rollOf(p) < CHANCE
                 if p.Price == FREE then free = free + 1 end
                 if want ~= (p.Price == FREE) then bad = bad + 1 end
             end
@@ -486,34 +494,35 @@ S.add("GIVEAWAY", "reroll_d20", { conditions = true }, function(plan, id)
     plan.act(function(player) removeAll(pricedPickups()); give(player, id, 0) end)
 end)
 
--- The shop's Restock machine, measured and checked (2026-11-30): what it does
--- to the items left on sale and to an emptied slot (the same pickups with new
--- seeds, or new pickups), and that the rule holds: a given-away item stays
--- given away, anything new or rerolled that was not is judged by its seed.
-S.add("GIVEAWAY", "restock_machine", { conditions = true }, function(plan, id)
-    requireModule(plan)
-    plan.act(function(player)
-        give(player, id, 1)
-        player:AddCoins(99)
-    end)
-    enterRoom(plan, "goto s.shop", "ROOM_SHOP", "shop")
-    buy(plan, "an item that empties a slot", function()
-        return pricedPickups(function(p) return p.Price > 0 or p.Price == FREE end)[1]
-    end)
+-- The shop's Restock machine, measured and checked (2026-11-30; widened at the
+-- user's request): three real shops with two copies of Giveaway, one item
+-- bought in each to empty a slot, then the machine used three times in a row.
+-- Each use records what was on sale before (and what was given away) and after
+-- (untouched, the same pickup with a new seed, or new pickups), and checks the
+-- rule: what the machine lays is new and is given away only by its own roll,
+-- and a pickup it left untouched keeps its answer. The machine lays each slot
+-- with the same seed every time, so a seed laid again must roll anew.
+local function snapshotSale()
+    local out = {}
+    for _, p in ipairs(pricedPickups()) do
+        out[GetPtrHash(p)] = { seed = p.InitSeed, item = p.Variant .. "." .. p.SubType, free = p.Price == FREE }
+    end
+    return out
+end
+
+local function useMachine(plan, label)
     plan.act(function(player, ctx)
-        ctx.before = {}
-        for _, p in ipairs(pricedPickups()) do
-            ctx.before[GetPtrHash(p)] = { seed = p.InitSeed, item = p.Variant .. "." .. p.SubType, free = p.Price == FREE }
+        ctx.before = snapshotSale()
+        ctx.feed, ctx.changedAt = 0, nil
+        if not (ctx.machine and ctx.machine:Exists()) then
+            local variant = SlotVariant and SlotVariant.SHOP_RESTOCK_MACHINE or 10
+            ctx.machine = Isaac.Spawn(EntityType.ENTITY_SLOT, variant, 0,
+                Game():GetRoom():GetCenterPos() + Vector(0, 100), Vector.Zero, nil)
         end
-        local variant = SlotVariant and SlotVariant.SHOP_RESTOCK_MACHINE or 10
-        ctx.machine = Isaac.Spawn(EntityType.ENTITY_SLOT, variant, 0,
-            Game():GetRoom():GetCenterPos() + Vector(0, 100), Vector.Zero, nil)
-        ctx.coins0 = player:GetNumCoins()
     end)
     plan.wait(5)
     -- Keep feeding the machine (stepping off and on again) until something on
     -- sale changes: a pickup with a new seed or a new pickup.
-    plan.act(function(_, ctx) ctx.feed = 0 end)
     plan.waitUntil(function(player, ctx)
         ctx.feed = ctx.feed + 1
         for _, p in ipairs(pricedPickups()) do
@@ -530,43 +539,82 @@ S.add("GIVEAWAY", "restock_machine", { conditions = true }, function(plan, id)
         end
         if player:GetNumCoins() < 10 then player:AddCoins(20) end
         return false, string.format("coins %d, %d updates", player:GetNumCoins(), ctx.feed)
-    end, 900, "the Restock machine changes what is on sale")
+    end, 900, label .. ": the machine changes what is on sale")
     plan.act(function(player) player.Position = Game():GetRoom():GetCenterPos() + Vector(0, -60) end)
-    plan.wait(30)
+    plan.wait(40)
     plan.act(function(_, ctx)
-        ctx.after, ctx.kept, ctx.reseeded, ctx.new = {}, 0, 0, 0
-        for _, p in ipairs(pricedPickups()) do
-            local hash = GetPtrHash(p)
-            local was = ctx.before[hash]
-            local row = { pickup = p, was = was }
-            ctx.after[#ctx.after + 1] = row
-            if not was then ctx.new = ctx.new + 1
-            elseif was.seed == p.InitSeed then ctx.kept = ctx.kept + 1
-            else ctx.reseeded = ctx.reseeded + 1 end
+        local nBefore, freeBefore = 0, 0
+        for _, was in pairs(ctx.before) do
+            nBefore = nBefore + 1
+            if was.free then freeBefore = freeBefore + 1 end
         end
-    end)
-    plan.note("what the machine did", function(player, ctx)
-        local n = 0
-        for _ in pairs(ctx.before) do n = n + 1 end
-        return string.format("changed after %s updates; %d on sale before, %d after: %d untouched, %d same pickup"
-            .. " with a new seed, %d new pickups", tostring(ctx.changedAt), n, #ctx.after, ctx.kept, ctx.reseeded, ctx.new)
-    end)
-    plan.check("after the machine: given-away items stay free, the rest follow their own roll", function(_, ctx)
-        local bad, rows = 0, {}
-        for _, row in ipairs(ctx.after) do
-            local p, was = row.pickup, row.was
+        local kept, reseeded, new, freeAfter, bad, wrong, laid = 0, 0, 0, 0, 0, {}, {}
+        for _, p in ipairs(pricedPickups()) do
+            local was = ctx.before[GetPtrHash(p)]
+            local free = p.Price == FREE
+            if free then freeAfter = freeAfter + 1 end
+            laid[#laid + 1] = string.format("%d.%d seed %d roll %.2f%s", p.Variant, p.SubType, p.InitSeed,
+                rollOf(p), free and " free" or "")
+            local key = tostring(p.InitSeed)
+            ctx.seedRolls[key] = ctx.seedRolls[key] or {}
+            table.insert(ctx.seedRolls[key], rollOf(p))
             local want
-            if was and was.free then want = true                       -- given away: stays given away
-            elseif was and was.seed == p.InitSeed then want = false    -- judged before, untouched
-            else want = T().roll(p.InitSeed) < CHANCE end              -- new or rerolled: its own roll
-            if want ~= (p.Price == FREE) then
+            if not was then new = new + 1; want = rollOf(p) < CHANCE * 2
+            elseif was.seed == p.InitSeed then kept = kept + 1; want = was.free
+            elseif was.free then reseeded = reseeded + 1; want = true
+            else reseeded = reseeded + 1; want = rollOf(p) < CHANCE * 2 end
+            if want ~= free then
                 bad = bad + 1
-                rows[#rows + 1] = string.format("%d.%d price %d", p.Variant, p.SubType, p.Price)
+                wrong[#wrong + 1] = string.format("%d.%d price %d", p.Variant, p.SubType, p.Price)
             end
         end
-        if ctx.reseeded + ctx.new == 0 then return nil, "the machine changed nothing on sale" end
-        return bad == 0, string.format("%d items (%d rerolled, %d new), %d against the rule%s", #ctx.after,
-            ctx.reseeded, ctx.new, bad, #rows > 0 and (" [" .. table.concat(rows, "; ") .. "]") or "")
+        ctx.uses, ctx.bad, ctx.laid = ctx.uses + 1, ctx.bad + bad, ctx.laid + new + reseeded
+        ctx.freeReplaced = ctx.freeReplaced + freeBefore
+        ctx.rows[#ctx.rows + 1] = string.format("%s: after %d updates, %d on sale (%d free) -> %d untouched, %d same pickup"
+            .. " new seed, %d new (%d free) [%s]%s", label, ctx.changedAt or -1, nBefore, freeBefore, kept, reseeded, new,
+            freeAfter, table.concat(laid, ", "), bad > 0 and (" AGAINST THE RULE [" .. table.concat(wrong, "; ") .. "]") or "")
+    end)
+end
+
+S.add("GIVEAWAY", "restock_machine", { conditions = true }, function(plan, id)
+    requireModule(plan)
+    plan.act(function(player, ctx)
+        give(player, id, 2)
+        player:AddCoins(99)
+        ctx.rows, ctx.uses, ctx.bad, ctx.laid, ctx.freeReplaced, ctx.seedRolls = {}, 0, 0, 0, 0, {}
+    end)
+    for shop = 1, 3 do
+        enterRoom(plan, "goto s.shop", "ROOM_SHOP", "shop " .. shop)
+        plan.act(function(_, ctx) ctx.machine = nil end)
+        buy(plan, "shop " .. shop .. ": an item that empties a slot", function(player)
+            player:AddCoins(99)
+            return pricedPickups(function(p) return p.Variant == PickupVariant.PICKUP_COLLECTIBLE end)[1]
+                or pricedPickups()[1]
+        end)
+        for use = 1, 3 do useMachine(plan, string.format("shop %d use %d", shop, use)) end
+    end
+    plan.note("what the machine did each time", function(_, ctx) return table.concat(ctx.rows, " | ") end)
+    plan.check("everything the machine laid is given away only by its own roll", function(_, ctx)
+        if ctx.laid == 0 then return nil, "the machine changed nothing on sale" end
+        return ctx.bad == 0, string.format("%d uses, %d pickups laid, %d free items replaced, %d against the rule",
+            ctx.uses, ctx.laid, ctx.freeReplaced, ctx.bad)
+    end)
+    -- The machine lays a slot with the same seed every time; each new pickup on
+    -- it must still roll anew.
+    plan.check("a seed the machine lays again is rolled anew each time", function(_, ctx)
+        local repeated, same = 0, 0
+        for _, rolls in pairs(ctx.seedRolls) do
+            if #rolls >= 2 then
+                repeated = repeated + 1
+                local seen = {}
+                for _, value in ipairs(rolls) do
+                    if seen[value] then same = same + 1 end
+                    seen[value] = true
+                end
+            end
+        end
+        if repeated == 0 then return nil, "no seed was laid twice" end
+        return same == 0, string.format("%d seeds laid more than once, %d repeated rolls", repeated, same)
     end)
     plan.act(function(player, ctx)
         if ctx.machine and ctx.machine:Exists() then ctx.machine:Remove() end
@@ -601,7 +649,7 @@ S.add("GIVEAWAY", "restock", { conditions = true }, function(plan, id)
     plan.check("a refill is judged by its own new seed", function(_, ctx)
         local bad = 0
         for _, p in ipairs(ctx.refills) do
-            if (T().roll(p.InitSeed) < CHANCE) ~= (p.Price == FREE) then bad = bad + 1 end
+            if (rollOf(p) < CHANCE) ~= (p.Price == FREE) then bad = bad + 1 end
         end
         return #ctx.refills > 0 and bad == 0, string.format("%d refills, %d against their roll", #ctx.refills, bad)
     end)
@@ -621,6 +669,172 @@ S.add("GIVEAWAY", "restock", { conditions = true }, function(plan, id)
         return #ctx.refills > 0 and bad == 0, table.concat(rows, ", ")
     end)
     plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_RESTOCK) end)
+end)
+
+-- Restock refills of every kind (user report 2026-11-30: some refills did not
+-- work; the user asked for tests as varied as possible). Four real shops with
+-- Restock held and two copies of Giveaway: every slot is bought twice in turn
+-- (what was there, then what filled its place), and each time the pickup that
+-- fills the slot is recorded (the same pickup or a new one, its seed, its kind,
+-- whether the purchase callback ran) and checked against the rule: a refill is
+-- a new item, given away only by its own roll, whatever was bought there.
+local function onSaleAt(position)
+    for _, p in ipairs(pricedPickups()) do
+        if p.Position:Distance(position) < 12 then return p end
+    end
+end
+
+local purchases = { on = false, list = {} }
+if ModCallbacks and ModCallbacks.MC_POST_PICKUP_SHOP_PURCHASE then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_PICKUP_SHOP_PURCHASE, function(_, pickup)
+        if purchases.on then purchases.list[#purchases.list + 1] = GetPtrHash(pickup) end
+    end)
+end
+
+-- Buy what is on sale at a slot if the player can (a full player cannot take
+-- a heart): the pickup is gone, emptied, or turned into another item.
+local function tryBuy(plan, label, slotOf)
+    plan.act(function(player, ctx)
+        player:AddCoins(99)
+        player:AddKeys(5)
+        if player:GetHearts() > 1 then player:AddHearts(1 - player:GetHearts()) end
+        local slot = slotOf(ctx)
+        local p = slot and onSaleAt(slot)
+        ctx.was = p and { pickup = p, hash = GetPtrHash(p), seed = p.InitSeed, variant = p.Variant, subtype = p.SubType,
+            free = p.Price == FREE, price = p.Price, slot = slot } or nil
+        ctx.tries, purchases.list, purchases.on = 0, {}, true
+    end)
+    plan.waitUntil(function(player, ctx)
+        local was = ctx.was
+        if not was then return true end
+        ctx.tries = ctx.tries + 1
+        local p = was.pickup
+        local taken = not p:Exists() or (p.Variant == PickupVariant.PICKUP_COLLECTIBLE and p.SubType == 0)
+            or p.InitSeed ~= was.seed or p.Variant ~= was.variant or p.SubType ~= was.subtype
+        if taken then was.taken = true; return true end
+        if ctx.tries > 90 then was.taken = false; return true end
+        player.Position = p.Position
+        return false
+    end, 100, label)
+    plan.waitUntil(function(player)
+        return not (player.QueuedItem and player.QueuedItem.Item), "item held up"
+    end, 120, label .. ": hold-up ends")
+    plan.act(function(player, ctx)
+        player.Position = Game():GetRoom():GetCenterPos() + Vector(0, 140)
+        ctx.refillWait = 0
+    end)
+    -- A refill may come a while after the purchase: wait for one (or 150 updates).
+    plan.waitUntil(function(_, ctx)
+        if not (ctx.was and ctx.was.taken) then return true end
+        ctx.refillWait = ctx.refillWait + 1
+        local p = onSaleAt(ctx.was.slot)
+        return (p ~= nil and ctx.refillWait >= 3) or ctx.refillWait >= 150
+    end, 160, label .. ": refill")
+    plan.act(function(_, ctx)
+        purchases.on = false
+        local was = ctx.was
+        if not was then return end
+        local kind = string.format("%d.%d%s", was.variant, was.subtype, was.free and "(free)" or "")
+        if not was.taken then
+            ctx.rows[#ctx.rows + 1] = kind .. " not bought"
+            return
+        end
+        local bought = false
+        for _, hash in ipairs(purchases.list) do if hash == was.hash then bought = true end end
+        local p = onSaleAt(was.slot)
+        if not p then
+            ctx.rows[#ctx.rows + 1] = kind .. " -> nothing on sale"
+            return
+        end
+        ctx.refills = ctx.refills + 1
+        local free, want = p.Price == FREE, rollOf(p) < CHANCE * G().copiesHeld()
+        if free ~= want then ctx.bad = ctx.bad + 1 end
+        if was.free and free then ctx.freeAfterFree = ctx.freeAfterFree + 1 end
+        if p.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then ctx.consumables = ctx.consumables + 1 end
+        ctx.rows[#ctx.rows + 1] = string.format("%s -> %d.%d %s pickup, %s seed, price %d, after %d updates, purchase"
+            .. " %s%s", kind, p.Variant, p.SubType, GetPtrHash(p) == was.hash and "same" or "new",
+            p.InitSeed == was.seed and "same" or "new", p.Price, ctx.refillWait, bought and "seen" or "unseen",
+            free ~= want and " AGAINST ITS ROLL" or "")
+    end)
+end
+
+S.add("GIVEAWAY", "restock_kinds", { conditions = true }, function(plan, id)
+    requireModule(plan)
+    plan.act(function(player, ctx)
+        give(player, id, 2)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_RESTOCK, 0, false)
+        player:AddMaxHearts(12 - player:GetMaxHearts())
+        ctx.rows, ctx.bad, ctx.refills, ctx.freeAfterFree, ctx.consumables = {}, 0, 0, 0, 0
+    end)
+    for shop = 1, 4 do
+        enterRoom(plan, "goto s.shop", "ROOM_SHOP", "shop " .. shop)
+        plan.act(function(_, ctx)
+            ctx.slots = {}
+            for _, p in ipairs(pricedPickups()) do ctx.slots[#ctx.slots + 1] = p.Position end
+            ctx.rows[#ctx.rows + 1] = string.format("[shop %d: %d slots]", shop, #ctx.slots)
+        end)
+        for round = 1, 8 do
+            tryBuy(plan, string.format("shop %d purchase %d", shop, round), function(ctx)
+                if #ctx.slots == 0 then return nil end
+                return ctx.slots[(round - 1) % #ctx.slots + 1]
+            end)
+        end
+    end
+    plan.note("what each purchase left in its place", function(_, ctx) return table.concat(ctx.rows, " | ") end)
+    plan.check("every refill is given away only by its own roll", function(_, ctx)
+        return ctx.refills > 0 and ctx.bad == 0, string.format("%d refills (%d consumables), %d against their roll, %d"
+            .. " free after a free item", ctx.refills, ctx.consumables, ctx.bad, ctx.freeAfterFree)
+    end)
+    plan.act(function(player)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_RESTOCK)
+        give(player, id, 0)
+    end)
+end)
+
+-- D100 over a real shop (collectibles and consumables at once). D100 also
+-- rerolls what the player holds (measured 2026-11-30: Giveaway itself was
+-- rerolled away), so afterwards nothing is given away; with Giveaway given
+-- back in the same visit, what was given away is given away again and what
+-- was not follows its new seed, whatever kind it became.
+S.add("GIVEAWAY", "reroll_d100", { conditions = true }, function(plan, id)
+    requireModule(plan)
+    plan.act(function(player) give(player, id, 2) end)
+    enterRoom(plan, "goto s.shop", "ROOM_SHOP", "shop")
+    plan.act(function(_, ctx)
+        ctx.before = {}
+        for _, p in ipairs(pricedPickups()) do
+            ctx.before[GetPtrHash(p)] = { seed = p.InitSeed, kind = p.Variant .. "." .. p.SubType, free = p.Price == FREE }
+        end
+    end)
+    plan.act(function(player) player:UseActiveItem(CollectibleType.COLLECTIBLE_D100, UseFlag.USE_NOANIM, -1) end)
+    plan.wait(6)
+    plan.check("D100 rerolled Giveaway away too, and then nothing is given away", function(player)
+        local free = 0
+        for _, p in ipairs(pricedPickups()) do if p.Price == FREE then free = free + 1 end end
+        return player:GetCollectibleNum(id) == 0 and free == 0,
+            string.format("Giveaway held %d, %d items free", player:GetCollectibleNum(id), free)
+    end)
+    plan.act(function(player) give(player, id, 2) end)
+    plan.wait(4)
+    plan.check("given back: the given-away stay free, the rest follow their new seeds", function(_, ctx)
+        local rows, bad, n = {}, 0, 0
+        for _, p in ipairs(pricedPickups()) do
+            n = n + 1
+            local was = ctx.before[GetPtrHash(p)]
+            local want
+            if was and was.free then want = true
+            elseif was and was.seed == p.InitSeed then want = false
+            else want = rollOf(p) < 2 * CHANCE end
+            local free = p.Price == FREE
+            if free ~= want then bad = bad + 1 end
+            rows[#rows + 1] = string.format("%s%s -> %d.%d %s, %s%s", was and was.kind or "new",
+                was and was.free and "(free)" or "", p.Variant, p.SubType,
+                was and (was.seed == p.InitSeed and "same seed" or "new seed") or "new pickup",
+                free and "free" or ("price " .. p.Price), free ~= want and " AGAINST THE RULE" or "")
+        end
+        return n > 0 and bad == 0, string.format("%d items, %d against the rule: %s", n, bad, table.concat(rows, " | "))
+    end)
+    plan.act(function(player) give(player, id, 0) end)
 end)
 
 -- A real devil room with five copies: every deal is given away, taking one
