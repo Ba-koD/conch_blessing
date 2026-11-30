@@ -782,6 +782,15 @@ return {
             },
         },
 
+        GIVEAWAY = {
+            name = "Giveaway",
+            description = "Just claim it for now",
+            eid = {
+                "Items for sale have a 20% chance to be given away for free",
+                "#Leaving the room ends the giveaway",
+            },
+        },
+
         -- Familiars
         TIME_MONEY = {
             name = "Time = Money",

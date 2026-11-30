@@ -55,4 +55,5 @@ return {
     { key = "AGING_CURVE" },
     { key = "CEREAL" },
     { key = "RAINMAKERS_ROSE" },
+    { key = "GIVEAWAY" },
 }

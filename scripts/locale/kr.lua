@@ -768,6 +768,15 @@ return {
             },
         },
 
+        GIVEAWAY = {
+            name = "무료 배포",
+            description = "일단 받아두자",
+            eid = {
+                "20% 확률로 거래 품목이 무료 배포 됩니다",
+                "#방을 나가면 무료 배포가 사라집니다",
+            },
+        },
+
         -- Familiars
         TIME_MONEY = {
             name = "시간 = 돈",

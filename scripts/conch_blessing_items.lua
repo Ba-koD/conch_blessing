@@ -1210,6 +1210,37 @@ ConchBlessing.ItemData = {
         },
     },
 
+    GIVEAWAY = {
+        -- 무료 배포 (user design 2026-11-30): Steam Sale's positive answer, after
+        -- a store's weekly free games. Each pickup for sale (shop items and
+        -- devil deals) is given away free with chance 20% per copy, judged once
+        -- by its own seed; a reroll keeps the giveaway, and it ends when the
+        -- room is left.
+        type = "passive",
+        id = Isaac.GetItemIdByName("Giveaway"),
+        stackable = true, -- every copy adds 20% to the chance...
+        stackCap = 5,     -- ...which reaches 100% at five
+        stackShared = true, -- every living player's copies count together
+        gfx = "giveaway.png",
+        tags = "summonable",
+        pool = { RoomType.ROOM_SHOP }, -- Steam Sale's pool
+        quality = 3,
+        hidden = false,
+        shopprice = 15,
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_STEAM_SALE, type = "collectible" },
+        flag = "positive",
+        script = "scripts/items/collectibles/giveaway",
+        callbacks = {
+            postPickupUpdate = "giveaway.onPickupUpdate",
+            postPickupRender = "giveaway.onPickupRender",
+            postEntityRemove = "giveaway.onEntityRemove",
+            postNewRoom = "giveaway.reset",
+            postGameStarted = "giveaway.reset",
+            preGameExit = "giveaway.reset",
+        },
+    },
+
     -- The twelve zodiac items (십이지) close the collectible group in their own
     -- order, 자 … 해, followed by the familiars and trinkets.
     RAT = {

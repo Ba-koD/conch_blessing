@@ -768,6 +768,15 @@ return {
             },
         },
 
+        GIVEAWAY = {
+            name = "거저 나눔",
+            description = "일단 받아 두자",
+            eid = {
+                "2할 확률로 사고파는 물건을 거저 나눠 줍니다",
+                "#방을 나가면 거저 나눔이 사라집니다",
+            },
+        },
+
         -- Familiars
         TIME_MONEY = {
             name = "시간 = 돈",

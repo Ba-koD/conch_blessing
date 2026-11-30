@@ -11,6 +11,7 @@ EXCEPTIONS={
  'gfx/effects/conch_upgrade_pixel.png':'1px drawing primitive, tint/scale supplied by renderer',
  'gfx/effects/conch_upgrade_spotlight.png':'light falloff, not a physical object',
  'gfx/font/Kkubulim_0.png':'font atlas; preserve text readability',
+ 'gfx/items/shop/conch_giveaway_free.png':'price-tag lettering (FREE!), like the engine price font; preserve text readability',
  'gfx/effects/conch_ox.png':'retired sheet; runtime conch_ox.anm2 uses directions/equipped sleep',
  'gfx/effects/conch_ox_sleep.png':'retired sheet; runtime uses conch_ox_sleep_equipped',
  'gfx/items/collectibles/tmp.png':'unused template',
@@ -31,6 +32,7 @@ PENDING={
  'gfx/ui/conch_cereal_ui.png':'3D model not built yet (Cereal bowl and HUD marks, added 2026-11-24)',
  'gfx/effects/conch_jangseung_rope.png':'3D model not built yet (Jangseung 금줄, added 2026-11-15)',
  'gfx/items/collectibles/rainmakers_rose.png':'3D model not built yet (Rose of the Rainmaker, added 2026-11-27)',
+ 'gfx/items/collectibles/giveaway.png':'3D model not built yet (Giveaway, added 2026-11-30)',
 }
 
 

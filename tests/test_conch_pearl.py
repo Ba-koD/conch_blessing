@@ -368,7 +368,10 @@ class ConchPearlTests(unittest.TestCase):
         per = number('scripts/items/collectibles/rat.lua', 'fakesPerCopy')
         self.assertEqual(cap('RAT'), int((slots - 1) / per), 'one player and the rest fakes')
         self.assertIn('stackShared = true', caps['RAT'], "every holder's fakes share the slots")
-        self.assertEqual(sorted(caps), ['CONCH_PEARL', 'RAT', 'TIGER'], 'audit a new cap against its module')
+        free = number('scripts/items/collectibles/giveaway.lua', 'freeChance')
+        self.assertEqual(cap('GIVEAWAY'), math.ceil(round(1 / free, 9)))
+        self.assertIn('stackShared = true', caps['GIVEAWAY'], "every living player's copies count together")
+        self.assertEqual(sorted(caps), ['CONCH_PEARL', 'GIVEAWAY', 'RAT', 'TIGER'], 'audit a new cap against its module')
 
     def test_sequential_small_seeds_still_convert_at_ten_percent(self):
         # In game the bench's seeds 7919*i+13 (up to ~3.2M) converted 25% before the

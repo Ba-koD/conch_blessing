@@ -210,6 +210,11 @@
     "detail": "gfx/items/collectibles/floor_af3d.png"
   },
   {
+    "source": "gfx/items/collectibles/giveaway.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Giveaway, added 2026-11-30)"
+  },
+  {
     "source": "gfx/items/collectibles/goat.png",
     "status": "modelled",
     "detail": "gfx/items/collectibles/goat_af3d.png"
@@ -428,6 +433,11 @@
     "source": "gfx/items/pick ups/pickup_uruz.png",
     "status": "modelled",
     "detail": "gfx/items/pick ups/pickup_uruz_af3d.png"
+  },
+  {
+    "source": "gfx/items/shop/conch_giveaway_free.png",
+    "status": "preserved",
+    "detail": "price-tag lettering (FREE!), like the engine price font; preserve text readability"
   },
   {
     "source": "gfx/items/trinkets/a_minus.png",

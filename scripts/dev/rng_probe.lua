@@ -488,6 +488,28 @@ function probe.landmine(samples)
         table.concat(parts, "/")))
 end
 
+-- --------------------------------------------------------------- giveaway
+-- The shipped per-pickup roll over engine seeds: the share of pickups given
+-- away with 1-6 copies held (rng_report.py section 17).
+function probe.giveaway(samples)
+    header("Giveaway (each pickup for sale is given away by its own seed, 20% per copy)")
+    local module = ConchBlessing.giveaway
+    local t = module and module._test
+    if not t or not t.roll or not t.chanceFor then out("SKIPPED (module not loaded)") return end
+    local rng = RNG()
+    local seed = Random()
+    if seed == 0 then seed = 1 end
+    rng:SetSeed(seed, 35)
+    for copies = 1, 6 do
+        local chance, free = t.chanceFor(copies), 0
+        for _ = 1, samples do
+            if t.roll(rng:Next()) < chance then free = free + 1 end
+        end
+        out(string.format("  %d cop%s: configured=%6.2f%%  measured=%7.3f%%", copies, copies == 1 and "y  " or "ies",
+            chance * 100, free / samples * 100))
+    end
+end
+
 -- --------------------------------------------------------------- underdog
 -- The shipped weighted draw over a stand-in pool whose quality 0-1 share is p:
 -- item 1 is quality 0, item 2 quality 3.
@@ -634,6 +656,7 @@ function probe.run(params)
     probe.tiger(samples)
     probe.underdog(samples)
     probe.landmine(samples)
+    probe.giveaway(samples)
     probe.injectableDeath()
     out("")
     out("cb test rng: done")

@@ -520,3 +520,21 @@ nine at random from the mine's seed, and the synergy lines' %LANDMINE_SYNERGY% r
 | a dud | **10%** | 10.001% |
 | on a given synergy's tenth | **10%** each | 10.0%/10.0%/10.0%/10.1%/9.9%/10.0%/10.1%/9.9%/10.0%/9.8% |
 
+## 17. Giveaway
+
+A pickup for sale is judged once, the first time it is on sale while a living player holds Giveaway: it is
+given away (free until the room is left) when its own roll is below freeChance = 0.2 (`scripts/items/collectibles/giveaway.lua:30`)
+times the copies every living player holds together, at most 1. The roll is the pickup's seed mixed with
+salt = 0x6a09e667 (`scripts/items/collectibles/giveaway.lua:31`) through the same 32-bit finaliser as Conch Pearl's seed mix, then
+divided by 2^32, so the same item always rolls the same. The model below runs that exact expression over
+random 32-bit seeds (as the engine hands out) and over small sequential ones.
+
+| Copies held | Exact P (free) | Measured, random seeds | Measured, seeds 1.. |
+|---|---|---|---|
+| 1 | **20%** | 20.023% | 20.003% |
+| 2 | **40%** | 40.095% | 40.059% |
+| 3 | **60%** | 60.150% | 59.954% |
+| 4 | **80%** | 80.037% | 80.037% |
+| 5 | **100%** | 100.000% | 100.000% |
+| 6 | **100%** | 100.000% | 100.000% |
+

@@ -47,6 +47,7 @@ SRC = {
     "tiger": "scripts/items/collectibles/tiger.lua",
     "underdog": "scripts/items/collectibles/underdog.lua",
     "landmine": "scripts/items/collectibles/landmine.lua",
+    "giveaway": "scripts/items/collectibles/giveaway.lua",
 }
 
 _cache: dict[str, list[str]] = {}
@@ -796,6 +797,42 @@ def build(samples: int, seed: int) -> str:
     rows.append(["on a given synergy's tenth", f"**{flags:.0%}** each",
                  "/".join(f"{c / samples:.1%}" for c in counts)])
     w("\n".join(table(["A mine is", "Exact P", "Measured"], rows)))
+    w("")
+
+    # 17 -------------------------------------------------------------------------
+    free, free_cite = const("giveaway", "freeChance")
+    salt_line = [(i + 1, m.group(1)) for i, ln in enumerate(lines("giveaway"))
+                 if (m := re.match(r"^\s*salt\s*=\s*(0x[0-9a-fA-F]+)\s*,", ln))]
+    if not salt_line:
+        sys.exit("ERROR: constant 'salt' not found in " + SRC["giveaway"])
+    salt = int(salt_line[0][1], 16)
+    salt_cite = f"`{SRC['giveaway']}:{salt_line[0][0]}`"
+
+    def giveaway_roll(seed: int) -> float:
+        h = (seed ^ salt) & 0xFFFFFFFF
+        h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF
+        h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF
+        h ^= h >> 16
+        return h / 4294967296
+
+    w("## 17. Giveaway")
+    w("")
+    w("A pickup for sale is judged once, the first time it is on sale while a living player holds Giveaway: it is")
+    w(f"given away (free until the room is left) when its own roll is below freeChance = {free:g} ({free_cite})")
+    w("times the copies every living player holds together, at most 1. The roll is the pickup's seed mixed with")
+    w(f"salt = {salt_line[0][1]} ({salt_cite}) through the same 32-bit finaliser as Conch Pearl's seed mix, then")
+    w("divided by 2^32, so the same item always rolls the same. The model below runs that exact expression over")
+    w("random 32-bit seeds (as the engine hands out) and over small sequential ones.")
+    w("")
+    rows = []
+    random_seeds = [rng.getrandbits(32) for _ in range(samples)]
+    small_seeds = range(1, samples + 1)
+    for n in (1, 2, 3, 4, 5, 6):
+        chance = min(1.0, free * n)
+        a = sum(1 for x in random_seeds if giveaway_roll(x) < chance) / samples
+        b = sum(1 for x in small_seeds if giveaway_roll(x) < chance) / samples
+        rows.append([str(n), f"**{chance:.0%}**", f"{a:.3%}", f"{b:.3%}"])
+    w("\n".join(table(["Copies held", "Exact P (free)", "Measured, random seeds", "Measured, seeds 1.."], rows)))
     w("")
 
     return "\n".join(md) + "\n"
