@@ -14,6 +14,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- 1/2 x 1/2 ^ milk.
 local S = require("scripts.dev.item_scenarios")
 local H = require("scripts.dev.item_test_support")
+local View = require("scripts.lib.conch_answer_view")
 local C = {}
 
 local function M() return ConchBlessing.cereal end
@@ -318,68 +319,158 @@ S.add("CEREAL", "milk", { conditions = true }, function(plan, id)
     end)
 end)
 
+-- Whether the treasure pool lists every one of `ids` (an ordinary room makes
+-- the treasure room's items, user decision 2026-12-01), read from the engine.
+local function inTreasurePool(ids)
+    local pool = Game():GetItemPool()
+    local listed = {}
+    for _, entry in ipairs(pool:GetCollectiblesFromPool(ItemPoolType.POOL_TREASURE) or {}) do listed[entry.itemID] = true end
+    for _, id in ipairs(ids) do
+        if not listed[id] then return false, "treasure pool lacks " .. id end
+    end
+    return true, "listed"
+end
+
 -- The bowl makes a passive for milk by its quality (user decision 2026-11-25:
--- one for quality 0-2, two for 3-4). With one milk Brimstone (1, 1, 8,
--- quality 4) is refused with nothing spent; with three it is made, held up and
--- taken for two, and The Compass (2, 1, quality 1) for the last one.
+-- one for quality 0-2, two for 3-4), in the start room from the treasure
+-- room's pool. With one milk Magic Mushroom (1, 2, quality 4) is refused with
+-- nothing spent; with three it is made, held up and taken for two, and Number
+-- One (6, quality 0-2) for the last one.
 S.add("CEREAL", "craft", { conditions = true }, function(plan, id)
-    local compass = CollectibleType.COLLECTIBLE_COMPASS
+    local mushroom, numberOne = CollectibleType.COLLECTIBLE_MAGIC_MUSHROOM, CollectibleType.COLLECTIBLE_NUMBER_ONE
     requireModule(plan)
     cleanup(plan)
     holdCereal(plan, id)
     observeUses(plan, id)
-    plan.require("Brimstone is quality 3-4 and The Compass 0-2 and makeable", function()
+    plan.require("Magic Mushroom is quality 3-4 and Number One 0-2, both makeable", function()
         local config = Isaac.GetItemConfig()
-        local b, c = config:GetCollectible(brimstone()), config:GetCollectible(compass)
-        local ok = b and c and b.Quality >= 3 and c.Quality <= 2 and c:IsAvailable()
-        return ok or nil, string.format("Brimstone quality %s, The Compass quality %s available %s",
-            tostring(b and b.Quality), tostring(c and c.Quality), tostring(c and c:IsAvailable()))
+        local m, o = config:GetCollectible(mushroom), config:GetCollectible(numberOne)
+        local ok = m and o and m.Quality >= 3 and o.Quality <= 2 and m:IsAvailable() and o:IsAvailable()
+        return ok or nil, string.format("Magic Mushroom quality %s, Number One quality %s",
+            tostring(m and m.Quality), tostring(o and o.Quality))
     end)
-    plan.act(function() M().addMilk(1); M().addDigit(1, 3); M().addDigit(8, 1); M().addDigit(2, 1); M().addDigit(4, 1) end)
+    plan.require("the treasure pool lists both", function()
+        local ok, detail = inTreasurePool({ mushroom, numberOne })
+        return ok or nil, detail
+    end)
+    plan.act(function() M().addMilk(1); M().addDigit(1, 1); M().addDigit(2, 1); M().addDigit(6, 1); M().addDigit(4, 1) end)
     use(plan, id)
     plan.require("the bowl is open", function(player) return M().picking(player) or nil, "closed" end)
-    plan.require("1, 1, 8 go in", function(player) return M()._test.type(player, { 1, 1, 8 }) or nil, "refused" end)
+    plan.require("1, 2 go in", function(player) return M()._test.type(player, { 1, 2 }) or nil, "refused" end)
     plan.note("the line above the bowl", function()
-        local line, enough = M()._test.resultLine({ 1, 1, 8 })
+        local line, enough = M()._test.resultLine({ 1, 2 })
         return tostring(line) .. " enough=" .. tostring(enough)
     end)
-    plan.check("the line names Brimstone's quality and two milk, red with one milk", function()
-        local line, enough = M()._test.resultLine({ 1, 1, 8 })
-        local quality = tostring(Isaac.GetItemConfig():GetCollectible(brimstone()).Quality)
-        local ok = type(line) == "string" and line:find("118", 1, true) ~= nil and line:find(quality, 4, true) ~= nil
-            and line:find("2", 4, true) ~= nil and enough == false
+    plan.check("the line names Magic Mushroom's quality and two milk, red with one milk", function()
+        local line, enough = M()._test.resultLine({ 1, 2 })
+        local quality = tostring(Isaac.GetItemConfig():GetCollectible(mushroom).Quality)
+        local ok = type(line) == "string" and line:find("12", 1, true) ~= nil and line:find(quality, 3, true) ~= nil
+            and enough == false
         return ok, tostring(line) .. " enough=" .. tostring(enough)
     end)
     press(plan, "ACTION_ITEM")
-    plan.check("with one milk Brimstone is refused, nothing spent and the bowl stays open", function(player)
+    plan.check("with one milk Magic Mushroom is refused, nothing spent and the bowl stays open", function(player)
         local toast = M()._test.toast(player)
-        return M().picking(player) and M().milk() == 1 and M().count(1) == 3 and M().count(8) == 1
-            and player:GetCollectibleNum(brimstone(), true) == 0 and player:IsItemQueueEmpty() and toast ~= nil,
+        return M().picking(player) and M().milk() == 1 and M().count(1) == 1 and M().count(2) == 1
+            and player:GetCollectibleNum(mushroom, true) == 0 and player:IsItemQueueEmpty() and toast ~= nil,
             stock() .. " toast " .. tostring(toast)
     end)
     press(plan, "ACTION_DROP")
     plan.act(function() M().addMilk(2) end)
     use(plan, id)
     plan.require("the bowl is open again", function(player) return M().picking(player) or nil, "closed" end)
-    plan.require("1, 1, 8 go in again", function(player) return M()._test.type(player, { 1, 1, 8 }) or nil, "refused" end)
+    plan.require("1, 2 go in again", function(player) return M()._test.type(player, { 1, 2 }) or nil, "refused" end)
     press(plan, "ACTION_ITEM")
     plan.waitUntil(function(player)
-        return player:GetCollectibleNum(brimstone(), true) == 1 and player:IsItemQueueEmpty()
-    end, 120, "Brimstone is taken")
-    expectUses(plan, "opening the bowl and the refusal were no use, making Brimstone one", 1)
-    plan.check("Brimstone is made for three cereal and two milk", function(player)
-        return M().count(1) == 1 and M().count(8) == 0 and M().count(2) == 1 and M().count(4) == 1 and M().milk() == 1
+        return player:GetCollectibleNum(mushroom, true) == 1 and player:IsItemQueueEmpty()
+    end, 120, "Magic Mushroom is taken")
+    expectUses(plan, "opening the bowl and the refusal were no use, making Magic Mushroom one", 1)
+    plan.check("Magic Mushroom is made for two cereal and two milk", function(player)
+        return M().count(1) == 0 and M().count(2) == 0 and M().count(6) == 1 and M().count(4) == 1 and M().milk() == 1
             and player:GetActiveItem(ActiveSlot.SLOT_PRIMARY) == id, stock()
     end)
     use(plan, id)
-    plan.require("2, 1 go in", function(player) return M()._test.type(player, { 2, 1 }) or nil, "refused" end)
+    plan.require("6 goes in", function(player) return M()._test.type(player, { 6 }) or nil, "refused" end)
     press(plan, "ACTION_ITEM")
     plan.waitUntil(function(player)
-        return player:GetCollectibleNum(compass, true) == 1 and player:IsItemQueueEmpty()
-    end, 120, "The Compass is taken")
-    expectUses(plan, "making The Compass is one more use", 2)
-    plan.check("The Compass is made for two cereal and the last milk", function()
-        return M().count(1) == 0 and M().count(2) == 0 and M().count(4) == 1 and M().milk() == 0, stock()
+        return player:GetCollectibleNum(numberOne, true) == 1 and player:IsItemQueueEmpty()
+    end, 120, "Number One is taken")
+    expectUses(plan, "making Number One is one more use", 2)
+    plan.check("Number One is made for one cereal and the last milk", function()
+        return M().count(6) == 0 and M().count(4) == 1 and M().milk() == 0, stock()
+    end)
+end)
+
+-- The bowl makes only the items of the room's own item pool (user request
+-- 2026-12-01). In the start room (an ordinary room, so the treasure room's
+-- pool) Brimstone (1, 1, 8, devil pool) is refused: the line says so in red,
+-- confirming spends nothing and leaves the bowl open; Magic Mushroom (1, 2)
+-- taken out of the pool by a real draw can still be made. In a real devil room
+-- Brimstone is made for two milk and Magic Mushroom is refused.
+S.add("CEREAL", "room_pool", { conditions = true }, function(plan, id)
+    local mushroom = CollectibleType.COLLECTIBLE_MAGIC_MUSHROOM
+    requireModule(plan)
+    cleanup(plan)
+    holdCereal(plan, id)
+    plan.note("the engine's pool for the start room", function()
+        local room = Game():GetRoom()
+        return string.format("room type %d: GetPoolForRoom %s, the bowl's pool %s", room:GetType(),
+            tostring(Game():GetItemPool():GetPoolForRoom(room:GetType(), room:GetSpawnSeed())),
+            tostring(M()._test.roomPool()))
+    end)
+    plan.check("the start room makes the treasure room's items", function()
+        local kind = M()._test.roomPool()
+        return kind == ItemPoolType.POOL_TREASURE, "pool " .. tostring(kind)
+    end)
+    plan.act(function() M().addMilk(2); M().addDigit(1, 3); M().addDigit(8, 1); M().addDigit(2, 1) end)
+    use(plan, id)
+    plan.require("1, 1, 8 go in", function(player) return M()._test.type(player, { 1, 1, 8 }) or nil, "refused" end)
+    plan.check("Brimstone is not in this room's pool and the line names the devil room", function()
+        local state = M().lookup({ 1, 1, 8 })
+        local line = M()._test.notRoomLine({ 1, 1, 8 })
+        local devil = View.text("ui.cereal.rooms.devil")
+        return state == "notroom" and line ~= nil and line:find(devil, 1, true) ~= nil,
+            "state " .. tostring(state) .. " line " .. tostring(line)
+    end)
+    press(plan, "ACTION_ITEM")
+    plan.check("confirming spends nothing, makes nothing, leaves the bowl open and names the devil room", function(player)
+        local toast = M()._test.toast(player)
+        return M().picking(player) and M().milk() == 2 and M().count(1) == 3 and M().count(8) == 1
+            and player:GetCollectibleNum(CollectibleType.COLLECTIBLE_BRIMSTONE, true) == 0 and player:IsItemQueueEmpty()
+            and toast ~= nil and toast:find(View.text("ui.cereal.rooms.devil"), 1, true) ~= nil,
+            stock() .. " toast " .. tostring(toast)
+    end)
+    press(plan, "ACTION_DROP")
+    plan.act(function(_, ctx)
+        ctx.removed = Game():GetItemPool():RemoveCollectible(mushroom)
+    end)
+    plan.check("Magic Mushroom drawn out of the pool can still be made here", function(_, ctx)
+        local state = M().lookup({ 1, 2 })
+        return state == "ok", "state " .. tostring(state) .. " removed " .. tostring(ctx.removed)
+    end)
+    plan.act(function() Isaac.ExecuteCommand("goto s.devil") end)
+    plan.waitUntil(function() return Game():GetRoom():GetType() == RoomType.ROOM_DEVIL end, 180, "devil room loaded")
+    plan.wait(10)
+    plan.note("the engine's pool for the devil room", function()
+        local room = Game():GetRoom()
+        return string.format("GetPoolForRoom %s, the bowl's pool %s",
+            tostring(Game():GetItemPool():GetPoolForRoom(room:GetType(), room:GetSpawnSeed())),
+            tostring(M()._test.roomPool()))
+    end)
+    plan.check("in the devil room Magic Mushroom is refused, the line names the treasure room, Brimstone is made", function()
+        local a, b = M().lookup({ 1, 2 }), M().lookup({ 1, 1, 8 })
+        local line = M()._test.notRoomLine({ 1, 2 })
+        local ok = a == "notroom" and b == "ok" and line ~= nil and line:find(View.text("ui.cereal.rooms.treasure"), 1, true) ~= nil
+        return ok, string.format("Magic Mushroom %s, Brimstone %s, line %s", tostring(a), tostring(b), tostring(line))
+    end)
+    use(plan, id)
+    plan.require("1, 1, 8 go in", function(player) return M()._test.type(player, { 1, 1, 8 }) or nil, "refused" end)
+    press(plan, "ACTION_ITEM")
+    plan.waitUntil(function(player)
+        return player:GetCollectibleNum(CollectibleType.COLLECTIBLE_BRIMSTONE, true) == 1 and player:IsItemQueueEmpty()
+    end, 120, "Brimstone is taken")
+    plan.check("Brimstone is made in the devil room for three cereal and two milk", function()
+        return M().count(1) == 1 and M().count(8) == 0 and M().count(2) == 1 and M().milk() == 0, stock()
     end)
 end)
 

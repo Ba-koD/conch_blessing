@@ -36,6 +36,8 @@ CEREAL=780
 CollectibleType={COLLECTIBLE_BREAKFAST=25}
 ItemType={ITEM_PASSIVE=1,ITEM_TRINKET=2,ITEM_ACTIVE=3,ITEM_FAMILIAR=4}
 ItemConfig={TAG_QUEST=1<<15}
+RoomType={ROOM_DEFAULT=1,ROOM_SHOP=2,ROOM_TREASURE=4,ROOM_BOSS=5,ROOM_SECRET=7,ROOM_CURSE=10,ROOM_LIBRARY=12,
+    ROOM_DEVIL=14,ROOM_ANGEL=15,ROOM_PLANETARIUM=24,ROOM_ULTRASECRET=29}
 ActiveSlot={SLOT_PRIMARY=0,SLOT_SECONDARY=1,SLOT_POCKET=2,SLOT_POCKET2=3}
 ButtonAction={ACTION_SHOOTLEFT=4,ACTION_SHOOTRIGHT=5,ACTION_SHOOTUP=6,ACTION_SHOOTDOWN=7,ACTION_ITEM=9,
     ACTION_PILLCARD=10,ACTION_DROP=11,ACTION_LEFT=0,ACTION_PAUSE=12,ACTION_MENUBACK=15}
@@ -82,20 +84,28 @@ items={
     [4]={Type=1,Quality=1}, [21]={Type=1,Quality=2}, [25]={Type=1,Quality=1}, [105]={Type=3,Quality=4},
     [118]={Type=1,Quality=4}, [182]={Type=1,Quality=3}, [300]={Type=1,quest=true},
     [301]={Type=1,Hidden=true}, [302]={Type=1}, [303]={Type=1,locked=true}, [780]={Type=3,Quality=4},
+    [51]={Type=1,Quality=3}, -- in the devil pool only
 }
 for id,item in pairs(items) do
     item.ID=id; item.GfxFileName='gfx/x.png'; item.InitCharge=0
     item.HasTags=function(self,tag) return self.quest==true and tag==ItemConfig.TAG_QUEST end
     item.IsAvailable=function(self) return not self.locked end
 end
-pooled={4,21,25,105,118,182,300,303,780} -- 302 is in no pool, 301 hidden
+pooled={4,21,25,105,118,182,300,303,780} -- the treasure pool; 302 is in no pool, 301 hidden
+-- Pool 3 stands for the devil room's; a room type with no pool of its own
+-- (1, an ordinary room) gets -1 from the engine and counts as the treasure's.
+pools={[0]=pooled,[3]={51,118},[26]={118,105}}
+roomPoolOf={[1]=-1,[4]=0,[14]=3,[29]=26}
+seedsAsked={}
+roomType=1
 spawned={}
 regs={}
 paused=false
 frame=100
 roomFrame=50
 room={IsPositionInRoom=function() return true end,GetGridCollisionAtPos=function() return 0 end,
-    FindFreePickupSpawnPosition=function(_,pos) return pos end,GetFrameCount=function() return roomFrame end}
+    FindFreePickupSpawnPosition=function(_,pos) return pos end,GetFrameCount=function() return roomFrame end,
+    GetType=function() return roomType end,GetSpawnSeed=function() return 77 end}
 local function entity(t,v,sub,pos,vel,spawner,seed)
     local e={Type=t,Variant=v,SubType=sub,Position=pos,Velocity=vel,Seed=seed,Spawner=spawner,removed=false}
     e.ToPickup=function(self) return self end
@@ -110,7 +120,8 @@ function Game() return {GetRoom=function() return room end,IsPaused=function() r
     Spawn=function(_,t,v,pos,vel,spawner,sub,seed) return entity(t,v,sub,pos,vel,spawner,seed) end,
     GetHUD=function() return {ShowItemText=function(_,p,c) hudShown[#hudShown+1]=c.ID end} end,
     GetItemPool=function() return {GetNumItemPools=function() return 1 end,
-        GetCollectiblesFromPool=function(_,k) local out={} for _,id in ipairs(pooled) do out[#out+1]={itemID=id} end return out end}
+        GetPoolForRoom=function(_,t,seed) seedsAsked[#seedsAsked+1]=seed; return roomPoolOf[t] or -1 end,
+        GetCollectiblesFromPool=function(_,k) local out={} for _,id in ipairs(pools[k] or {}) do out[#out+1]={itemID=id} end return out end}
     end} end
 runSave={}
 ConchBlessing={printDebug=function() end,printError=function(m) lastError=m end,ItemData={},
@@ -244,10 +255,61 @@ class CerealTests(unittest.TestCase):
                 s({1,1,8}), s({4}), s({9,9,9}), s({1,1})
         ''')
         # Nothing in is short; a leading 0 is no number; 500 and 999 are past
-        # the last item; 301 hidden, 300 a quest item, 302 in no pool, 303
-        # locked; 4 is item 4 on its own; 11 is no item in the doubles.
-        self.assertEqual(result, ('short', 'none', 'none', 'nocraft', 'nocraft', 'nocraft', 'nocraft',
+        # the last item; 301 hidden, 300 a quest item, 303 locked; 302 is in
+        # no pool, so no room makes it; 4 is item 4 on its own; 11 is no item
+        # in the doubles. An ordinary room counts as the treasure room.
+        self.assertEqual(result, ('short', 'none', 'none', 'nocraft', 'nocraft', 'notroom', 'nocraft',
                                   'ok', 'ok', 'none', 'none'))
+
+    def test_the_bowl_makes_only_the_items_of_this_rooms_pool(self):
+        # User request 2026-12-01: an ordinary room counts as the treasure
+        # room's pool, a devil room makes devil items only, and a pool the
+        # build cannot list leaves the bowl unrestricted.
+        result = self.run_lua('''
+            local function s(t) local st=M.lookup(t); return st end
+            local out={}
+            for _,kind in ipairs({1,4,14}) do
+                roomType=kind; T.resetCaches()
+                out[#out+1]=s({4})..'/'..s({1,1,8})..'/'..s({5,1})..'/'..T.roomPool()
+            end
+            roomType=99; T.resetCaches(); out[#out+1]=s({4})..'/'..T.roomPool()
+            roomType=4; pools[0]=nil; T.resetCaches(); out[#out+1]=s({5,1})
+            pools[0]=pooled
+            return table.concat(out,' ')
+        ''')
+        self.assertEqual(result, 'ok/ok/notroom/0 ok/ok/notroom/0 notroom/ok/ok/3 ok/0 ok')
+
+    def test_an_item_from_another_rooms_pool_keeps_the_bowl_open(self):
+        result = self.run_lua('''
+            local p=player(); M.addMilk(2); M.addDigit(5,1); M.addDigit(1,1)
+            M.onUseItem(nil,CEREAL,nil,p,0,0)
+            T.type(p,{5,1})
+            local ok,why=T.confirm(p)
+            return ok, why, T.toast(p), M.milk(), digits(), M.picking(p) and true or false, #spawned
+        ''')
+        self.assertEqual(result, (False, 'NOT_ROOM', 'ui.cereal.not_room:ui.cereal.rooms.devil', 2, '0100010000',
+                                  True, 0))
+
+    def test_the_bowl_names_the_rooms_that_make_an_item(self):
+        # User request 2026-12-01: "~방에서 생성 가능". Each room kind's pool is
+        # the engine's; the treasure room's label names ordinary rooms too.
+        result = self.run_lua('''
+            local function names(id) return table.concat(M.roomsFor(id), ',') end
+            roomType=1; T.resetCaches()
+            local devil, both, treasure, nowhere = names(51), names(118), names(4), names(302)
+            local line51, line302 = T.notRoomLine({5,1}), T.notRoomLine({3,0,2})
+            roomType=14; T.resetCaches()
+            return devil, both, treasure, nowhere, line51, line302, tostring(T.notRoomLine({4})), T.notRoomLine({1,0,5})
+        ''')
+        self.assertEqual(result, ('devil', 'treasure,devil,ultrasecret', 'treasure', '',
+                                  'ui.cereal.notroom:51||ui.cereal.rooms.devil', 'ui.cereal.notroom_none:302|',
+                                  'ui.cereal.notroom:4||ui.cereal.rooms.treasure',
+                                  'ui.cereal.notroom:105||ui.cereal.rooms.treasure'
+                                  'ui.cereal.rooms.joinui.cereal.rooms.ultrasecret'))
+
+    def test_the_room_pool_uses_the_rooms_own_seed(self):
+        result = self.run_lua('roomType=4; T.resetCaches(); seedsAsked={}; M.lookup({4}); return seedsAsked[1]')
+        self.assertEqual(result, 77)
 
     # -------------------------------------------------------------- milk
     def test_the_milk_chance_halves_with_every_milk(self):
@@ -601,13 +663,13 @@ class CerealTests(unittest.TestCase):
 
     def test_an_item_the_bowl_may_not_make_is_cancelled(self):
         result = self.run_lua('''
-            local p=player(); M.addMilk(1); M.addDigit(3,1); M.addDigit(0,1); M.addDigit(2,1)
+            local p=player(); M.addMilk(1); M.addDigit(3,1); M.addDigit(0,2)
             M.onUseItem(nil,CEREAL,nil,p,0,0)
-            T.type(p,{3,0,2})
+            T.type(p,{3,0,0})
             local ok,why=T.confirm(p)
             return ok, why, T.toast(p), M.milk(), digits()
         ''')
-        self.assertEqual(result, (False, 'nocraft', 'ui.cereal.cancel_nocraft:302', 1, '1011000000'))
+        self.assertEqual(result, (False, 'nocraft', 'ui.cereal.cancel_nocraft:300', 1, '2001000000'))
 
     def test_the_milk_an_item_costs_follows_its_quality(self):
         # User decision 2026-11-25: one milk for quality 0-2, two for 3-4; other

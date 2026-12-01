@@ -93,5 +93,6 @@
     </Pool>
     <Pool Name="boss">
         <Item Name="Aging Curve" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
+        <Item Name="Infant Regression" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
     </Pool>
 </ItemPools>

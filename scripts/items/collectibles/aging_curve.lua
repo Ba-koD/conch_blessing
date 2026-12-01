@@ -1,29 +1,35 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- 에이징 커브 (Aging Curve), the Magic Conch's neutral answer to Growth Hormones
 -- (user decision 2026-11-24). Growth Hormones gives the same stats all run;
--- this spends them where a run is weakest, at its start: every stat but luck
--- falls by the same step every stage, from large on stage 1 to nothing on
--- stage 6 and below nothing after it, while luck rises by 1 a stage from stage
--- 4 (the veteran's know-how). The user's numbers (2026-11-24): damage
--- 9 - 1.5 x stage, tears 3 - 0.5 x stage, range 6 - stage tiles, shot speed
--- and speed 0.6 - 0.1 x stage. The item sets no floor of its own: the user
--- leaves the lowest values to the engine. The stats follow the floor the
--- player is on, so nothing is saved: a
--- new floor re-evaluates every holder. Greed Mode floors count as two each,
--- and the Ascent counts as the late game, so a run's way back up does not
--- make the player young again. Copies add up. Base API only.
+-- this gives a player's prime at once and spends it as they go. Since the
+-- user's change of 2026-12-01 it ages from its own pickup, one room cleared at
+-- a time, rather than with the floor: a copy picked up late is a new prime.
+-- Per copy at age a (rooms cleared since that copy was picked up), the
+-- user's numbers of 2026-12-01: damage 10 - 0.2a, tears 5 - 0.1a (shots a
+-- second), range 5 - 0.1a tiles, shot speed and speed 1 - 0.02a, nothing at 50
+-- rooms (about the end of Depths I, measured with `cb test aging_curve
+-- room_data`) and below nothing after it; luck +0.1 a room after the 30th
+-- room (the veteran's know-how). The item sets no floor of its own:
+-- the user leaves the lowest values to the engine. Copies each count their own
+-- age and add up. While its holder also holds Infant Regression, the clock
+-- runs backward: every room cleared makes each copy a room younger, so the
+-- stats climb past the prime with no cap, while luck keeps rising with the
+-- rooms cleared. Base API only.
+local CopyAges = require("scripts.lib.copy_ages")
+
 local M = {}
 ConchBlessing.agingCurve = M
 
 local ID = Isaac.GetItemIdByName("Aging Curve")
+local INFANT_REGRESSION = Isaac.GetItemIdByName("Infant Regression")
 
 M.data = {
-    zeroAt = 6,           -- the stage where every stat but luck is nothing
-    -- Per copy, lost each stage (range in TearRange units: 40 is a tile).
-    step = { damage = 1.5, tears = 0.5, speed = 0.1, range = 40, shotSpeed = 0.1 },
-    luckFrom = 4,         -- the first stage with luck: +1 there, +1 more each stage
-    luckStep = 1,
-    ascentStage = 12,     -- the stage the Ascent counts as
+    -- Per copy at its pickup (range in TearRange units: 40 is a tile).
+    prime = { damage = 10, tears = 5, speed = 1, range = 200, shotSpeed = 1 },
+    -- Per copy, lost each room cleared: nothing after 50 rooms.
+    perRoom = { damage = 0.2, tears = 0.1, speed = 0.02, range = 4, shotSpeed = 0.02 },
+    luckFrom = 30,        -- rooms before luck starts to rise (user change 2026-12-01: was 20)
+    luckPerRoom = 0.1,
 }
 
 -- One entry per stat: StatsAPI's table and the cache flag it is evaluated on.
@@ -38,41 +44,51 @@ local RULES = {
 local ALL_FLAGS = 0
 for _, rule in ipairs(RULES) do ALL_FLAGS = ALL_FLAGS | rule.flag end
 
+local ages = CopyAges.new({ key = "agingCurve", id = ID, flags = ALL_FLAGS })
+
 -- ------------------------------------------------------------------ pure rules
--- The stage that counts for a level: its own number, a Greed Mode floor as
--- two (1, 3, 5 ...), the Ascent as the late game.
-local function stageOf(levelStage, greed, ascent)
-    if ascent then return M.data.ascentStage end
-    local stage = math.max(1, math.floor(tonumber(levelStage) or 1))
-    if greed then stage = math.min(13, 2 * stage - 1) end
-    return stage
-end
-
--- The change of `field` with `copies` held at `stage`.
-local function amount(field, stage, copies)
+-- The change of `field` one copy gives at `age` rooms; luck follows the rooms
+-- that copy has seen cleared instead, which never run backward (user decision
+-- 2026-12-01: with Infant Regression the stats climb and luck keeps rising).
+local function amount(field, age, rooms)
     local d = M.data
-    copies = math.max(0, math.floor(tonumber(copies) or 0))
-    if field == "luck" then
-        return math.max(0, stage - d.luckFrom + 1) * d.luckStep * copies
-    end
-    return (d.zeroAt - stage) * (d.step[field] or 0) * copies
+    age = tonumber(age) or 0
+    if field == "luck" then return math.max(0, (tonumber(rooms) or age) - d.luckFrom) * d.luckPerRoom end
+    return (d.prime[field] or 0) - (d.perRoom[field] or 0) * age
 end
 
-local function currentStage()
-    local game = Game()
-    local level = game:GetLevel()
-    local ascent = type(level.IsAscent) == "function" and level:IsAscent() or false
-    return stageOf(level:GetStage(), game:IsGreedMode(), ascent)
+-- The change of `field` every copy gives together, one age (and room count)
+-- per copy.
+local function total(field, list, rooms)
+    local sum = 0
+    for i, age in ipairs(list or {}) do sum = sum + amount(field, age, rooms and rooms[i]) end
+    return sum
+end
+
+-- Rooms a cleared room adds to each copy: one, or one back while Infant
+-- Regression is held too.
+local function stepFor(holdsInfant)
+    return holdsInfant and -1 or 1
+end
+
+local function holdsInfant(player)
+    return INFANT_REGRESSION > 0 and player:GetCollectibleNum(INFANT_REGRESSION) > 0
+end
+
+--- This player's ages, one per copy (nil while none is held or before the run
+--- save is ready).
+function M.ages(player)
+    return ages.ages(player)
 end
 
 -- ------------------------------------------------------------------ callbacks
 function M.onEvaluateCache(_, player, flag)
-    if ID <= 0 or not player then return end
-    local copies = player:GetCollectibleNum(ID)
-    if copies <= 0 then return end
+    if ID <= 0 or not player or flag & ALL_FLAGS == 0 then return end
+    local list = ages.ages(player) -- also forgets the record once no copy is held
+    if not list then return end
     for _, rule in ipairs(RULES) do
         if flag == rule.flag then
-            local value = amount(rule.field, currentStage(), copies)
+            local value = total(rule.field, list, ages.rooms(player))
             local stat = ConchBlessing.stats and ConchBlessing.stats[rule.field]
             if value ~= 0 and stat and stat.applyAddition then stat.applyAddition(player, value, nil) end
             return
@@ -80,24 +96,20 @@ function M.onEvaluateCache(_, player, flag)
     end
 end
 
--- A new floor moves every holder along the curve.
-function M.onNewLevel()
+-- A room was cleared (MC_PRE_SPAWN_CLEAN_AWARD): every holder's copies age a
+-- room, or grow a room younger with Infant Regression. Returns nothing so
+-- the room's reward is left alone.
+function M.onRoomClear()
     if ID <= 0 then return end
-    local game = Game()
-    for i = 0, game:GetNumPlayers() - 1 do
-        local player = game:GetPlayer(i)
-        if player and player:GetCollectibleNum(ID) > 0 then
-            player:AddCacheFlags(ALL_FLAGS)
-            player:EvaluateItems()
-        end
-    end
+    ages.roomCleared(function(player) return stepFor(holdsInfant(player)) end)
 end
 
 M._test = {
-    stageOf = stageOf,
     amount = amount,
-    currentStage = currentStage,
+    total = total,
+    stepFor = stepFor,
     rules = RULES,
+    tracker = ages,
 }
 
 return M

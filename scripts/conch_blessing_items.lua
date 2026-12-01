@@ -1109,9 +1109,12 @@ ConchBlessing.ItemData = {
     },
     AGING_CURVE = {
         -- 에이징 커브 (user decision 2026-11-24): Growth Hormones' neutral
-        -- answer. Every stat but luck falls by the same step every stage,
-        -- nothing at stage 6 and below it after (the engine's own floors stop
-        -- it); luck rises by 1 a stage from stage 4. Copies add up.
+        -- answer. A prime at pickup spent one room cleared at a time (user
+        -- change 2026-12-01: damage +10, tears +5, range +5, speed and shot
+        -- speed +1.0): every stat but luck falls by the same step a
+        -- room, nothing after 50 rooms and below it after (the engine's own
+        -- floors stop it); luck rises 0.1 a room from 20 rooms. Each copy
+        -- counts its own rooms; with Infant Regression the clock runs back.
         type = "passive",
         id = Isaac.GetItemIdByName("Aging Curve"),
         stackable = true,
@@ -1131,7 +1134,7 @@ ConchBlessing.ItemData = {
         script = "scripts/items/collectibles/aging_curve",
         callbacks = {
             evaluateCache = "agingCurve.onEvaluateCache",
-            postNewLevel = "agingCurve.onNewLevel",
+            postRoomClear = "agingCurve.onRoomClear",
         },
     },
     CEREAL = {
@@ -1238,6 +1241,36 @@ ConchBlessing.ItemData = {
             postNewRoom = "giveaway.reset",
             postGameStarted = "giveaway.reset",
             preGameExit = "giveaway.reset",
+        },
+    },
+    INFANT_REGRESSION = {
+        -- 유아 퇴행 (2026-12-01, the user's pair for Aging Curve): Binky's
+        -- positive answer. Isaac regresses through child, toddler and newborn
+        -- stages as he clears rooms (from the 25th and 50th room): tears
+        -- x1.25/x1.6/x2, damage x0.9/x0.75/x0.6, smaller each stage. Copies
+        -- change nothing. While Aging Curve is held too, its clock runs back a
+        -- room for every room cleared.
+        type = "passive",
+        id = Isaac.GetItemIdByName("Infant Regression"),
+        gfx = "infant_regression.png",
+        tags = "summonable",
+        cache = "firedelay damage size",
+        pool = { RoomType.ROOM_BOSS }, -- Binky's pool
+        quality = 3,
+        hidden = false,
+        shopprice = 15,
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_BINKY, type = "collectible" },
+        flag = "positive",
+        script = "scripts/items/collectibles/infant_regression",
+        callbacks = {
+            evaluateCache = "infantRegression.onEvaluateCache",
+            postRoomClear = "infantRegression.onRoomClear",
+            postUpdate = "infantRegression.onUpdate",
+            postGameStarted = "infantRegression.onGameStarted",
+        },
+        synergies = {
+            [{ type = "collectible", name = "Aging Curve" }] = "aging_curve",
         },
     },
 

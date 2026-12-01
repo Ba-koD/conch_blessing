@@ -738,11 +738,9 @@ return {
             name = "Aging Curve",
             description = "Your prime won't last",
             eid = {
-                "The lower the floor, the bigger every stat but luck",
-                "#Floor 1: {{Damage}} +7.5 Damage, {{Tears}} +2.5 Tears, {{Speed}} +0.5 Speed, {{Range}} +5 Range, {{Shotspeed}} +0.5 Shot speed",
-                "#Each floor takes 1.5 Damage, 0.5 Tears, 0.1 Speed, 1 Range and 0.1 Shot speed: 0 at floor 6, then keeps falling",
-                "#{{Luck}} From floor 4, Luck rises by +1 every floor",
-                "#Copies add up",
+                "{{Damage}} +10 Damage {{Tears}} +5 Tears {{Speed}} +1.0 Speed {{Range}} +5 Range {{Shotspeed}} +1.0 Shot speed",
+                "#Each room cleared: -0.2 Damage -0.1 Tears -0.02 Speed -0.1 Range -0.02 Shot speed",
+                "#{{Luck}} After the 30th room, Luck rises by 0.1 with every room cleared",
             },
         },
 
@@ -752,6 +750,7 @@ return {
             eid = {
                 "Using it near an item to grind drops that item's number as number cereal",
                 "#Combining number cereal needs {c:BREAKFAST} Breakfast: one for a quality 0-2 item, two for a quality 3-4 item",
+                "#Only items from the current room's item pool can be made (ordinary rooms use the treasure room's)",
                 "#Items turn into {c:BREAKFAST} Breakfast with a 50% chance, reduced by half for each one held",
                 "#{{Warning}} Requires REPENTOGON!",
             },
@@ -788,6 +787,19 @@ return {
             eid = {
                 "Items for sale have a 20% chance to be given away for free",
                 "#Leaving the room ends the giveaway",
+            },
+        },
+        INFANT_REGRESSION = {
+            name = "Infant Regression",
+            description = "Waah!",
+            eid = {
+                "The more rooms cleared, the further Isaac regresses toward infancy, growing smaller",
+                "#Child (on pickup): {{Tears}} x1.25 Tears, {{Damage}} x0.9 Damage",
+                "#Toddler (from the 25th room): {{Tears}} x1.6 Tears, {{Damage}} x0.75 Damage",
+                "#Newborn (from the 50th room): {{Tears}} x2 Tears, {{Damage}} x0.6 Damage",
+            },
+            synergies = {
+                aging_curve = "Every room cleared, the values that fall rise instead of falling",
             },
         },
 
@@ -1023,11 +1035,21 @@ return {
             key_item = "Space", key_card = "Q", key_drop = "Ctrl/Esc",
             result = "%s  %s (quality %s, milk %s)",
             nocraft = "%s  %s (can't be made)",
+            notroom = "%s  %s (made in: %s)",
+            notroom_none = "%s  %s (no room makes it)",
             none = "%s  no such item",
             active = "Spawns near the player",
             no_milk = "Needs %s milk",
             cancel_none = "No item %s: cancelled",
             cancel_nocraft = "Item %s can't be made: cancelled",
+            not_room = "Can be made in: %s",
+            not_room_none = "No room can make it",
+            rooms = {
+                join = ", ",
+                treasure = "Treasure/normal room", shop = "Shop", boss = "Boss Room", devil = "Devil Room",
+                angel = "Angel Room", secret = "Secret Room", library = "Library", curse = "Curse Room",
+                planetarium = "Planetarium", ultrasecret = "Ultra Secret Room",
+            },
             chance = "#{{ColorYellow}}Current chance of Breakfast: %s{{CR}}",
         },
         gebo = {

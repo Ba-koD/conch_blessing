@@ -14,8 +14,10 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --     key or Esc closes. The digits put in (never starting with 0) make the
 --     item with that number for milk, one for quality 0-2 and two for quality
 --     3-4: a passive or familiar is held up and taken, an active stands on a
---     pedestal nearby. A number no item has, or one no item pool lists, is
---     cancelled with nothing spent.
+--     pedestal nearby. Only an item the room's own item pool lists is made
+--     (an ordinary room counts as the treasure room; user request 2026-12-01):
+--     another one leaves the bowl open with nothing spent. A number no item
+--     has, or a hidden, quest or locked item, is cancelled with nothing spent.
 --   * while anyone living holds it, every item pool draw turns into Breakfast
 --     (one milk) with chance 1/2 x 1/2 ^ (milk held), answered before the draw
 --     so the pool loses nothing.
@@ -101,7 +103,8 @@ local counting = false   -- inside the one real use a made or broken item counts
 local countedUses = 0
 local pendingCounts = {} -- uses to count on the next update
 local maxIdCache = nil
-local pooledCache = nil
+local poolCache = {}     -- item pool type -> the items it lists (false: cannot be listed)
+local roomsCache = {}    -- item -> the room labels whose pool lists it
 local sprites = {}
 local font = nil
 
@@ -226,30 +229,92 @@ local function number(entered)
     return n
 end
 
--- The items some item pool lists, or nil when the build cannot list pools
--- (Family Combo's rule: story items such as the shovel pieces are in none).
-local function pooledItems()
-    if pooledCache ~= nil then return pooledCache or nil end
-    pooledCache = false
+-- The item pool the room the player is in draws from (the engine's
+-- GetPoolForRoom with the room's own seed). A room with no pool of its own, an
+-- ordinary room, counts as the treasure room's (user decision 2026-12-01).
+local function roomPool()
+    local game = Game()
+    local pool, room = game:GetItemPool(), game:GetRoom()
+    local treasure = ItemPoolType and ItemPoolType.POOL_TREASURE or 0
+    if not (pool and room and type(pool.GetPoolForRoom) == "function") then return treasure end
+    local ok, kind = pcall(pool.GetPoolForRoom, pool, room:GetType(), room:GetSpawnSeed())
+    if ok and type(kind) == "number" and kind >= 0 then return kind end
+    return treasure
+end
+
+-- The items an item pool lists, or nil when the build cannot list pools. The
+-- list keeps an item the run has already drawn (its weight stays; REPENTOGON
+-- keeps removed items in a list of their own), so an item that came up once
+-- can still be made (user decision 2026-12-01). Kept for the run.
+local function poolItems(kind)
+    local cached = poolCache[kind]
+    if cached ~= nil then return cached or nil end
+    poolCache[kind] = false
     local pool = Game():GetItemPool()
     if not pool or type(pool.GetCollectiblesFromPool) ~= "function" then return nil end
-    local count = type(pool.GetNumItemPools) == "function" and pool:GetNumItemPools()
-        or (ItemPoolType and ItemPoolType.NUM_ITEMPOOLS)
-    if type(count) ~= "number" or count <= 0 then return nil end
+    local ok, entries = pcall(pool.GetCollectiblesFromPool, pool, kind)
+    if not (ok and type(entries) == "table") then return nil end
     local listed = {}
-    for kind = 0, count - 1 do
-        local ok, entries = pcall(pool.GetCollectiblesFromPool, pool, kind)
-        if ok and type(entries) == "table" then
-            for _, entry in ipairs(entries) do
-                if type(entry) == "table" and type(entry.itemID) == "number" then listed[entry.itemID] = true end
-            end
-        end
+    for _, entry in ipairs(entries) do
+        if type(entry) == "table" and type(entry.itemID) == "number" then listed[entry.itemID] = true end
     end
-    pooledCache = listed
+    -- an empty answer is no list to go by: the bowl is not locked by it
+    if next(listed) == nil then return nil end
+    poolCache[kind] = listed
     return listed
 end
 
--- "ok", "nocraft" (an item the bowl may not make) or "none" (no such item).
+-- The rooms the bowl names for an item of another room's pool (user request
+-- 2026-12-01: "~방에서 생성 가능"), in this order, each by its label under
+-- ui.cereal.rooms (the treasure room's names ordinary rooms too). The pool a
+-- kind of room draws from is the engine's own answer (GetPoolForRoom with a
+-- fixed seed, so a run's mapping, Greed Mode's included, is followed).
+local ROOM_NAMES = {
+    { "treasure", "ROOM_TREASURE" }, { "shop", "ROOM_SHOP" }, { "boss", "ROOM_BOSS" },
+    { "devil", "ROOM_DEVIL" }, { "angel", "ROOM_ANGEL" }, { "secret", "ROOM_SECRET" },
+    { "library", "ROOM_LIBRARY" }, { "curse", "ROOM_CURSE" }, { "planetarium", "ROOM_PLANETARIUM" },
+    { "ultrasecret", "ROOM_ULTRASECRET" },
+}
+
+--- The label keys of the rooms whose item pool lists item `id` (kept for the
+--- run; empty when none does or pools cannot be read).
+function M.roomsFor(id)
+    local cached = roomsCache[id]
+    if cached then return cached end
+    local out = {}
+    local pool = Game():GetItemPool()
+    if pool and type(pool.GetPoolForRoom) == "function" then
+        for _, row in ipairs(ROOM_NAMES) do
+            local roomType = RoomType and RoomType[row[2]]
+            if roomType then
+                local ok, kind = pcall(pool.GetPoolForRoom, pool, roomType, 1)
+                local listed = ok and type(kind) == "number" and kind >= 0 and poolItems(kind)
+                if listed and listed[id] then out[#out + 1] = row[1] end
+            end
+        end
+    end
+    roomsCache[id] = out
+    return out
+end
+
+-- The rooms an item can be made in, as text, or nil when none.
+local function roomNames(id)
+    local names = {}
+    for i, key in ipairs(M.roomsFor(id)) do names[i] = View.text("ui.cereal.rooms." .. key) end
+    return #names > 0 and table.concat(names, View.text("ui.cereal.rooms.join")) or nil
+end
+
+-- The line above the bowl for an item of another room's pool: where it can
+-- be made, or that no room makes it.
+local function notRoomLine(typed, n, name)
+    local names = roomNames(n)
+    if names then return View.text("ui.cereal.notroom", typed, name, names) end
+    return View.text("ui.cereal.notroom_none", typed, name)
+end
+
+-- "ok", "nocraft" (an item the bowl may never make), "notroom" (one the room
+-- the player is in does not list: the bowl makes only the items of this
+-- room's item pool, user request 2026-12-01) or "none" (no such item).
 local function craftable(id)
     local config = Isaac.GetItemConfig():GetCollectible(id)
     if not config then return "none" end
@@ -261,13 +326,13 @@ local function craftable(id)
         local ok, available = pcall(config.IsAvailable, config)
         if ok and available == false then return "nocraft", config end
     end
-    local listed = pooledItems()
-    if listed and not listed[id] then return "nocraft", config end
+    local listed = poolItems(roomPool())
+    if listed and not listed[id] then return "notroom", config end
     return "ok", config
 end
 
---- What `entered` makes: "short" (nothing in yet), "none", "nocraft" or "ok",
---- with the number and the item's config.
+--- What `entered` makes: "short" (nothing in yet), "none", "nocraft",
+--- "notroom" or "ok", with the number and the item's config.
 function M.lookup(entered)
     if #entered == 0 then return "short" end
     local n = number(entered)
@@ -715,6 +780,15 @@ local function confirm(key, player, picker)
         picker.shake = 8
         sfx(SoundEffect.SOUND_BOSS2INTRO_ERRORBUZZ, 0.5)
         return false
+    end
+    if state == "notroom" then
+        -- like missing milk, a number to change: nothing is spent and the
+        -- bowl stays open
+        picker.shake = 8
+        local names = roomNames(n)
+        toast(key, names and View.text("ui.cereal.not_room", names) or View.text("ui.cereal.not_room_none"))
+        sfx(SoundEffect.SOUND_BOSS2INTRO_ERRORBUZZ, 0.6)
+        return false, "NOT_ROOM"
     end
     local cost = state == "ok" and M.milkCost(config) or 0
     if state == "ok" and M.milk() < cost then
@@ -1185,7 +1259,7 @@ local function draw(player, picker)
     -- what the number makes
     local typed = table.concat(picker.entered, "")
     local nameY = L.nameY
-    if state == "ok" or state == "nocraft" then
+    if state == "ok" or state == "nocraft" or state == "notroom" then
         local s = icon(n)
         if s then
             s.Scale = Vector(0.75, 0.75)
@@ -1198,7 +1272,8 @@ local function draw(player, picker)
             centered(line, cx, nameY, nameScale, enough and NAME_RGB or BAD_RGB)
             if active then centered(View.text("ui.cereal.active"), cx, L.noteY, noteScale, NOTE_RGB) end
         else
-            centered(View.text("ui.cereal.nocraft", typed, name), cx, nameY, nameScale, BAD_RGB)
+            centered(state == "notroom" and notRoomLine(typed, n, name) or View.text("ui.cereal.nocraft", typed, name),
+                cx, nameY, nameScale, BAD_RGB)
         end
     elseif state == "none" then
         part("Unknown", 0, cx - 10, iconY - 10)
@@ -1409,7 +1484,7 @@ end
 function M.reset()
     pickers, watches, locks, owners, toasts, bits, testKeys, targets = {}, {}, {}, {}, {}, {}, {}, {}
     pendingCounts, counting = {}, false
-    pooledCache = nil
+    poolCache, roomsCache = {}, {}
 end
 
 M._test = {
@@ -1419,7 +1494,13 @@ M._test = {
     number = number,
     confirmAction = confirmAction,
     setMaxId = function(n) maxIdCache = n end,
-    resetCaches = function() maxIdCache, pooledCache = nil, nil end,
+    resetCaches = function() maxIdCache, poolCache, roomsCache = nil, {}, {} end,
+    notRoomLine = function(entered)
+        local state, n = M.lookup(entered)
+        if state ~= "notroom" then return nil end
+        return notRoomLine(table.concat(entered, ""), n, "")
+    end,
+    roomPool = roomPool,
     picker = function(player) return player and pickers[GetPtrHash(player)] end,
     resultLine = function(entered)
         local state, n, config = M.lookup(entered)

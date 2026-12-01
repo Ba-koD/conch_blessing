@@ -56,4 +56,5 @@ return {
     { key = "CEREAL" },
     { key = "RAINMAKERS_ROSE" },
     { key = "GIVEAWAY" },
+    { key = "INFANT_REGRESSION" },
 }

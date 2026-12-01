@@ -33,6 +33,7 @@ PENDING={
  'gfx/effects/conch_jangseung_rope.png':'3D model not built yet (Jangseung 금줄, added 2026-11-15)',
  'gfx/items/collectibles/rainmakers_rose.png':'3D model not built yet (Rose of the Rainmaker, added 2026-11-27)',
  'gfx/items/collectibles/giveaway.png':'3D model not built yet (Giveaway, added 2026-11-30)',
+ 'gfx/items/collectibles/infant_regression.png':'3D model not built yet (Infant Regression, added 2026-12-01)',
 }
 
 

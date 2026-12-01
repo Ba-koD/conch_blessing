@@ -245,6 +245,11 @@
     "detail": "gfx/items/collectibles/inf_d6_af3d.png"
   },
   {
+    "source": "gfx/items/collectibles/infant_regression.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Infant Regression, added 2026-12-01)"
+  },
+  {
     "source": "gfx/items/collectibles/injectable_steroids.png",
     "status": "modelled",
     "detail": "gfx/items/collectibles/injectable_steroids_af3d.png"
