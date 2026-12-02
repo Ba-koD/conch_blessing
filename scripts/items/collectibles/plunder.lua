@@ -80,6 +80,8 @@ ConchBlessing.plunder = {}
 local M = ConchBlessing.plunder
 
 local Sound = require("scripts.lib.sound_volume")
+local GreedAI = require("scripts.items.collectibles.plunder_greed")
+M.greed = GreedAI
 
 local ITEM_ID = Isaac.GetItemIdByName("Plunder")
 local FREE = PickupPrice and PickupPrice.PRICE_FREE or -1000
@@ -94,6 +96,9 @@ M.data = {
     satanChance = 0.5,   -- a heart deal taken by force brings Satan instead of the Fallen
     satanSalt = 0x2545f491,
     satanWake = 125,     -- the statue's StateFrame at spawn: it wakes at about 130
+    -- Greed's own shots come out as coins, and the summon the engine picks for
+    -- him runs one of plunder_greed.lua's patterns instead (user requests
+    -- 2026-12-02).
     spawnDistance = 120, -- an enemy comes out at least this far from the player
     fallenGap = 90,      -- the second Fallen stands this far from the first
     handOver = 60,       -- updates the won pickup keeps being touched for its owner
@@ -238,6 +243,7 @@ local flagged = nil
 -- of the drops turned into empty effects that are still to be removed.
 local guard = 0
 local stopped = {}
+local evidence = { shots = 0 }
 -- The last fight's enemies while any of them still exists (a dead Satan plays
 -- his death for about 120 updates before his legs would come): the stop on
 -- what they spawn lasts until they are all gone.
@@ -440,6 +446,7 @@ function M.reset()
     unflag()
     fight = nil
     guard, stopped, lingering = 0, {}, nil
+    GreedAI.clear()
 end
 
 local function shutDoors(room)
@@ -574,9 +581,27 @@ end
 local function isFightEnemy(entity)
     if not entity then return false end
     local ok, data = pcall(entity.GetData, entity)
-    return ok and type(data) == "table" and data[DATA_KEY] == true
+    return ok and type(data) == "table" and (data[DATA_KEY] == true or data[DATA_KEY .. "Minion"] == true)
 end
 M.isFightEnemy = isFightEnemy
+
+-- Only the fight's own Greed gets the patterns; the bomb coins his coin rain
+-- drops are the fight's too (their drops stopped, no reward).
+GreedAI.bind({
+    isOurs = function(npc)
+        local data = npc:GetData()
+        return data[DATA_KEY] == true and fight ~= nil
+    end,
+    mark = function(entity)
+        entity:GetData()[DATA_KEY .. "Minion"] = true
+        local npc = entity:ToNPC()
+        if npc then npc:AddEntityFlags(NO_REWARD_NPC) end
+    end,
+})
+if ModCallbacks and ModCallbacks.MC_PRE_NPC_UPDATE then
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_NPC_UPDATE, GreedAI.onPreNpcUpdate,
+        EntityType.ENTITY_GREED or 50)
+end
 
 -- ------------------------------------------------------------------ callbacks
 
@@ -600,6 +625,7 @@ end
 function M.onUpdate()
     local frame = Game():GetFrameCount()
     updateLook(frame)
+    GreedAI.update(frame)
     if lingering then
         local any = false
         for _, ptr in ipairs(lingering) do
@@ -641,6 +667,7 @@ function M.onUpdate()
         guard = M.data.guard
         lingering = fight.enemies
         if look.lock then look.lock.breakAt = frame end
+        GreedAI.clear()
         ConchBlessing.printDebug("[Plunder] won")
     end
     -- the lock breaks before the item goes
@@ -716,8 +743,18 @@ local function stoppedKind(entityType)
     return entityType == EntityType.ENTITY_PICKUP or (entityType >= 10 and entityType < 1000)
 end
 
-function M.onEntitySpawn(_, entityType, _, _, _, _, spawner, seed)
-    if guard <= 0 or not stoppedKind(entityType) or not isFightEnemy(spawner) then return nil end
+-- Greed's own shots (three normal ones in his attack, state 8, measured
+-- 2026-12-02) come out as coins (user request the same day).
+local function coinShot(entityType, variant, subType, spawner, seed)
+    if entityType ~= (EntityType.ENTITY_PROJECTILE or 9) or variant ~= 0 then return nil end
+    if spawner.Type ~= M.data.greed.type then return nil end
+    evidence.shots = evidence.shots + 1
+    return { entityType, ProjectileVariant and ProjectileVariant.PROJECTILE_COIN or 7, subType, seed }
+end
+
+function M.onEntitySpawn(_, entityType, variant, subType, _, _, spawner, seed)
+    if guard <= 0 or not isFightEnemy(spawner) then return nil end
+    if not stoppedKind(entityType) then return coinShot(entityType, variant, subType, spawner, seed) end
     stopped[seed] = true
     return { EntityType.ENTITY_EFFECT, 0, 0, seed }
 end
@@ -797,6 +834,7 @@ M._test = {
     lingering = function() return lingering end,
     start = start,
     handOver = handOver,
+    evidence = evidence,
 }
 
 return M

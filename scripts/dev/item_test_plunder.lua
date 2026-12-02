@@ -2,10 +2,12 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- 약탈 (Plunder): the lifecycle contract and its cases. The expected numbers
 -- are the user's design (2026-12-02), written out here: a coin price the holder
 -- can pay is paid as usual; one they cannot pay takes every coin and brings
--- Greed with health five times their damage per coin short; a heart deal that would
--- kill them is not paid and brings the Fallen, one for at most one heart and
--- two above, each with twenty times their damage in health, while one they can
--- pay and live is paid as usual; winning hands the pickup over at
+-- Greed with health five times their damage per coin short; a heart deal that
+-- would leave them less health than its price is not paid and brings the
+-- Fallen, one for at most one heart and two above, each with fifty times their
+-- damage in health (or, half the time, Satan alone), while one that leaves
+-- enough is paid as usual; Greed's summon turns into two rings of coin shots;
+-- winning hands the pickup over at
 -- once and nothing else appears (no drop from the fight's enemies, no clear
 -- reward), while a drop that is not theirs still appears. Every fixture is a
 -- real pickup the engine prices, every touch a real walk onto it, and every
@@ -296,6 +298,169 @@ S.add("PLUNDER", "affordable", { conditions = true }, function(plan, id)
         return player:GetNumCoins() == 40 - ctx.price and player:GetCollectibleNum(ctx.item) == ctx.held0 + 1
             and #enemies(GREED) == 0 and P()._test.fight() == nil, string.format("coins %d held %d Greed %d",
                 player:GetNumCoins(), player:GetCollectibleNum(ctx.item), #enemies(GREED))
+    end)
+end)
+
+-- Plunder's Greed (user requests 2026-12-02): only the fight's Greed. His own
+-- three-shot attack fires coins; each pattern is forced in turn and fires
+-- exactly its coins (ring 20, spiral 60, boomerang 12; rush a trail whose every
+-- coin splits in two; rain six marks and six of Ultra Greedier's bomb coins)
+-- with nothing summoned; each combo runs its two parts with one pause between;
+-- after a pattern he rests, and a summon the engine picks meanwhile is turned
+-- back into walking; under half health he rages: a pattern starts unasked and
+-- a ring fires 42 coins. His health is raised first so his own bomb coins
+-- cannot push him into a rage early, and the bench holds him (only forced
+-- patterns) until the rest and rage checks.
+S.add("PLUNDER", "greed_patterns", { conditions = true }, function(plan, id)
+    local function GA() return P().greed end
+    local function ev() return GA().evidence end
+    local function runOf(ctx)
+        return ctx.greed and ctx.greed.Ref and GA()._test.runs()[GetPtrHash(ctx.greed.Ref)]
+    end
+    local function idle(run) return run ~= nil and run.pattern == nil and run.linkTo == nil end
+    local function patternsRun()
+        local total = 0
+        for _, name in ipairs(GA().data.patterns) do total = total + ev()[name] end
+        return total
+    end
+    setup(plan, id, function(player, ctx)
+        player:AddCoins(5 - player:GetNumCoins())
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1)
+    end)
+    touch(plan, "15-coin item with 5 coins")
+    plan.act(function(_, ctx)
+        local g = enemies(GREED, true)[1]
+        ctx.greed = g and EntityPtr(g)
+        if g then
+            g.MaxHitPoints, g.HitPoints = 10000, 10000
+            GA()._test.hold(g:ToNPC(), true)
+        end
+        ctx.shots0 = P()._test.evidence.shots
+    end)
+    plan.require("the fight's Greed is there", function(_, ctx)
+        return (ctx.greed and ctx.greed.Ref) and true or nil, "no Greed"
+    end)
+    plan.waitUntil(function(_, ctx)
+        local n = P()._test.evidence.shots - ctx.shots0
+        return n > 0, string.format("%d shots", n)
+    end, 900, "Greed shoots")
+    plan.wait(2)
+    plan.check("his own shots come out as coins", function()
+        local coins, plain = 0, 0
+        for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_PROJECTILE)) do
+            if e.SpawnerType == GREED then
+                if e.Variant == ProjectileVariant.PROJECTILE_COIN then coins = coins + 1 else plain = plain + 1 end
+            end
+        end
+        return coins > 0 and plain == 0, string.format("%d coin shots, %d plain shots of his", coins, plain)
+    end)
+    for _, case in ipairs({
+        { name = "ring", coins = 20 }, { name = "spiral", coins = 60 }, { name = "boomerang", coins = 12 },
+        { name = "rush" }, { name = "rain" },
+    }) do
+        plan.act(function(_, ctx)
+            ctx.count0 = ev()[case.name]
+            ctx.coins0, ctx.bombs0, ctx.marks0 = ev().byPattern[case.name], ev().bombs, ev().marks
+            ctx.sounds0 = ev().sounds
+            GA()._test.force(ctx.greed.Ref:ToNPC(), case.name)
+        end)
+        plan.waitUntil(function(_, ctx)
+            local run = runOf(ctx)
+            return ev()[case.name] > ctx.count0 and idle(run),
+                string.format("%s %d, now %s", case.name, ev()[case.name] - ctx.count0,
+                    run and tostring(run.pattern) or "-")
+        end, 400, case.name .. " runs and ends")
+        if case.name == "rush" or case.name == "rain" then plan.wait(120) end
+        plan.check(case.name .. ": its coins and sounds come out and nothing is summoned", function(_, ctx)
+            local fired = ev().byPattern[case.name] - ctx.coins0
+            local others = 0
+            for _, e in ipairs(Isaac.GetRoomEntities()) do
+                if e:IsActiveEnemy(false) and e.Type ~= GREED and e.Type ~= EntityType.ENTITY_ULTRA_COIN then
+                    others = others + 1
+                end
+            end
+            local ok = others == 0 and ev().sounds > ctx.sounds0
+            if case.coins then ok = ok and fired == case.coins end
+            if case.name == "rush" then ok = ok and fired > 0 and fired % 3 == 0 end
+            if case.name == "rain" then
+                ok = ok and ev().marks - ctx.marks0 == 6 and ev().bombs - ctx.bombs0 == 6
+            end
+            local want = case.coins and tostring(case.coins)
+                or (case.name == "rush" and "a trail, every coin split in two" or "0")
+            return ok, string.format("%d coins (want %s), %d marks, %d bomb coins, %d sounds, %d other enemies",
+                fired, want, ev().marks - ctx.marks0, ev().bombs - ctx.bombs0, ev().sounds - ctx.sounds0, others)
+        end)
+    end
+    for _, combo in ipairs({ "ring_boomerang", "rush_spiral", "rain_ring" }) do
+        plan.act(function(_, ctx)
+            local parts = GA().data.combos[combo]
+            ctx.combo0, ctx.links0 = ev()[combo], ev().links
+            ctx.a0, ctx.b0 = ev()[parts[1]], ev()[parts[2]]
+            GA()._test.force(ctx.greed.Ref:ToNPC(), combo)
+        end)
+        plan.waitUntil(function(_, ctx)
+            return ev()[combo] > ctx.combo0 and idle(runOf(ctx)), string.format("%s running", combo)
+        end, 600, combo .. " runs and ends")
+        plan.check(combo .. ": both parts in order with one pause between", function(_, ctx)
+            local parts = GA().data.combos[combo]
+            local a, b = ev()[parts[1]] - ctx.a0, ev()[parts[2]] - ctx.b0
+            local links = ev().links - ctx.links0
+            return a == 1 and b == 1 and links == 1 and runOf(ctx).last == combo,
+                string.format("%s %d, %s %d, pauses %d", parts[1], a, parts[2], b, links)
+        end)
+        plan.wait(90)
+    end
+    -- he rests after a pattern: a summon the engine picks meanwhile is walking
+    plan.act(function(_, ctx)
+        GA()._test.hold(ctx.greed.Ref:ToNPC(), false)
+        ctx.count0 = ev().ring
+        GA()._test.force(ctx.greed.Ref:ToNPC(), "ring")
+    end)
+    plan.waitUntil(function(_, ctx) return ev().ring > ctx.count0 and idle(runOf(ctx)), "ring" end, 200, "a ring")
+    plan.act(function(_, ctx)
+        local npc = ctx.greed.Ref:ToNPC()
+        ctx.rested0, ctx.total0 = ev().rested, patternsRun()
+        npc.State = NpcState.STATE_SUMMON
+    end)
+    plan.wait(2)
+    plan.check("a summon during his rest is turned back into walking", function(_, ctx)
+        local npc = ctx.greed.Ref:ToNPC()
+        return ev().rested > ctx.rested0 and patternsRun() == ctx.total0 and npc.State ~= NpcState.STATE_SUMMON,
+            string.format("rested %d, patterns %d, state %d", ev().rested - ctx.rested0, patternsRun() - ctx.total0,
+                npc.State)
+    end)
+    plan.act(function(_, ctx)
+        ctx.rage0 = ev().rage
+        ctx.greed.Ref.HitPoints = 4000
+    end)
+    plan.waitUntil(function(_, ctx)
+        local run = runOf(ctx)
+        return run ~= nil and run.rage == true and ev().rage > ctx.rage0, "no rage yet"
+    end, 30, "he rages under half health")
+    plan.act(function(_, ctx) ctx.total0 = patternsRun() end)
+    plan.waitUntil(function(_, ctx)
+        return patternsRun() > ctx.total0, string.format("%d patterns", patternsRun() - ctx.total0)
+    end, 400, "in a rage a pattern starts by itself")
+    plan.waitUntil(function(_, ctx)
+        return idle(runOf(ctx)), "busy"
+    end, 600, "that pattern ends")
+    plan.act(function(_, ctx)
+        GA()._test.hold(ctx.greed.Ref:ToNPC(), true)
+        ctx.coins0, ctx.count0 = ev().byPattern.ring, ev().ring
+        GA()._test.force(ctx.greed.Ref:ToNPC(), "ring")
+    end)
+    plan.waitUntil(function(_, ctx)
+        return ev().ring > ctx.count0 and idle(runOf(ctx)), "ring running"
+    end, 200, "a raging ring")
+    plan.check("a raging ring fires three rings of fourteen", function(_, ctx)
+        local fired = ev().byPattern.ring - ctx.coins0
+        return fired == 42, string.format("%d coins (want 42)", fired)
+    end)
+    win(plan, "Greed killed", GREED)
+    plan.check("his coins, marks and bomb coins went with him", function()
+        local coins = #Isaac.FindByType(EntityType.ENTITY_PROJECTILE, ProjectileVariant.PROJECTILE_COIN)
+        local bombs = #Isaac.FindByType(EntityType.ENTITY_ULTRA_COIN)
+        return coins == 0 and bombs == 0, string.format("%d coin shots, %d bomb coins left", coins, bombs)
     end)
 end)
 

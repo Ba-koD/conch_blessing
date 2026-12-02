@@ -292,13 +292,14 @@ class PlunderTests(unittest.TestCase):
             local fromGreed=M.onEntitySpawn(nil,5,20,1,nil,nil,greed,11)
             local fromStranger=M.onEntitySpawn(nil,5,20,1,nil,nil,stranger,12)
             local fromNobody=M.onEntitySpawn(nil,5,20,1,nil,nil,nil,13)
-            local notPickup=M.onEntitySpawn(nil,9,0,0,nil,nil,greed,14)   -- Greed's shots stay
+            local shot=M.onEntitySpawn(nil,9,0,0,nil,nil,greed,14)   -- Greed's shots come out as coins (2026-12-02)
             local effect={Variant=0,InitSeed=11,alive=true}; function effect:Remove() self.alive=false end
             local other={Variant=0,InitSeed=99,alive=true}; function other:Remove() self.alive=false end
             M.onEffectInit(nil,effect); M.onEffectInit(nil,other)
-            return before, table.concat(fromGreed,','), fromStranger, fromNobody, notPickup, effect.alive, other.alive
+            return before, table.concat(fromGreed,','), fromStranger, fromNobody, table.concat(shot,','), effect.alive,
+                other.alive
         ''')
-        self.assertEqual(result, (None, '1000,0,0,11', None, None, None, False, True))
+        self.assertEqual(result, (None, '1000,0,0,11', None, None, '9,7,0,14', False, True))
 
     def test_drops_are_stopped_for_a_while_after_the_fight_then_not(self):
         result = self.run_lua('''
@@ -492,6 +493,50 @@ class PlunderTests(unittest.TestCase):
         self.assertEqual(result, ('ui.plunder.greed:175|50', 'ui.plunder.greed:525|150', None,
                                   'ui.plunder.fallen:2|175|50', 'ui.plunder.fallen:1|175|50', None,
                                   'ui.plunder.satan:350|100', None, None))
+
+    def test_only_the_fights_greed_gets_the_patterns(self):
+        # User request 2026-12-02: the patterns are for the Greed Plunder brings,
+        # and the bomb coins his coin rain drops count as the fight's (their
+        # drops stopped, no reward).
+        result = self.run_lua('''
+            local G=M.greed
+            local p=player(5); local k=pickup(15)
+            local stranger={Type=50,Variant=0,data={}}; function stranger:GetData() return self.data end
+            local B=G._test.bound()
+            local outside=B.isOurs(stranger)
+            M.onPickupCollision(nil,k,p)
+            local greed=spawned[1]
+            local bomb={data={},flags=0}
+            function bomb:GetData() return self.data end
+            function bomb:ToNPC() return self end
+            function bomb:AddEntityFlags(f) self.flags=self.flags|f end
+            local plainBomb=M.isFightEnemy(bomb)
+            B.mark(bomb)
+            local during=B.isOurs(greed)
+            M.reset()
+            return outside, during, B.isOurs(stranger), plainBomb, M.isFightEnemy(bomb), bomb.flags==EntityFlag.FLAG_NO_REWARD,
+                B.isOurs(greed)
+        ''')
+        self.assertEqual(result, (False, True, False, False, True, True, False))
+
+    def test_greeds_own_shots_come_out_as_coins(self):
+        # User request 2026-12-02: his three normal shots are coins too; his
+        # coin rings and anyone else's shots stay as they are.
+        result = self.run_lua('''
+            EntityType.ENTITY_PROJECTILE=9
+            ProjectileVariant={PROJECTILE_COIN=7}
+            local p=player(5); local k=pickup(15)
+            M.onPickupCollision(nil,k,p)
+            local greed=spawned[1]
+            local shot=M.onEntitySpawn(nil,9,0,0,Vector(0,0),Vector(0,0),greed,601)
+            local coin=M.onEntitySpawn(nil,9,7,0,Vector(0,0),Vector(0,0),greed,602)
+            local stranger={Type=10,GetData=function() return {} end}
+            local other=M.onEntitySpawn(nil,9,0,0,Vector(0,0),Vector(0,0),stranger,603)
+            M.reset()
+            local after=M.onEntitySpawn(nil,9,0,0,Vector(0,0),Vector(0,0),greed,604)
+            return shot[1], shot[2], shot[3], shot[4], coin, other, after, T.evidence.shots
+        ''')
+        self.assertEqual(result, (9, 7, 0, 601, None, None, None, 1))
 
     def test_health_is_shown_whole_or_to_one_decimal(self):
         result = self.run_lua('''
