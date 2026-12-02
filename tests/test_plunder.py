@@ -487,8 +487,17 @@ class PlunderTests(unittest.TestCase):
                     local k=pickup(-2); k.InitSeed=seed; return M.eidLine(k,player(0,4,4,0)) end)(),
                 M.eidLine(pickup(15),player(0,6,6,0,0)), M.eidLine(pickup(-1000),player(0))
         ''')
-        self.assertEqual(result, ('ui.plunder.greed:50', 'ui.plunder.greed:150', None, 'ui.plunder.fallen:2|50',
-                                  'ui.plunder.fallen:1|50', None, 'ui.plunder.satan:100', None, None))
+        # The enemy's health for the reader's damage now (3.5), then the multiple
+        # (user request 2026-12-02).
+        self.assertEqual(result, ('ui.plunder.greed:175|50', 'ui.plunder.greed:525|150', None,
+                                  'ui.plunder.fallen:2|175|50', 'ui.plunder.fallen:1|175|50', None,
+                                  'ui.plunder.satan:350|100', None, None))
+
+    def test_health_is_shown_whole_or_to_one_decimal(self):
+        result = self.run_lua('''
+            return M.formatHealth(175), M.formatHealth(17.5), M.formatHealth(10/3), M.formatHealth(1)
+        ''')
+        self.assertEqual(result, ('175', '17.5', '3.3', '1'))
 
     def test_registry_row_and_text(self):
         registry = (ROOT / 'scripts/conch_blessing_items.lua').read_text(encoding='utf-8')
@@ -506,9 +515,10 @@ class PlunderTests(unittest.TestCase):
             self.assertIn('REPENTOGON', entry, lang)  # the hand-over uses ForceCollide: recommended
             ui = re.search(r'        plunder = \{ greed = "([^"]*)", fallen = "([^"]*)", satan = "([^"]*)" \}', text)
             self.assertIsNotNone(ui, lang)
-            self.assertEqual(ui.group(1).count('%s'), 1, lang)
-            self.assertEqual(ui.group(2).count('%s'), 2, lang)
-            self.assertEqual(ui.group(3).count('%s'), 1, lang)
+            # health, multiple (and the Fallen's count first)
+            self.assertEqual(ui.group(1).count('%s'), 2, lang)
+            self.assertEqual(ui.group(2).count('%s'), 3, lang)
+            self.assertEqual(ui.group(3).count('%s'), 2, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
         self.assertIn('name = "약탈"', kr)
         self.assertIn('"#그리드 체력은 모자란 돈 1원마다 내 공격력의 5배입니다",', kr)

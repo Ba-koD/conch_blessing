@@ -1136,7 +1136,7 @@ return {
                 bug_fix = "벌레 잡기: 저주 없애기",
             },
         },
-        plunder = { greed = "{{Warning}} 빼앗기 : 그리드 (체력 때리는 힘 %s배)", fallen = "{{Warning}} 빼앗기 : 폴른 %s마리 (체력 때리는 힘 %s배)", satan = "{{Warning}} 빼앗기 : 사탄 (체력 때리는 힘 %s배)" },
+        plunder = { greed = "{{Warning}} 빼앗기 : 그리드 (체력 %s, 때리는 힘 %s배)", fallen = "{{Warning}} 빼앗기 : 폴른 %s마리 (하나마다 체력 %s, 때리는 힘 %s배)", satan = "{{Warning}} 빼앗기 : 사탄 (체력 %s, 때리는 힘 %s배)" },
         gebo = {
             options = "#{{Card%s}} %s 가운데 하나로 바뀝니다",
             none = "#{{Card%s}} 바꿀 수 없습니다",

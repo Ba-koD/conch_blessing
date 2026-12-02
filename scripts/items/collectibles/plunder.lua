@@ -734,15 +734,26 @@ end
 
 -- The line a pickup's description gets when its reader holds Plunder and
 -- touching it would start a fight.
+-- An enemy's health as the description shows it: whole numbers plainly,
+-- anything else to one decimal.
+function M.formatHealth(value)
+    local text = string.format("%.1f", tonumber(value) or 0)
+    return (text:gsub("%.0$", ""))
+end
+
+-- The line a pickup's description gets: the enemy, its health for this
+-- player's damage now (user request 2026-12-02) and that health as a multiple
+-- of the damage.
 function M.eidLine(pickup, player)
     if not holds(player) then return nil end
     local plan = M.planForPickup(pickup, player)
     if not plan then return nil end
     local Locale = ConchBlessing.Locale
     if not Locale then return nil end
-    if plan.kind == "greed" then return Locale.text("ui.plunder.greed", tostring(plan.times)) end
-    if plan.kind == "satan" then return Locale.text("ui.plunder.satan", tostring(plan.times)) end
-    return Locale.text("ui.plunder.fallen", tostring(plan.count), tostring(plan.times))
+    local health = M.formatHealth(M.healthFor(plan.times, player.Damage))
+    if plan.kind == "greed" then return Locale.text("ui.plunder.greed", health, tostring(plan.times)) end
+    if plan.kind == "satan" then return Locale.text("ui.plunder.satan", health, tostring(plan.times)) end
+    return Locale.text("ui.plunder.fallen", tostring(plan.count), health, tostring(plan.times))
 end
 
 local function reader(entity)

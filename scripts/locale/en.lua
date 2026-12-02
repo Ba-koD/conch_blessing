@@ -1093,7 +1093,7 @@ return {
                 bug_fix = "Bug Fix: curses removed",
             },
         },
-        plunder = { greed = "{{Warning}} Plunder: Greed (health %sx your damage)", fallen = "{{Warning}} Plunder: The Fallen x%s (health %sx your damage)", satan = "{{Warning}} Plunder: Satan (health %sx your damage)" },
+        plunder = { greed = "{{Warning}} Plunder: Greed (%s health, %sx your damage)", fallen = "{{Warning}} Plunder: The Fallen x%s (%s health each, %sx your damage)", satan = "{{Warning}} Plunder: Satan (%s health, %sx your damage)" },
         gebo = {
             options = "#{{Card%s}} Turns into one of %s",
             none = "#{{Card%s}} Cannot change",

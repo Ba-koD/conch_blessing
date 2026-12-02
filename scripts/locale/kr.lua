@@ -1136,7 +1136,7 @@ return {
                 bug_fix = "버그 수정: 저주 없애기",
             },
         },
-        plunder = { greed = "{{Warning}} 약탈 : 그리드 (체력 공격력 %s배)", fallen = "{{Warning}} 약탈 : 폴른 %s마리 (체력 공격력 %s배)", satan = "{{Warning}} 약탈 : 사탄 (체력 공격력 %s배)" },
+        plunder = { greed = "{{Warning}} 약탈 : 그리드 (체력 %s, 공격력 %s배)", fallen = "{{Warning}} 약탈 : 폴른 %s마리 (마리당 체력 %s, 공격력 %s배)", satan = "{{Warning}} 약탈 : 사탄 (체력 %s, 공격력 %s배)" },
         gebo = {
             options = "#{{Card%s}} %s 중 하나로 바뀝니다",
             none = "#{{Card%s}} 바꿀 수 없습니다",
