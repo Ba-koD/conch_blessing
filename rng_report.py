@@ -48,6 +48,7 @@ SRC = {
     "underdog": "scripts/items/collectibles/underdog.lua",
     "landmine": "scripts/items/collectibles/landmine.lua",
     "giveaway": "scripts/items/collectibles/giveaway.lua",
+    "patchnotes": "scripts/items/collectibles/patch_notes.lua",
 }
 
 _cache: dict[str, list[str]] = {}
@@ -835,6 +836,73 @@ def build(samples: int, seed: int) -> str:
         b = sum(1 for x in small_seeds if giveaway_roll(x) < chance) / samples
         rows.append([str(n), f"**{chance:.0%}**", f"{a:.3%}", f"{b:.3%}"])
     w("\n".join(table(["Copies held", "Exact P (free)", "Measured, random seeds", "Measured, seeds 1.."], rows)))
+    w("")
+
+    # 18 -------------------------------------------------------------------------
+    pn = lines("patchnotes")
+    specials = [(i + 1, m.group(1), float(m.group(2))) for i, ln in enumerate(pn)
+                if (m := re.match(r'^\s*\{ key = "([a-z_]+)", chance = ([0-9.]+) \},', ln))]
+    if len(specials) != 8:
+        sys.exit("ERROR: expected 8 special patches in " + SRC["patchnotes"])
+    pn_salt = [(i + 1, m.group(1)) for i, ln in enumerate(pn)
+               if (m := re.match(r"^\s*salt\s*=\s*(0x[0-9a-fA-F]+)\s*,", ln))]
+    if not pn_salt:
+        sys.exit("ERROR: constant 'salt' not found in " + SRC["patchnotes"])
+    psalt = int(pn_salt[0][1], 16)
+    up, up_cite = const("patchnotes", "up")
+    down, down_cite = const("patchnotes", "down")
+    picks, picks_cite = const("patchnotes", "picks")
+    stats = 6
+
+    def pn_roll(seed: int, n: int) -> float:
+        h = (seed ^ psalt ^ (n * 0x9E3779B9)) & 0xFFFFFFFF
+        h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF
+        h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF
+        h ^= h >> 16
+        return h / 4294967296
+
+    def pn_kind(value: float) -> str:
+        edge = 0.0
+        for _, key, chance in specials:
+            edge += chance
+            if value < edge:
+                return key
+        return "patch"
+
+    w("## 18. Patch Notes")
+    w("")
+    w("Every new floor each holder gets a patch from a roll of the floor's stage seed mixed with the holder's InitSeed")
+    w(f"(salt = {pn_salt[0][1]}, `{SRC['patchnotes']}:{pn_salt[0][0]}`, the same 32-bit finaliser as Giveaway, with the")
+    w("draw number times 0x9e3779b9 mixed in): draw 0 picks the kind, a special patch by its chance and an ordinary")
+    w(f"patch otherwise. An ordinary patch rolls picks = {picks:g} ({picks_cite}) different stats of six, luck included,")
+    w(f"each up (x{up:g}, {up_cite}) or down (x{down:g}, {down_cite}) on a draw of its own below or above one half, so a")
+    w(f"patch averages x{(up + down) / 2:g}. A special with nothing to act on becomes an ordinary patch, which the table")
+    w("does not count.")
+    w("")
+    seeds = [rng.getrandbits(32) for _ in range(samples)]
+    counts: dict[str, int] = {}
+    for x in seeds:
+        k = pn_kind(pn_roll(x, 0))
+        counts[k] = counts.get(k, 0) + 1
+    rows = []
+    for line, key, chance in specials:
+        rows.append([key, f"**{chance:.1%}**", f"{counts.get(key, 0) / samples:.3%}", f"`{SRC['patchnotes']}:{line}`"])
+    ordinary = 1 - sum(c for _, _, c in specials)
+    rows.append(["ordinary patch", f"**{ordinary:.1%}**", f"{counts.get('patch', 0) / samples:.3%}", "the rest"])
+    w("\n".join(table(["Kind", "Exact P", "Measured", "Source"], rows)))
+    w("")
+    ups = 0
+    hits = [0] * stats
+    for x in seeds[: samples // 2]:
+        pool = list(range(stats))
+        for k in range(1, int(picks) + 1):
+            idx = int(pn_roll(x, 1 + 2 * k) * len(pool))
+            hits[pool.pop(idx)] += 1
+            if pn_roll(x, 1 + 2 * k + 1) < 0.5:
+                ups += 1
+    n = (samples // 2) * int(picks)
+    w(f"A stat rolled up: **50%**, measured {ups / n:.3%}. Each stat is picked by an ordinary patch with **{picks / stats:.1%}**,")
+    w("measured " + ", ".join(f"{h / (samples // 2):.2%}" for h in hits) + ".")
     w("")
 
     return "\n".join(md) + "\n"

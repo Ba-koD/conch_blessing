@@ -510,6 +510,45 @@ function probe.giveaway(samples)
     end
 end
 
+-- --------------------------------------------------------------- patch notes
+-- The shipped floor roll over engine seeds: each kind's share, a stat's chance
+-- to go up and each stat's chance to be picked (rng_report.py section 18).
+function probe.patchNotes(samples)
+    header("Patch Notes (each floor: a special patch by its chance, else two stats each up or down)")
+    local module = ConchBlessing.patchNotes
+    local t = module and module._test
+    if not t or not t.roll or not t.kindOf or not t.pickStats then out("SKIPPED (module not loaded)") return end
+    local rng = RNG()
+    local seed = Random()
+    if seed == 0 then seed = 1 end
+    rng:SetSeed(seed, 35)
+    local counts, ups, picks, hits = {}, 0, 0, {}
+    for _ = 1, samples do
+        local s = rng:Next()
+        local kind = t.kindOf(t.roll(s, 0))
+        counts[kind] = (counts[kind] or 0) + 1
+        for _, pick in ipairs(t.pickStats(s, module.data.picks, 1)) do
+            picks = picks + 1
+            if pick.dir > 0 then ups = ups + 1 end
+            hits[pick.stat] = (hits[pick.stat] or 0) + 1
+        end
+    end
+    local ordinary = 1
+    for _, special in ipairs(module.data.specials) do
+        ordinary = ordinary - special.chance
+        out(string.format("  %-13s configured=%6.2f%%  measured=%7.3f%%", special.key, special.chance * 100,
+            (counts[special.key] or 0) / samples * 100))
+    end
+    out(string.format("  %-13s configured=%6.2f%%  measured=%7.3f%%", "patch", ordinary * 100,
+        (counts.patch or 0) / samples * 100))
+    out(string.format("  stat up: configured= 50.00%%  measured=%7.3f%%", ups / math.max(1, picks) * 100))
+    local parts = {}
+    for _, stat in ipairs(module.STATS) do
+        parts[#parts + 1] = string.format("%s %.2f%%", stat, (hits[stat] or 0) / samples * 100)
+    end
+    out("  each stat picked (configured 33.33%): " .. table.concat(parts, ", "))
+end
+
 -- --------------------------------------------------------------- underdog
 -- The shipped weighted draw over a stand-in pool whose quality 0-1 share is p:
 -- item 1 is quality 0, item 2 quality 3.
@@ -657,6 +696,7 @@ function probe.run(params)
     probe.underdog(samples)
     probe.landmine(samples)
     probe.giveaway(samples)
+    probe.patchNotes(samples)
     probe.injectableDeath()
     out("")
     out("cb test rng: done")

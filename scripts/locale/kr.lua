@@ -788,6 +788,22 @@ return {
                 aging_curve = "방을 클리어할 때마다 감소치가 감소 대신 증가합니다",
             },
         },
+        PATCH_NOTES = {
+            name = "패치노트",
+            description = "자세한 내용은 공지사항을 확인해 주세요",
+            eid = {
+                "층마다 패치노트가 나와 능력치 2개가 무작위로 x1.2 또는 x0.8 되며 누적됩니다",
+                "#20% 확률로 특별 패치가 대신 나옵니다",
+                "#{{ArrowUp}} 핫픽스(4%) : 최근 하향 취소",
+                "#{{ArrowUpDown}} 대규모 업데이트(4%) : 능력치 4개를 상/하향",
+                "#{{ConchPatchRollback}} 롤백(3%) : 직전 패치 되돌리기",
+                "#{{Warning}} 긴급 점검(3%) : 패치 없음(동전, 폭탄, 열쇠 5개씩)",
+                "#{{ArrowDown}} 의도된 사항(2%) : 하향 한번 더",
+                "#{{ConchPatchBalance}} 밸런스 조정(2%) : 가장 높은건 하향, 가장 낮은건 상향",
+                "#{{ConchPatchSeasonReset}} 시즌 초기화(0.5%) : 패치 전부 삭제",
+                "#{{ConchPatchBugFix}} 버그 수정(1.5%) : 저주 없애기",
+            },
+        },
 
         -- Familiars
         TIME_MONEY = {
@@ -1094,6 +1110,20 @@ return {
                 planetarium = "천체관", ultrasecret = "일급비밀방",
             },
             chance = "#{{ColorYellow}}현재 아침밥으로 변할 확률 : %s{{CR}}",
+        },
+        patch_notes = {
+            title = "패치노트 v%s", up = "%s 상향", down = "%s 하향", join = ", ",
+            stats = { Damage = "공격력", Tears = "연사", Range = "사거리", Speed = "이동 속도", ShotSpeed = "탄속", Luck = "행운" },
+            kinds = {
+                hotfix = "핫픽스: %s 하향 취소",
+                big_update = "대규모 업데이트: %s",
+                rollback = "롤백: 직전 패치 되돌리기",
+                maintenance = "긴급 점검: 패치 없음 (동전, 폭탄, 열쇠 5개씩)",
+                intended = "의도된 사항: %s 하향 한번 더",
+                balance = "밸런스 조정: %s 하향, %s 상향",
+                season_reset = "시즌 초기화: 패치 전부 삭제",
+                bug_fix = "버그 수정: 저주 없애기",
+            },
         },
         gebo = {
             options = "#{{Card%s}} %s 중 하나로 바뀝니다",

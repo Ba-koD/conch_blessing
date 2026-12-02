@@ -1273,6 +1273,31 @@ ConchBlessing.ItemData = {
             [{ type = "collectible", name = "Aging Curve" }] = "aging_curve",
         },
     },
+    PATCH_NOTES = {
+        -- 패치노트 (user design 2026-12-02): Dataminer's neutral answer. Every
+        -- new floor brings a balance patch that adds up: two stats, each up
+        -- (x1.2) or down (x0.8), luck included, or now and then a special
+        -- patch (hotfix, big update, rollback, maintenance, intended, balance,
+        -- season reset, bug fix). Copies change nothing.
+        type = "passive",
+        id = Isaac.GetItemIdByName("Patch Notes"),
+        gfx = "patch_notes.png",
+        tags = "summonable",
+        pool = { RoomType.ROOM_TREASURE }, -- Dataminer's pool
+        quality = 2,
+        hidden = false,
+        shopprice = 15,
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_DATAMINER, type = "collectible" },
+        flag = "neutral",
+        script = "scripts/items/collectibles/patch_notes",
+        callbacks = {
+            postNewLevel = "patchNotes.onNewLevel",
+            postUpdate = "patchNotes.onUpdate",
+            postGameStarted = "patchNotes.onGameStarted",
+            preGameExit = "patchNotes.onGameExit",
+        },
+    },
 
     -- The twelve zodiac items (십이지) close the collectible group in their own
     -- order, 자 … 해, followed by the familiars and trinkets.

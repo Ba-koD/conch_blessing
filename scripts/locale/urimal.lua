@@ -788,6 +788,22 @@ return {
                 aging_curve = "방 안의 적을 모두 없앨 때마다 줄어드는 값이 줄지 않고 늘어납니다",
             },
         },
+        PATCH_NOTES = {
+            name = "고침 알림",
+            description = "자세한 내용은 알림판을 보아 주세요",
+            eid = {
+                "층마다 고침 알림이 나와 능력 2개가 아무렇게나 x1.2 또는 x0.8 되며 쌓입니다",
+                "#2할 꼴로 특별한 고침이 대신 나옵니다",
+                "#{{ArrowUp}} 급한 고침(4푼) : 가장 최근 내림 없던 일로",
+                "#{{ArrowUpDown}} 큰 고침(4푼) : 능력 4개를 올리거나 내림",
+                "#{{ConchPatchRollback}} 되돌리기(3푼) : 바로 앞 고침 되돌리기",
+                "#{{Warning}} 급한 손질(3푼) : 고침 없음(동전, 폭탄, 열쇠 5개씩)",
+                "#{{ArrowDown}} 일부러 그랬음(2푼) : 내림 한 번 더",
+                "#{{ConchPatchBalance}} 고르게 맞춤(2푼) : 가장 높은 건 내리고, 가장 낮은 건 올림",
+                "#{{ConchPatchSeasonReset}} 철 새로 시작(5리) : 고침 모두 지우기",
+                "#{{ConchPatchBugFix}} 벌레 잡기(1푼 5리) : 저주 없애기",
+            },
+        },
 
         -- Familiars
         TIME_MONEY = {
@@ -1094,6 +1110,20 @@ return {
                 planetarium = "별 보는 방", ultrasecret = "더 깊이 숨은 방",
             },
             chance = "#{{ColorYellow}}지금 아침밥으로 바뀔 확률 : %s{{CR}}",
+        },
+        patch_notes = {
+            title = "고침 알림 v%s", up = "%s 올림", down = "%s 내림", join = ", ",
+            stats = { Damage = "때리는 힘", Tears = "쏘는 빠르기", Range = "닿는 거리", Speed = "움직이는 빠르기", ShotSpeed = "날아가는 빠르기", Luck = "행운" },
+            kinds = {
+                hotfix = "급한 고침: %s 내림 없던 일로",
+                big_update = "큰 고침: %s",
+                rollback = "되돌리기: 바로 앞 고침 되돌리기",
+                maintenance = "급한 손질: 고침 없음 (동전, 폭탄, 열쇠 5개씩)",
+                intended = "일부러 그랬음: %s 한 번 더 내림",
+                balance = "고르게 맞춤: %s 내림, %s 올림",
+                season_reset = "철 새로 시작: 고침 모두 지우기",
+                bug_fix = "벌레 잡기: 저주 없애기",
+            },
         },
         gebo = {
             options = "#{{Card%s}} %s 가운데 하나로 바뀝니다",

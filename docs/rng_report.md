@@ -540,3 +540,28 @@ below over random 32-bit seeds (as the engine hands out) and over small sequenti
 | 5 | **100%** | 100.000% | 100.000% |
 | 6 | **100%** | 100.000% | 100.000% |
 
+## 18. Patch Notes
+
+Every new floor each holder gets a patch from a roll of the floor's stage seed mixed with the holder's InitSeed
+(salt = 0x7f4a7c15, `scripts/items/collectibles/patch_notes.lua:52`, the same 32-bit finaliser as Giveaway, with the
+draw number times 0x9e3779b9 mixed in): draw 0 picks the kind, a special patch by its chance and an ordinary
+patch otherwise. An ordinary patch rolls picks = 2 (`scripts/items/collectibles/patch_notes.lua:38`) different stats of six, luck included,
+each up (x1.2, `scripts/items/collectibles/patch_notes.lua:36`) or down (x0.8, `scripts/items/collectibles/patch_notes.lua:37`) on a draw of its own below or above one half, so a
+patch averages x1. A special with nothing to act on becomes an ordinary patch, which the table
+does not count.
+
+| Kind | Exact P | Measured | Source |
+|---|---|---|---|
+| hotfix | **4.0%** | 3.900% | `scripts/items/collectibles/patch_notes.lua:43` |
+| big_update | **4.0%** | 4.031% | `scripts/items/collectibles/patch_notes.lua:44` |
+| rollback | **3.0%** | 3.048% | `scripts/items/collectibles/patch_notes.lua:45` |
+| maintenance | **3.0%** | 3.020% | `scripts/items/collectibles/patch_notes.lua:46` |
+| intended | **2.0%** | 2.028% | `scripts/items/collectibles/patch_notes.lua:47` |
+| balance | **2.0%** | 1.987% | `scripts/items/collectibles/patch_notes.lua:48` |
+| bug_fix | **1.5%** | 1.510% | `scripts/items/collectibles/patch_notes.lua:49` |
+| season_reset | **0.5%** | 0.488% | `scripts/items/collectibles/patch_notes.lua:50` |
+| ordinary patch | **80.0%** | 79.987% | the rest |
+
+A stat rolled up: **50%**, measured 50.016%. Each stat is picked by an ordinary patch with **33.3%**,
+measured 33.49%, 33.24%, 33.44%, 33.15%, 33.18%, 33.49%.
+

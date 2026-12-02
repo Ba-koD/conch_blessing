@@ -57,4 +57,5 @@ return {
     { key = "RAINMAKERS_ROSE" },
     { key = "GIVEAWAY" },
     { key = "INFANT_REGRESSION" },
+    { key = "PATCH_NOTES" },
 }

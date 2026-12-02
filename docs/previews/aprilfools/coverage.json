@@ -310,6 +310,11 @@
     "detail": "gfx/items/collectibles/ox_af3d.png"
   },
   {
+    "source": "gfx/items/collectibles/patch_notes.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Patch Notes, added 2026-12-02)"
+  },
+  {
     "source": "gfx/items/collectibles/pig.png",
     "status": "modelled",
     "detail": "gfx/items/collectibles/pig_af3d.png"
@@ -513,6 +518,11 @@
     "source": "gfx/ui/conch_cereal_ui.png",
     "status": "pending",
     "detail": "3D model not built yet (Cereal bowl and HUD marks, added 2026-11-24)"
+  },
+  {
+    "source": "gfx/ui/conch_patch_notes_eid.png",
+    "status": "preserved",
+    "detail": "EID text icons (Patch Notes special patches), drawn like EID's own inline icons; preserve legibility in description lines"
   },
   {
     "source": "gfx/ui/MagicConch.png",

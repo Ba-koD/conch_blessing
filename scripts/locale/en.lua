@@ -802,6 +802,22 @@ return {
                 aging_curve = "Every room cleared, the values that fall rise instead of falling",
             },
         },
+        PATCH_NOTES = {
+            name = "Patch Notes",
+            description = "See the announcement for details",
+            eid = {
+                "Every floor a patch comes out: 2 random stats become x1.2 or x0.8, and patches add up",
+                "#20% chance a special patch comes out instead",
+                "#{{ArrowUp}} Hotfix (4%) : the latest nerf is cancelled",
+                "#{{ArrowUpDown}} Big Update (4%) : 4 stats go up or down",
+                "#{{ConchPatchRollback}} Rollback (3%) : the previous patch is undone",
+                "#{{Warning}} Emergency Maintenance (3%) : no patch (5 coins, bombs and keys each)",
+                "#{{ArrowDown}} Working As Intended (2%) : the latest nerf once more",
+                "#{{ConchPatchBalance}} Balance Changes (2%) : the highest goes down, the lowest goes up",
+                "#{{ConchPatchSeasonReset}} Season Reset (0.5%) : every patch is deleted",
+                "#{{ConchPatchBugFix}} Bug Fix (1.5%) : curses are removed",
+            },
+        },
 
         -- Familiars
         TIME_MONEY = {
@@ -1051,6 +1067,20 @@ return {
                 planetarium = "Planetarium", ultrasecret = "Ultra Secret Room",
             },
             chance = "#{{ColorYellow}}Current chance of Breakfast: %s{{CR}}",
+        },
+        patch_notes = {
+            title = "Patch Notes v%s", up = "%s buffed", down = "%s nerfed", join = ", ",
+            stats = { Damage = "Damage", Tears = "Tears", Range = "Range", Speed = "Speed", ShotSpeed = "Shot speed", Luck = "Luck" },
+            kinds = {
+                hotfix = "Hotfix: %s nerf cancelled",
+                big_update = "Big Update: %s",
+                rollback = "Rollback: previous patch undone",
+                maintenance = "Emergency Maintenance: no patch (5 coins, bombs and keys each)",
+                intended = "Working As Intended: %s nerfed again",
+                balance = "Balance Changes: %s nerfed, %s buffed",
+                season_reset = "Season Reset: every patch deleted",
+                bug_fix = "Bug Fix: curses removed",
+            },
         },
         gebo = {
             options = "#{{Card%s}} Turns into one of %s",

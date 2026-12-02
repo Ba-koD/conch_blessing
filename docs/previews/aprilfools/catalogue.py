@@ -12,6 +12,7 @@ EXCEPTIONS={
  'gfx/effects/conch_upgrade_spotlight.png':'light falloff, not a physical object',
  'gfx/font/Kkubulim_0.png':'font atlas; preserve text readability',
  'gfx/items/shop/conch_giveaway_free.png':'price-tag lettering (FREE!), like the engine price font; preserve text readability',
+ 'gfx/ui/conch_patch_notes_eid.png':"EID text icons (Patch Notes special patches), drawn like EID's own inline icons; preserve legibility in description lines",
  'gfx/effects/conch_ox.png':'retired sheet; runtime conch_ox.anm2 uses directions/equipped sleep',
  'gfx/effects/conch_ox_sleep.png':'retired sheet; runtime uses conch_ox_sleep_equipped',
  'gfx/items/collectibles/tmp.png':'unused template',
@@ -34,6 +35,7 @@ PENDING={
  'gfx/items/collectibles/rainmakers_rose.png':'3D model not built yet (Rose of the Rainmaker, added 2026-11-27)',
  'gfx/items/collectibles/giveaway.png':'3D model not built yet (Giveaway, added 2026-11-30)',
  'gfx/items/collectibles/infant_regression.png':'3D model not built yet (Infant Regression, added 2026-12-01)',
+ 'gfx/items/collectibles/patch_notes.png':'3D model not built yet (Patch Notes, added 2026-12-02)',
 }
 
 
