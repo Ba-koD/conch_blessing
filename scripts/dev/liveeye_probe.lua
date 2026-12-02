@@ -1,6 +1,6 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- Live Eye test bench: `cb test live_eye detail` restarts the run, checks that a missed
--- tear can be forgiven (50% + 5% per luck), that only unforgiven misses lower
+-- tear can be forgiven (5% per luck, no base since 2026-12-02), that only unforgiven misses lower
 -- the damage multiplier (by 0.25; a hit raises it by 0.1), that one copy keeps it
 -- within x0.5-x3 and every further copy raises the floor by 0.5 and the cap by 1,
 -- that a non-tear attack fixes it at half the cap and Rock Bottom at the cap, then
@@ -49,9 +49,10 @@ end
 -- others allow about four standard deviations of a binomial draw.
 local CASES = {
     { luck = -10, expected = 0.0, tolerance = 0 },
-    { luck = 0, expected = 0.5, tolerance = 30 },
-    { luck = 5, expected = 0.75, tolerance = 26 },
-    { luck = 10, expected = 1.0, tolerance = 0 },
+    { luck = 0, expected = 0.0, tolerance = 0 },
+    { luck = 5, expected = 0.25, tolerance = 26 },
+    { luck = 10, expected = 0.5, tolerance = 30 },
+    { luck = 20, expected = 1.0, tolerance = 0 },
 }
 
 local function build(plan)
@@ -107,19 +108,19 @@ local function build(plan)
 
     plan.section("multiplier", nil)
     plan.act(function(player)
-        player.Luck = 10
+        player.Luck = 20
         ConchBlessing.liveeye.setMultiplier(player, 2.0)
         for _ = 1, 5 do ConchBlessing.liveeye.handleMiss(player) end
     end)
-    plan.check("Luck 10: 5 misses leave the multiplier at x2.00", function(player)
+    plan.check("Luck 20: 5 misses leave the multiplier at x2.00", function(player)
         return math.abs(multiplier(player) - 2.0) < 1e-9, string.format("x%.2f", multiplier(player))
     end)
     plan.act(function(player)
-        player.Luck = -10
+        player.Luck = 0
         ConchBlessing.liveeye.setMultiplier(player, 2.0)
         for _ = 1, 2 do ConchBlessing.liveeye.handleMiss(player) end
     end)
-    plan.check("Luck -10: 2 misses lower it by 0.25 each", function(player)
+    plan.check("Luck 0: 2 misses lower it by 0.25 each", function(player)
         return math.abs(multiplier(player) - 1.5) < 1e-9, string.format("x%.2f", multiplier(player))
     end)
     plan.act(function(player)

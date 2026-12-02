@@ -24,7 +24,7 @@ return {
             description = "Misses happen",
             eid = {
                 "Hitting an enemy raises the {{Damage}}damage multiplier by 0.1; missing lowers it by 0.25.",
-                "#{{Luck}} 50% chance not to decrease. (5% per luck)",
+                "#{{Luck}} 5% chance per luck not to decrease.",
                 "#{{Damage}} Multiplier range x0.5~x3 (each extra copy: min +0.5, max +1)",
                 "#With a non-tear attack, the {{Damage}}damage multiplier is fixed at half the maximum.",
             },
@@ -764,7 +764,7 @@ return {
             description = "To the Rainmaker who rained first",
             eid = {
                 "{{Shotspeed}} Shot speed + 0.2",
-                "#{{Tears}} Homing tears fall from the sky at random, at a third of your fire rate",
+                "#{{Tears}} Homing tears fall from the sky at random every 5 / tears seconds",
                 "#Getting hit brings down 25 homing tears from the sky at once",
                 "#Holding several makes more tears fall normally",
             },
@@ -773,8 +773,8 @@ return {
                 brimstone = "Each drop raises a red twister where it lands",
                 technology = "The rain strikes down as lasers",
                 tech_x = "Each drop leaves a laser ring where it lands",
-                dr_fetus = "Bombs fall instead and explode (never hurt you)",
-                epic_fetus = "Rockets fall instead and explode widely (never hurt you)",
+                dr_fetus = "Bombs fall instead and explode",
+                epic_fetus = "Rockets fall instead and explode widely",
                 moms_knife = "The rain falls as piercing blades",
                 spirit_sword = "The rain falls as sword beams",
                 c_section = "The rain falls as fetuses",
@@ -785,7 +785,7 @@ return {
             name = "Giveaway",
             description = "Just claim it for now",
             eid = {
-                "Items for sale have a 20% chance to be given away for free",
+                "Items for sale have a 25% chance to be given away for free",
                 "#Leaving the room ends the giveaway",
             },
         },
@@ -823,8 +823,9 @@ return {
             description = "Grand Theft Auto!",
             eid = {
                 "Touching an item you can't afford makes you pay all your coins and fight Greed",
-                "#Greed has 2x your damage in health for every coin short",
-                "#Heart deals cost no health and bring The Fallen instead (with 20x your damage in health)",
+                "#Greed has 5x your damage in health for every coin short",
+                "#A heart deal that would leave you less health than its price costs no health and brings The Fallen instead (with 50x your damage in health)",
+                "#50% chance Satan comes instead of The Fallen",
                 "#{{Warning}} REPENTOGON recommended",
             },
         },
@@ -1092,7 +1093,7 @@ return {
                 bug_fix = "Bug Fix: curses removed",
             },
         },
-        plunder = { greed = "{{Warning}} Plunder: Greed (health %sx your damage)", fallen = "{{Warning}} Plunder: The Fallen x%s (health %sx your damage)" },
+        plunder = { greed = "{{Warning}} Plunder: Greed (health %sx your damage)", fallen = "{{Warning}} Plunder: The Fallen x%s (health %sx your damage)", satan = "{{Warning}} Plunder: Satan (health %sx your damage)" },
         gebo = {
             options = "#{{Card%s}} Turns into one of %s",
             none = "#{{Card%s}} Cannot change",

@@ -83,7 +83,7 @@ local function chanceCheck(player, key)
     elseif key == "SOFLAM" then
         actual = ConchBlessing.soflam._test.getProcChance(player); expected = math.min(1, math.max(0, 0.1 + luck * 0.05))
     elseif key == "LIVE_EYE" then
-        actual = ConchBlessing.liveeye._test.getMissForgiveChance(player); expected = math.min(1, math.max(0, 0.5 + luck * 0.05))
+        actual = ConchBlessing.liveeye._test.getMissForgiveChance(player); expected = math.min(1, math.max(0, luck * 0.05))
     elseif key == "VOID_DAGGER" then
         local sps = math.max(1, H.stats(player).Tears)
         local hooks = ConchBlessing.voiddagger._test

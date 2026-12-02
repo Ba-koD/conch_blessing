@@ -16,8 +16,9 @@ ConchBlessing.liveeye.data = {
     hitMultiplierIncrease = 0.1,
     missMultiplierDecrease = 0.25,
     -- Chance that a miss leaves the multiplier alone: the base plus this much
-    -- per point of luck, clamped to [0, 1] (Luck 10 forgives every miss).
-    missForgiveBaseChance = 0.5,
+    -- per point of luck, clamped to [0, 1] (Luck 20 forgives every miss). The
+    -- base was 50% until the user removed it on 2026-12-02.
+    missForgiveBaseChance = 0,
     missForgiveLuckBonus = 0.05,
     -- Without a tear attack there is nothing to score as a hit or miss, so the
     -- multiplier is fixed at this share of the current cap instead (x1.5 with one

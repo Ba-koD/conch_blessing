@@ -329,6 +329,28 @@ class DragonWeatherContracts(unittest.TestCase):
             name,f=T.twisterFrame({age=152}); assert(name=='End' and f==2)
         ''')
 
+    def test_a_short_twister_lives_its_own_ticks_with_no_wind(self):
+        # Rose of the Rainmaker's Brimstone rain raises a red twister that lasts
+        # as long as a real Brimstone beam (2026-12-02): it hurts for its own
+        # ticks, sinks over twisterEndTicks and blows no 5.3-second wind.
+        self.run_lua('''
+            local GetSound=Isaac.GetSoundIdByName
+            Isaac.GetSoundIdByName=function(name) if name=='Conch Dragon Twister' then return 903 end return GetSound(name) end
+            local p=makePlayer({items=0,damage=10}); local e=enemy(330,280,{size=10})
+            local before=#cues()
+            assert(D.raiseTwister(p, Vector(320,280), nil, 9)==true)
+            assert(#D._twisters==1 and D._twisters[1].ticks==9)
+            assert(#cues()==before, 'a short twister blows no wind')
+            local name=T.twisterFrame({age=9,ticks=9}); assert(name=='End')
+            local n=0
+            for i=1,40 do tick(); n=n+1; if #D._twisters==0 then break end end
+            assert(#e.hits==8, 'hurts until its 9 ticks are up (ages 1-8): '..#e.hits)
+            assert(n==9+D.data.twisterEndTicks, 'gone after 9 + the sinking: '..n)
+            -- a full twister still blows the wind
+            D.raiseTwister(p, Vector(320,280))
+            assert(#cues()==before+1, 'a full twister blows the wind')
+        ''')
+
     def test_twister_fades_when_its_owner_is_gone(self):
         self.run_lua('''
             local p=makePlayer({items=2,rolls={0,0,0,0,0}}); local e=enemy(330,280)

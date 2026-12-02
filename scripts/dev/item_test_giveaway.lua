@@ -1,7 +1,7 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- 무료 배포 (Giveaway): the lifecycle contract and its cases. The expected
 -- numbers are the user's design (2026-11-30), written out here: while a living
--- player holds it, each pickup for sale is given away free with chance 20% per
+-- player holds it, each pickup for sale is given away free with chance 25% per
 -- copy, judged once by its own seed the first time it is on sale with a living
 -- holder, and the giveaway ends when the room is left (coming back, the item
 -- has the engine's own price and is not judged again). Prices are read from
@@ -15,8 +15,8 @@ local function G() return ConchBlessing.giveaway end
 local function T() return G()._test end
 
 local FREE = PickupPrice and PickupPrice.PRICE_FREE or -1000
-local CHANCE = 0.2
-local CERTAIN = 5 -- copies at which every pickup is given away
+local CHANCE = 0.25
+local CERTAIN = 4 -- copies at which every pickup is given away
 local FIXTURES = 16
 
 local function give(player, id, copies)
@@ -147,7 +147,7 @@ local function pricedPickups(filter)
     return out
 end
 
--- n copies: every new fixture is given away by its own roll under 20% x n,
+-- n copies: every new fixture is given away by its own roll under 25% x n,
 -- else it keeps the engine's price; with none every price is the engine's.
 C.GIVEAWAY = { stage = function(plan, id, n)
     requireModule(plan)
@@ -238,7 +238,7 @@ S.add("GIVEAWAY", "loss", { conditions = true }, function(plan, id)
         ctx.engine = enginePrice(CollectibleType.COLLECTIBLE_SAD_ONION)
     end)
     plan.wait(4)
-    plan.check("with five copies every item and deal is given away", function(_, ctx)
+    plan.check("with four copies every item and deal is given away", function(_, ctx)
         local free = 0
         for _, list in ipairs({ ctx.fixtures, ctx.deals }) do
             for _, p in ipairs(list) do if p.Price == FREE then free = free + 1 end end
@@ -291,7 +291,7 @@ S.add("GIVEAWAY", "loss", { conditions = true }, function(plan, id)
     plan.act(function(player, ctx) removeAll(ctx.fixtures); removeAll(ctx.deals); give(player, id, 0) end)
 end)
 
--- The floor's own shop: with five copies every item is given away; leaving
+-- The floor's own shop: with four copies every item is given away; leaving
 -- and coming back, every item has the engine's price again and is not judged
 -- a second time.
 local function shopPrices()
@@ -837,7 +837,7 @@ S.add("GIVEAWAY", "reroll_d100", { conditions = true }, function(plan, id)
     plan.act(function(player) give(player, id, 0) end)
 end)
 
--- A real devil room with five copies: every deal is given away, taking one
+-- A real devil room with four copies: every deal is given away, taking one
 -- costs no health, and it still counts as a deal.
 S.add("GIVEAWAY", "devil", { conditions = true }, function(plan, id)
     requireModule(plan)

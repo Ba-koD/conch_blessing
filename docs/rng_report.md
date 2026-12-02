@@ -368,23 +368,25 @@ absorbed pool through the same partial Fisher-Yates draw as GB Bug.
 
 ## 11. Live Eye miss forgiveness
 
-A tear that misses lowers the damage multiplier unless a roll forgives it: base 50%
-(`scripts/items/collectibles/live_eye.lua:20`) plus 5% per point of luck (`scripts/items/collectibles/live_eye.lua:21`), clamped to `[0, 1]`
-(`scripts/items/collectibles/live_eye.lua:95`). The roll is `RandomFloat() < chance` on
+A tear that misses lowers the damage multiplier unless a roll forgives it: base 0%
+(`scripts/items/collectibles/live_eye.lua:21`; the user removed the 50% base on 2026-12-02) plus 5% per point of luck
+(`scripts/items/collectibles/live_eye.lua:22`), clamped to `[0, 1]`
+(`scripts/items/collectibles/live_eye.lua:96`). The roll is `RandomFloat() < chance` on
 the Live Eye collectible RNG of the tear's owner, so the effective odds equal the formula.
 
 | Luck | Exact P (no loss) | Measured |
 |---|---|---|
 | -10 | **0%** | 0.000% |
-| -5 | **25%** | 25.034% |
-| -2 | **40%** | 39.865% |
-| 0 | **50%** | 49.827% |
-| 1 | **55%** | 55.032% |
-| 3 | **65%** | 65.130% |
-| 5 | **75%** | 75.126% |
-| 8 | **90%** | 89.829% |
-| 10 | **100%** | 100.000% |
-| 15 | **100%** | 100.000% |
+| -5 | **0%** | 0.000% |
+| -2 | **0%** | 0.000% |
+| 0 | **0%** | 0.000% |
+| 1 | **5%** | 4.906% |
+| 3 | **15%** | 15.102% |
+| 5 | **25%** | 24.975% |
+| 8 | **40%** | 39.932% |
+| 10 | **50%** | 49.793% |
+| 15 | **75%** | 74.867% |
+| 20 | **100%** | 100.000% |
 
 ## 12. Dragon bolts and twisters
 
@@ -397,9 +399,9 @@ With 2 or more copies (`scripts/items/collectibles/dragon.lua:45`) each strike r
 | Copies | Twisters standing | Exact P (twister) | Measured |
 |---|---|---|---|
 | 1 | 0 | **0%** | 0.000% |
-| 2 | 0 | **5%** | 4.970% |
-| 3 | 0 | **5%** | 4.995% |
-| 2 | 4 | **5%** | 4.963% |
+| 2 | 0 | **5%** | 4.995% |
+| 3 | 0 | **5%** | 4.963% |
+| 2 | 4 | **5%** | 4.919% |
 | 2 | 5 | **0%** | 0.000% |
 
 | MaxFireDelay | Tears stat | Strikes/s, 1 copy | Strikes/s, 2 copies |
@@ -415,14 +417,14 @@ Dragon RNG (`scripts/items/collectibles/dragon.lua:39`, `scripts/items/collectib
 
 | Luck | Exact P (catches its enemy) | Measured |
 |---|---|---|
-| -10 | **10%** | 9.800% |
-| -5 | **25%** | 25.035% |
-| 0 | **50%** | 50.135% |
-| 1 | **55%** | 55.069% |
-| 3 | **65%** | 64.948% |
-| 5 | **75%** | 74.966% |
-| 7 | **85%** | 85.010% |
-| 9 | **95%** | 94.934% |
+| -10 | **10%** | 10.011% |
+| -5 | **25%** | 24.981% |
+| 0 | **50%** | 50.067% |
+| 1 | **55%** | 55.034% |
+| 3 | **65%** | 64.942% |
+| 5 | **75%** | 75.182% |
+| 7 | **85%** | 84.904% |
+| 9 | **95%** | 94.998% |
 | 10 | **100%** | 100.000% |
 | 15 | **100%** | 100.000% |
 
@@ -451,10 +453,10 @@ The roll is a single draw, so the odds equal that expression.
 
 | Copies held | Exact P (a quality 2 draw becomes one of ours) | Measured |
 |---|---|---|
-| 1 | **10%** | 9.902% |
-| 2 | **20%** | 20.154% |
-| 3 | **30%** | 30.160% |
-| 5 | **50%** | 50.050% |
+| 1 | **10%** | 9.996% |
+| 2 | **20%** | 20.128% |
+| 3 | **30%** | 30.027% |
+| 5 | **50%** | 49.892% |
 | 10 | **100%** | 100.000% |
 | 12 | **100%** | 100.000% |
 
@@ -469,8 +471,8 @@ enemy its explosion reaches once for 3x the holder's damage (`scripts/items/coll
 
 | Copies held | Exact P (a kill raises a 창귀) | Measured |
 |---|---|---|
-| 1 | **33.33%** | 33.187% |
-| 2 | **66.67%** | 66.529% |
+| 1 | **33.33%** | 33.208% |
+| 2 | **66.67%** | 66.688% |
 | 3 | **100.00%** | 100.000% |
 | 4 | **100.00%** | 100.000% |
 
@@ -490,18 +492,18 @@ The shares c below are the vanilla pools' (extracted itempools.xml, collectibles
 
 | Pool | Copies n | Exact P (quality 0/1/2/3/4) | Measured | Weights x w^n | P (fallback) | Peeks per draw |
 |---|---|---|---|---|---|---|
-| treasure | 1 | 21.6%/42.2%/24.3%/10.9%/1.0% | 21.7%/42.1%/24.3%/10.9%/0.9% | 21.6%/42.2%/24.3%/10.9%/1.0% | 1.19e-10 | 1.47 |
-| treasure | 2 | 29.0%/45.3%/19.6%/5.9%/0.3% | 28.9%/45.3%/19.6%/5.9%/0.3% | 29.0%/45.3%/19.6%/5.9%/0.3% | 5.07e-13 | 1.97 |
-| treasure | 3 | 36.5%/45.7%/14.8%/3.0%/0.1% | 36.4%/45.7%/14.8%/3.0%/0.1% | 36.5%/45.7%/14.8%/3.0%/0.1% | 3.77e-14 | 2.48 |
-| treasure | 4 | 43.9%/43.9%/10.7%/1.4%/0.0% | 44.0%/43.7%/10.8%/1.5%/0.0% | 43.9%/43.9%/10.7%/1.4%/0.0% | 7.00e-15 | 2.98 |
-| angel | 1 | 0.0%/41.1%/23.0%/32.0%/3.9% | 0.0%/41.0%/23.1%/32.0%/3.9% | 0.0%/41.1%/23.0%/32.0%/3.9% | 2.89e-07 | 1.89 |
-| angel | 2 | 0.0%/54.6%/22.9%/21.2%/1.3% | 0.0%/54.5%/22.9%/21.3%/1.3% | 0.0%/54.6%/22.9%/21.2%/1.3% | 2.13e-07 | 3.14 |
-| angel | 3 | 0.0%/66.0%/20.8%/12.8%/0.4% | 0.0%/66.0%/20.7%/12.9%/0.4% | 0.0%/66.0%/20.8%/12.8%/0.4% | 6.68e-07 | 4.74 |
+| treasure | 1 | 21.6%/42.2%/24.3%/10.9%/1.0% | 21.7%/42.1%/24.4%/10.9%/1.0% | 21.6%/42.2%/24.3%/10.9%/1.0% | 1.19e-10 | 1.47 |
+| treasure | 2 | 29.0%/45.3%/19.6%/5.9%/0.3% | 29.0%/45.2%/19.6%/5.9%/0.3% | 29.0%/45.3%/19.6%/5.9%/0.3% | 5.07e-13 | 1.97 |
+| treasure | 3 | 36.5%/45.7%/14.8%/3.0%/0.1% | 36.4%/45.7%/14.9%/3.0%/0.1% | 36.5%/45.7%/14.8%/3.0%/0.1% | 3.77e-14 | 2.48 |
+| treasure | 4 | 43.9%/43.9%/10.7%/1.4%/0.0% | 44.0%/43.8%/10.7%/1.5%/0.0% | 43.9%/43.9%/10.7%/1.4%/0.0% | 7.00e-15 | 2.98 |
+| angel | 1 | 0.0%/41.1%/23.0%/32.0%/3.9% | 0.0%/41.0%/23.0%/32.1%/3.9% | 0.0%/41.1%/23.0%/32.0%/3.9% | 2.89e-07 | 1.89 |
+| angel | 2 | 0.0%/54.6%/22.9%/21.2%/1.3% | 0.0%/54.5%/23.0%/21.2%/1.3% | 0.0%/54.6%/22.9%/21.2%/1.3% | 2.13e-07 | 3.13 |
+| angel | 3 | 0.0%/66.0%/20.8%/12.8%/0.4% | 0.0%/66.1%/20.7%/12.9%/0.4% | 0.0%/66.0%/20.8%/12.8%/0.4% | 6.68e-07 | 4.75 |
 | angel | 4 | 0.0%/74.9%/17.7%/7.3%/0.1% | 0.0%/74.9%/17.7%/7.3%/0.1% | 0.0%/74.9%/17.7%/7.3%/0.1% | 2.55e-06 | 6.71 |
-| planetarium | 1 | 16.7%/0.0%/50.0%/33.3%/0.0% | 16.7%/0.0%/50.1%/33.2%/0.0% | 16.7%/0.0%/50.0%/33.3%/0.0% | 1.38e-07 | 1.83 |
+| planetarium | 1 | 16.7%/0.0%/50.0%/33.3%/0.0% | 16.7%/0.0%/50.1%/33.3%/0.0% | 16.7%/0.0%/50.0%/33.3%/0.0% | 1.38e-07 | 1.83 |
 | planetarium | 2 | 27.8%/0.0%/50.0%/22.2%/0.0% | 27.9%/0.0%/50.0%/22.1%/0.0% | 27.8%/0.0%/50.0%/22.2%/0.0% | 1.27e-07 | 3.06 |
-| planetarium | 3 | 41.7%/0.0%/45.0%/13.3%/0.0% | 41.7%/0.0%/45.0%/13.3%/0.0% | 41.7%/0.0%/45.0%/13.3%/0.0% | 3.79e-07 | 4.58 |
-| planetarium | 4 | 56.3%/0.0%/36.5%/7.2%/0.0% | 56.4%/0.0%/36.4%/7.2%/0.0% | 56.3%/0.0%/36.5%/7.2%/0.0% | 7.51e-07 | 6.20 |
+| planetarium | 3 | 41.7%/0.0%/45.0%/13.3%/0.0% | 41.7%/0.0%/45.0%/13.3%/0.0% | 41.7%/0.0%/45.0%/13.3%/0.0% | 3.79e-07 | 4.59 |
+| planetarium | 4 | 56.3%/0.0%/36.5%/7.2%/0.0% | 56.4%/0.0%/36.4%/7.2%/0.0% | 56.3%/0.0%/36.5%/7.2%/0.0% | 7.51e-07 | 6.19 |
 
 ## 16. Landmine
 
@@ -517,13 +519,13 @@ nine at random from the mine's seed, and the synergy lines' %LANDMINE_SYNERGY% r
 
 | A mine is | Exact P | Measured |
 |---|---|---|
-| a dud | **10%** | 10.001% |
-| on a given synergy's tenth | **10%** each | 10.0%/10.0%/10.0%/10.1%/9.9%/10.0%/10.1%/9.9%/10.0%/9.8% |
+| a dud | **10%** | 10.044% |
+| on a given synergy's tenth | **10%** each | 10.1%/10.1%/9.9%/9.9%/10.1%/10.0%/9.9%/10.0%/10.0%/10.0% |
 
 ## 17. Giveaway
 
 A pickup for sale is judged once, the first time it is on sale while a living player holds Giveaway: it is
-given away (free until the room is left) when its own roll is below freeChance = 0.2 (`scripts/items/collectibles/giveaway.lua:46`)
+given away (free until the room is left) when its own roll is below freeChance = 0.25 (`scripts/items/collectibles/giveaway.lua:46`)
 times the copies every living player holds together, at most 1. The roll is the pickup's seed mixed with
 salt = 0x6a09e667 (`scripts/items/collectibles/giveaway.lua:47`) through the same 32-bit finaliser as Conch Pearl's seed mix, then
 divided by 2^32, so the same item always rolls the same. A pickup laid with a seed the room already judged
@@ -533,10 +535,10 @@ below over random 32-bit seeds (as the engine hands out) and over small sequenti
 
 | Copies held | Exact P (free) | Measured, random seeds | Measured, seeds 1.. |
 |---|---|---|---|
-| 1 | **20%** | 20.023% | 20.003% |
-| 2 | **40%** | 40.095% | 40.059% |
-| 3 | **60%** | 60.150% | 59.954% |
-| 4 | **80%** | 80.037% | 80.037% |
+| 1 | **25%** | 24.869% | 24.980% |
+| 2 | **50%** | 49.995% | 49.931% |
+| 3 | **75%** | 74.969% | 74.903% |
+| 4 | **100%** | 100.000% | 100.000% |
 | 5 | **100%** | 100.000% | 100.000% |
 | 6 | **100%** | 100.000% | 100.000% |
 
@@ -552,16 +554,28 @@ does not count.
 
 | Kind | Exact P | Measured | Source |
 |---|---|---|---|
-| hotfix | **4.0%** | 3.900% | `scripts/items/collectibles/patch_notes.lua:43` |
-| big_update | **4.0%** | 4.031% | `scripts/items/collectibles/patch_notes.lua:44` |
-| rollback | **3.0%** | 3.048% | `scripts/items/collectibles/patch_notes.lua:45` |
-| maintenance | **3.0%** | 3.020% | `scripts/items/collectibles/patch_notes.lua:46` |
-| intended | **2.0%** | 2.028% | `scripts/items/collectibles/patch_notes.lua:47` |
-| balance | **2.0%** | 1.987% | `scripts/items/collectibles/patch_notes.lua:48` |
-| bug_fix | **1.5%** | 1.510% | `scripts/items/collectibles/patch_notes.lua:49` |
-| season_reset | **0.5%** | 0.488% | `scripts/items/collectibles/patch_notes.lua:50` |
-| ordinary patch | **80.0%** | 79.987% | the rest |
+| hotfix | **4.0%** | 3.997% | `scripts/items/collectibles/patch_notes.lua:43` |
+| big_update | **4.0%** | 3.929% | `scripts/items/collectibles/patch_notes.lua:44` |
+| rollback | **3.0%** | 2.967% | `scripts/items/collectibles/patch_notes.lua:45` |
+| maintenance | **3.0%** | 3.057% | `scripts/items/collectibles/patch_notes.lua:46` |
+| intended | **2.0%** | 2.038% | `scripts/items/collectibles/patch_notes.lua:47` |
+| balance | **2.0%** | 2.038% | `scripts/items/collectibles/patch_notes.lua:48` |
+| bug_fix | **1.5%** | 1.514% | `scripts/items/collectibles/patch_notes.lua:49` |
+| season_reset | **0.5%** | 0.500% | `scripts/items/collectibles/patch_notes.lua:50` |
+| ordinary patch | **80.0%** | 79.962% | the rest |
 
-A stat rolled up: **50%**, measured 50.016%. Each stat is picked by an ordinary patch with **33.3%**,
-measured 33.49%, 33.24%, 33.44%, 33.15%, 33.18%, 33.49%.
+A stat rolled up: **50%**, measured 49.892%. Each stat is picked by an ordinary patch with **33.3%**,
+measured 33.45%, 33.29%, 33.36%, 33.44%, 33.26%, 33.20%.
+
+## 19. Plunder
+
+A heart deal that would kill the holder brings Satan instead of the Fallen when the deal's own seed rolls under
+satanChance = 0.5 (`scripts/items/collectibles/plunder.lua:91`), the roll being the same 32-bit finaliser as Giveaway's, salted with
+satanSalt = 0x2545f491 (`scripts/items/collectibles/plunder.lua:92`), so a deal's guard never changes and its
+description can name it.
+
+| Guard | Exact P | Measured, random seeds | Measured, seeds 1.. |
+|---|---|---|---|
+| Satan | **50%** | 50.098% | 49.903% |
+| the Fallen | **50%** | 49.902% | 50.097% |
 

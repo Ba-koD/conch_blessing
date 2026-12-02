@@ -86,7 +86,7 @@ class LiveEyeOwnership(unittest.TestCase):
             assert(b.evaluations==0,'a hit refreshed the other holder')
             near(a.Damage,3.5*1.3)
             L.handleMiss(b); near(L.getMultiplier(b),0.75); near(L.getMultiplier(a),1.3)
-            b.roll=0; L.handleMiss(b); near(L.getMultiplier(b),0.75) -- forgiven by b's own roll
+            b.Luck=10; b.roll=0; L.handleMiss(b); near(L.getMultiplier(b),0.75) -- forgiven by b's own roll (luck 10: 50%)
             assert(a.evaluations==3)
         ''')
 
@@ -182,13 +182,17 @@ class LiveEyeOwnership(unittest.TestCase):
                 self.assertIn(number, entry, '%s: Live Eye EID lacks %s' % (lang, number))
             for stale in ('0.15', '0.75', 'x1.5', 'x3.0'):
                 self.assertNotIn(stale, entry, '%s: Live Eye EID still says %s' % (lang, stale))
-        self.assertIn('"#{{Luck}} 50% 확률로 감소하지 않습니다.(행운 1당 5%)"', text['kr'],
-                      'user-designated miss-protection line must stay verbatim')
+        # The user removed the 50% base on 2026-12-02 and kept 5% per luck.
+        self.assertIn('"#{{Luck}} 행운 1당 5% 확률로 감소하지 않습니다."', text['kr'],
+                      'the miss-protection line names 5% per luck and no base')
+        self.assertNotIn('50% 확률로 감소하지', text['kr'])
         self.lua.execute(r'''
             local d=L.data
             assert(d.hitMultiplierIncrease==0.1 and d.missMultiplierDecrease==0.25)
             assert(d.minDamageMultiplier==0.5 and d.maxDamageMultiplier==3 and d.minPerExtraCopy==0.5 and d.maxPerExtraCopy==1)
-            assert(d.nonTearMaxShare==0.5 and d.missForgiveBaseChance==0.5 and d.missForgiveLuckBonus==0.05)
+            assert(d.nonTearMaxShare==0.5 and d.missForgiveBaseChance==0 and d.missForgiveLuckBonus==0.05)
+            assert(L._test.getMissForgiveChance({Luck=0})==0 and L._test.getMissForgiveChance({Luck=-3})==0)
+            assert(math.abs(L._test.getMissForgiveChance({Luck=10})-0.5)<1e-9 and L._test.getMissForgiveChance({Luck=20})==1)
         ''')
 
 

@@ -2,9 +2,10 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- 약탈 (Plunder): the lifecycle contract and its cases. The expected numbers
 -- are the user's design (2026-12-02), written out here: a coin price the holder
 -- can pay is paid as usual; one they cannot pay takes every coin and brings
--- Greed with health twice their damage per coin short; a heart price is never
--- paid and brings the Fallen, one for at most one heart and two above, each
--- with twenty times their damage in health; winning hands the pickup over at
+-- Greed with health five times their damage per coin short; a heart deal that would
+-- kill them is not paid and brings the Fallen, one for at most one heart and
+-- two above, each with twenty times their damage in health, while one they can
+-- pay and live is paid as usual; winning hands the pickup over at
 -- once and nothing else appears (no drop from the fight's enemies, no clear
 -- reward), while a drop that is not theirs still appears. Every fixture is a
 -- real pickup the engine prices, every touch a real walk onto it, and every
@@ -15,8 +16,9 @@ local H = require("scripts.dev.item_test_support")
 local C = {}
 
 local function P() return ConchBlessing.plunder end
-local GREED, FALLEN = EntityType.ENTITY_GREED or 50, EntityType.ENTITY_FALLEN or 81
-local GREED_PER_COIN, FALLEN_TIMES = 2, 20
+local GREED, FALLEN, SATAN = EntityType.ENTITY_GREED or 50, EntityType.ENTITY_FALLEN or 81, EntityType.ENTITY_SATAN or 84
+local LEECH = EntityType.ENTITY_LEECH or 55
+local GREED_PER_COIN, FALLEN_TIMES = 5, 50
 
 local function give(player, id, copies)
     while player:GetCollectibleNum(id) < copies do player:AddCollectible(id, 0, false) end
@@ -31,12 +33,26 @@ end
 
 local function park() return Game():GetRoom():GetCenterPos() + Vector(110, 100) end
 
+-- A seed whose deal is guarded by Satan ("satan") or the Fallen ("fallen").
+local function seedFor(guard)
+    local seed = 1
+    while (P().satanRoll(seed) < P().data.satanChance) ~= (guard == "satan") do seed = seed + 1 end
+    return seed
+end
+
 -- A shop pedestal or a devil deal the engine prices itself (fixed = a price
--- the engine keeps as written).
-local function spawnPedestal(item, shopItemId, fixed)
+-- the engine keeps as written; guard = which guard its seed rolls).
+local function spawnPedestal(item, shopItemId, fixed, guard)
     local room = Game():GetRoom()
-    local pickup = Isaac.Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, item,
-        room:GetCenterPos() + Vector(110, 0), Vector.Zero, nil):ToPickup()
+    local position = room:GetCenterPos() + Vector(110, 0)
+    local entity
+    if guard then
+        entity = Game():Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, position, Vector.Zero, nil, item,
+            seedFor(guard))
+    else
+        entity = Isaac.Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, item, position, Vector.Zero, nil)
+    end
+    local pickup = entity:ToPickup()
     pickup.ShopItemId = shopItemId
     if fixed then
         pickup.AutoUpdatePrice = false
@@ -67,10 +83,28 @@ local function enemies(kind, fightOnly)
     return out
 end
 
+-- The player takes no damage while a case runs (SetMinDamageCooldown alone
+-- did not stop The Fallen's touch or Satan's attacks): the bench's own shield,
+-- lowered at cleanup, so the player's health shows only what a deal cost.
+local shield, shieldHooked = false, false
+
+local function raiseShield()
+    if not shieldHooked then
+        shieldHooked = true
+        ConchBlessing:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, function()
+            if shield then return false end
+        end, EntityType.ENTITY_PLAYER)
+    end
+    shield = true
+end
+
 local function setup(plan, id, fn)
     requireModule(plan)
     plan.act(function(player, ctx)
         give(player, id, 1)
+        raiseShield()
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        ctx.cleanupFns[#ctx.cleanupFns + 1] = function() shield = false end
         player:SetMinDamageCooldown(1200)
         player.Position = park()
         fn(player, ctx)
@@ -122,8 +156,9 @@ local function win(plan, label, kind)
     plan.waitUntil(function(player, ctx)
         return player:GetCollectibleNum(ctx.item) > ctx.held0 and not (player.QueuedItem and player.QueuedItem.Item),
             string.format("held %d", player:GetCollectibleNum(ctx.item))
-    end, 150, label .. ": the item reaches the player where it stood")
-    plan.waitUntil(function() return Game():GetRoom():IsClear() end, 90, label .. ": the doors open again")
+    end, 240, label .. ": the item reaches the player where it stood")
+    -- a dying Satan keeps the doors shut through his death (about 120 updates)
+    plan.waitUntil(function() return Game():GetRoom():IsClear() end, 240, label .. ": the doors open again")
     plan.wait(30)
     plan.check(label .. ": the pedestal was not moved and the fight is over", function(_, ctx)
         local p = ctx.target
@@ -151,8 +186,8 @@ C.PLUNDER = { stage = function(plan, id, n)
     end)
 end }
 
--- A 15-coin item with 5 coins: the 5 are paid and Greed comes out at twice the
--- damage per coin short (10 short: 20 times), the doors shut and the item is
+-- A 15-coin item with 5 coins: the 5 are paid and Greed comes out at five times
+-- the damage per coin short (10 short: 50 times), the doors shut and the item is
 -- locked; a coin the player drops meanwhile stays; killing Greed hands the
 -- item over and nothing else appears.
 S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
@@ -164,8 +199,8 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
         return ctx.price == 15 and player:GetNumCoins() == 5, string.format("price %d coins %d", ctx.price,
             player:GetNumCoins())
     end)
-    plan.check("its description names Greed at 20 times the damage", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.greed", "20")
+    plan.check("its description names Greed at 50 times the damage", function(player, ctx)
+        local want = ConchBlessing.Locale.text("ui.plunder.greed", "50")
         local got = P().eidLine(ctx.target, player)
         return got == want, tostring(got)
     end)
@@ -196,14 +231,14 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
             g and g.Position:Distance(ctx.target.Position) or -1, g and tostring(g.EntityCollisionClass) or "-",
             ctx.target.Color.R, ctx.color0, tostring(look.lock ~= nil), chains, tostring(sprite and sprite:IsLoaded()))
     end)
-    plan.check("every coin is paid, one Greed at 20 times the damage, the item still there and the doors shut",
+    plan.check("every coin is paid, one Greed at 50 times the damage, the item still there and the doors shut",
         function(player, ctx)
             local greeds = enemies(GREED, true)
             local want = ctx.damage * 10 * GREED_PER_COIN
             local ok = player:GetNumCoins() == 0 and #greeds == 1 and healthOk(greeds[1], want) and ctx.target:Exists()
                 and ctx.target.SubType == ctx.item and not Game():GetRoom():IsClear()
                 and player:GetCollectibleNum(ctx.item) == ctx.held0
-            return ok, string.format("coins %d, %d Greed, health %.1f (want %.1f = damage %.2f x 20), clear %s",
+            return ok, string.format("coins %d, %d Greed, health %.1f (want %.1f = damage %.2f x 50), clear %s",
                 player:GetNumCoins(), #greeds, greeds[1] and greeds[1].MaxHitPoints or -1, want, ctx.damage,
                 tostring(Game():GetRoom():IsClear()))
         end)
@@ -230,20 +265,20 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
     end)
 end)
 
--- A 30-coin item with none: Greed at 60 times the damage.
+-- A 30-coin item with none: Greed at 150 times the damage.
 S.add("PLUNDER", "greed_scale", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         player:AddCoins(-player:GetNumCoins())
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1, 30)
     end)
     touch(plan, "30-coin item with 0 coins")
-    plan.check("Greed comes out at 60 times the damage", function(_, ctx)
+    plan.check("Greed comes out at 150 times the damage", function(_, ctx)
         local greeds = enemies(GREED, true)
         local want = ctx.damage * 30 * GREED_PER_COIN
         return #greeds == 1 and healthOk(greeds[1], want), string.format("%d Greed, health %.1f (want %.1f)", #greeds,
             greeds[1] and greeds[1].MaxHitPoints or -1, want)
     end)
-    win(plan, "Greed x60 killed", GREED)
+    win(plan, "Greed x150 killed", GREED)
 end)
 
 -- With enough coins the item is simply bought.
@@ -264,19 +299,20 @@ S.add("PLUNDER", "affordable", { conditions = true }, function(plan, id)
     end)
 end)
 
--- A one-heart deal at full health: never paid, one Fallen at 20 times the damage.
+-- A one-heart deal with one heart container and nothing else would kill: not
+-- paid, one Fallen at 50 times the damage.
 S.add("PLUNDER", "fallen_one", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
-        setHealth(player, 6, 6, 0)
-        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2)
+        setHealth(player, 2, 2, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2, nil, "fallen")
     end)
-    plan.check("a one-heart deal, and its description names one Fallen at 20 times", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "1", "20")
+    plan.check("a one-heart deal, and its description names one Fallen at 50 times", function(player, ctx)
+        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "1", "50")
         return ctx.price == PickupPrice.PRICE_ONE_HEART and P().eidLine(ctx.target, player) == want,
             string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
     end)
-    touch(plan, "1-heart deal")
-    plan.check("one Fallen at 20 times the damage, no health paid", function(player, ctx)
+    touch(plan, "1-heart deal with 1 container")
+    plan.check("one Fallen at 50 times the damage, no health paid", function(player, ctx)
         local fallen = enemies(FALLEN, true)
         local want = ctx.damage * FALLEN_TIMES
         return #fallen == 1 and healthOk(fallen[1], want) and player:GetMaxHearts() == ctx.max0
@@ -290,14 +326,14 @@ S.add("PLUNDER", "fallen_one", { conditions = true }, function(plan, id)
     end)
 end)
 
--- A two-heart deal: two Fallen.
+-- A two-heart deal with two containers would kill: two Fallen.
 S.add("PLUNDER", "fallen_two", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
-        setHealth(player, 6, 6, 0)
-        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2)
+        setHealth(player, 4, 4, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "fallen")
     end)
-    touch(plan, "2-heart deal")
-    plan.check("two Fallen, each at 20 times the damage", function(_, ctx)
+    touch(plan, "2-heart deal with 2 containers")
+    plan.check("two Fallen, each at 50 times the damage", function(_, ctx)
         local fallen = enemies(FALLEN, true)
         local want = ctx.damage * FALLEN_TIMES
         return #fallen == 2 and healthOk(fallen[1], want) and healthOk(fallen[2], want),
@@ -310,16 +346,17 @@ S.add("PLUNDER", "fallen_two", { conditions = true }, function(plan, id)
     end)
 end)
 
--- With no heart container a one-heart item costs three soul hearts: two Fallen.
+-- With no heart container a one-heart item costs three soul hearts, all a
+-- player with three soul hearts has: two Fallen.
 S.add("PLUNDER", "fallen_soul", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
-        setHealth(player, 0, 0, 8)
-        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2)
+        setHealth(player, 0, 0, 6)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2, nil, "fallen")
     end)
     plan.check("the deal shows three soul hearts", function(_, ctx)
         return ctx.price == PickupPrice.PRICE_THREE_SOULHEARTS, "price " .. ctx.price
     end)
-    touch(plan, "3-soul-heart deal")
+    touch(plan, "3-soul-heart deal with 3 soul hearts")
     plan.check("two Fallen", function()
         local n = #enemies(FALLEN, true)
         return n == 2, n .. " Fallen"
@@ -327,6 +364,130 @@ S.add("PLUNDER", "fallen_soul", { conditions = true }, function(plan, id)
     win(plan, "both Fallen killed", FALLEN)
     plan.check("the deal cost no soul heart", function(player, ctx)
         return player:GetSoulHearts() == ctx.soul0, string.format("soul %d -> %d", ctx.soul0, player:GetSoulHearts())
+    end)
+end)
+
+-- Three hearts and a two-heart deal would leave one heart, less than the
+-- price (user decision 2026-12-02): not paid, two Fallen.
+S.add("PLUNDER", "fallen_short", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 6, 6, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "fallen")
+    end)
+    plan.check("a two-heart deal, and its description names two Fallen at 50 times", function(player, ctx)
+        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "2", "50")
+        return ctx.price == PickupPrice.PRICE_TWO_HEARTS and P().eidLine(ctx.target, player) == want,
+            string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
+    end)
+    touch(plan, "2-heart deal with 3 containers")
+    plan.check("two Fallen, each at 50 times the damage", function(_, ctx)
+        local fallen = enemies(FALLEN, true)
+        local want = ctx.damage * FALLEN_TIMES
+        return #fallen == 2 and healthOk(fallen[1], want) and healthOk(fallen[2], want),
+            string.format("%d Fallen (want health %.1f)", #fallen, want)
+    end)
+    win(plan, "both Fallen killed", FALLEN)
+    plan.check("the deal cost no health", function(player, ctx)
+        return player:GetMaxHearts() == ctx.max0 and player:GetHearts() == ctx.red0,
+            string.format("containers %d red %d", player:GetMaxHearts(), player:GetHearts())
+    end)
+end)
+
+-- Four hearts pay a two-heart deal: two are left, as much as the price.
+S.add("PLUNDER", "deal_even", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 8, 8, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2)
+    end)
+    plan.check("a two-heart deal, and its description has no plunder line", function(player, ctx)
+        return ctx.price == PickupPrice.PRICE_TWO_HEARTS and P().eidLine(ctx.target, player) == nil,
+            string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
+    end)
+    touch(plan, "2-heart deal with 4 containers")
+    plan.wait(30)
+    plan.check("paid with two heart containers, no fight", function(player, ctx)
+        return player:GetMaxHearts() == ctx.max0 - 4 and player:GetCollectibleNum(ctx.item) == ctx.held0 + 1
+            and #enemies(FALLEN) == 0 and #enemies(SATAN) == 0 and P()._test.fight() == nil,
+            string.format("containers %d -> %d, held %d, %d Fallen", ctx.max0, player:GetMaxHearts(),
+                player:GetCollectibleNum(ctx.item), #enemies(FALLEN))
+    end)
+end)
+
+-- Half the deals taken by force bring Satan: his body alone, standing up at once with
+-- a hundred times the damage for a two-heart deal, sending no Fallen, leeches or
+-- legs, and handing the item over when he dies.
+S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 4, 4, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "satan")
+    end)
+    plan.check("a deadly two-heart deal, and its description names Satan at 100 times", function(player, ctx)
+        local want = ConchBlessing.Locale.text("ui.plunder.satan", "100")
+        return ctx.price == PickupPrice.PRICE_TWO_HEARTS and P().eidLine(ctx.target, player) == want,
+            string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
+    end)
+    touch(plan, "2-heart deal with 2 containers")
+    plan.check("one Satan and no Fallen", function()
+        return #enemies(SATAN, true) == 1 and #enemies(FALLEN) == 0, string.format("%d Satan, %d Fallen",
+            #enemies(SATAN, true), #enemies(FALLEN))
+    end)
+    plan.wait(12)
+    plan.act(function(_, ctx)
+        local s = enemies(SATAN, true)[1]
+        ctx.landed = s and Vector(s.Position.X, s.Position.Y)
+    end)
+    plan.waitUntil(function()
+        local s = enemies(SATAN, true)[1]
+        return s and s:GetSprite():GetAnimation() ~= "SmallIdle" and s.MaxHitPoints > 0,
+            s and string.format("%s, health %.1f", s:GetSprite():GetAnimation(), s.MaxHitPoints) or "no Satan"
+    end, 150, "Satan stands up")
+    plan.wait(2)
+    plan.check("he stays where he landed, away from the item (user request 2026-12-02)", function(_, ctx)
+        local s = enemies(SATAN, true)[1]
+        local item = ctx.target and ctx.target:Exists() and ctx.target.Position or ctx.pedestalAt
+        local moved = s and ctx.landed and s.Position:Distance(ctx.landed) or -1
+        local fromItem = s and item and s.Position:Distance(item) or -1
+        return s ~= nil and ctx.landed ~= nil and moved < 2 and fromItem > 60,
+            string.format("moved %.1f since landing, %.1f from the item", moved, fromItem)
+    end)
+    plan.check("he stands up at 100 times the damage, alone", function(_, ctx)
+        local s = enemies(SATAN, true)[1]
+        local want = ctx.damage * FALLEN_TIMES * 2
+        return s and healthOk(s, want) and #enemies(FALLEN) == 0 and #enemies(LEECH) == 0,
+            string.format("health %.1f (want %.1f), %d Fallen, %d leeches", s and s.MaxHitPoints or -1, want,
+                #enemies(FALLEN), #enemies(LEECH))
+    end)
+    win(plan, "Satan killed", SATAN)
+    plan.wait(150)
+    plan.check("no legs, Fallen or leeches come after him", function()
+        local legs = 0
+        for _, e in ipairs(Isaac.GetRoomEntities()) do
+            if e.Type == SATAN and e.Variant == 10 then legs = legs + 1 end
+        end
+        return legs == 0 and #enemies(FALLEN) == 0 and #enemies(LEECH) == 0,
+            string.format("%d legs, %d Fallen, %d leeches", legs, #enemies(FALLEN), #enemies(LEECH))
+    end)
+    plan.check("the deal cost no health", function(player, ctx)
+        return player:GetMaxHearts() == ctx.max0 and player:GetHearts() == ctx.red0,
+            string.format("containers %d red %d", player:GetMaxHearts(), player:GetHearts())
+    end)
+end)
+
+-- A heart deal the player can pay and live is paid as usual.
+S.add("PLUNDER", "deal_affordable", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 6, 6, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2)
+    end)
+    plan.check("its description has no plunder line", function(player, ctx)
+        return P().eidLine(ctx.target, player) == nil, tostring(P().eidLine(ctx.target, player))
+    end)
+    touch(plan, "1-heart deal with 3 containers")
+    plan.wait(30)
+    plan.check("paid with a heart container, no fight", function(player, ctx)
+        return player:GetMaxHearts() == ctx.max0 - 2 and player:GetCollectibleNum(ctx.item) == ctx.held0 + 1
+            and #enemies(FALLEN) == 0 and P()._test.fight() == nil, string.format("containers %d -> %d, held %d, %d Fallen",
+                ctx.max0, player:GetMaxHearts(), player:GetCollectibleNum(ctx.item), #enemies(FALLEN))
     end)
 end)
 

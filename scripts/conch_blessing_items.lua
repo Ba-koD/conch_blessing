@@ -1173,8 +1173,9 @@ ConchBlessing.ItemData = {
     RAINMAKERS_ROSE = {
         -- 레인메이커의 장미 (user design 2026-11-27): Depression's positive
         -- answer, an homage to the rose of the Rainmaker character mod. Homing
-        -- tears fall from the sky at a third of the holder's tears, one per
-        -- copy; a hit brings down 25 at once; shot speed +0.2.
+        -- tears fall from the sky every 5 / tears seconds for each copy, the
+        -- copies' drops spread out like 진's storms; they take the form of the
+        -- holder's attack; a hit brings down 25 at once; shot speed +0.2.
         type = "passive",
         id = Isaac.GetItemIdByName("Rose of the Rainmaker"),
         stackable = true,
@@ -1216,13 +1217,13 @@ ConchBlessing.ItemData = {
     GIVEAWAY = {
         -- 무료 배포 (user design 2026-11-30): Steam Sale's positive answer, after
         -- a store's weekly free games. Each pickup for sale (shop items and
-        -- devil deals) is given away free with chance 20% per copy, judged once
+        -- devil deals) is given away free with chance 25% per copy, judged once
         -- by its own seed; a reroll keeps the giveaway, and it ends when the
         -- room is left.
         type = "passive",
         id = Isaac.GetItemIdByName("Giveaway"),
-        stackable = true, -- every copy adds 20% to the chance...
-        stackCap = 5,     -- ...which reaches 100% at five
+        stackable = true, -- every copy adds 25% to the chance...
+        stackCap = 4,     -- ...which reaches 100% at four
         stackShared = true, -- every living player's copies count together
         gfx = "giveaway.png",
         tags = "summonable",
@@ -1301,10 +1302,11 @@ ConchBlessing.ItemData = {
     PLUNDER = {
         -- 약탈 (user design 2026-12-02): Steam Sale's negative answer. Shops
         -- stay as they are. A coin price the holder cannot pay takes every coin
-        -- and brings Greed (health twice their damage per coin short); a heart
-        -- price is never paid and brings the Fallen (one for at most one heart,
-        -- two above, each twenty times their damage). Winning hands the pickup
-        -- over at once, with no other reward. Copies change nothing.
+        -- and brings Greed (health five times their damage per coin short); a heart
+        -- deal that would leave them less health than its price is not paid and
+        -- brings the Fallen (one for at most one heart, two above, each fifty
+        -- times their damage) or, half the time, Satan alone. Winning hands the
+        -- pickup over at once, with no other reward. Copies change nothing.
         type = "passive",
         id = Isaac.GetItemIdByName("Plunder"),
         gfx = "plunder.png",

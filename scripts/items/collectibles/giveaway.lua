@@ -2,7 +2,7 @@
 -- 2026-11-30, after the weekly free games a game store gives away, which are
 -- free only for a limited time). While a living player holds it, each pickup
 -- for sale (shop items, devil deals, anything priced in coins or hearts) is
--- given away for free with chance 20% for every copy the living players hold
+-- given away for free with chance 25% for every copy the living players hold
 -- together, and the giveaway ends when the room is left: coming back, the item
 -- has its own price again and is not judged a second time.
 --
@@ -43,7 +43,7 @@ local ITEM_ID = Isaac.GetItemIdByName("Giveaway")
 local FREE = PickupPrice and PickupPrice.PRICE_FREE or -1000
 
 M.data = {
-    freeChance = 0.2,       -- per copy, every living player's copies together
+    freeChance = 0.25,      -- per copy, every living player's copies together (20% until the user raised it 2026-12-02)
     salt = 0x6a09e667,      -- keeps this roll apart from other rolls on the same seed
     label = "FREE!",
     labelAnm2 = "gfx/items/shop/conch_giveaway_free.anm2",

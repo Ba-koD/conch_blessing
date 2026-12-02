@@ -1,7 +1,7 @@
 """무료 배포 (Giveaway) through its shipped Lua: the user's design (2026-11-30)
 is Steam Sale's positive answer, after a store's weekly free games, which are
 free only for a limited time: while a living player holds it, each pickup for
-sale is given away free with chance 20% per copy every living player holds
+sale is given away free with chance 25% per copy every living player holds
 together, judged once by the pickup's own seed, and the giveaway ends when the
 room is left (coming back, the item has its own price and is not judged
 again). Covers the chance and its cap, the seed roll's spread, judging once,
@@ -75,15 +75,15 @@ class GiveawayTests(unittest.TestCase):
     def run_lua(self, code):
         return self.lua.execute(code)
 
-    def test_chance_per_copy_reaches_certainty_at_five(self):
+    def test_chance_per_copy_reaches_certainty_at_four(self):
         out = self.run_lua('''
             local c=M._test.chanceFor
-            return string.format("%.2f,%.2f,%.2f,%.2f,%.2f,%.2f", c(0),c(1),c(2),c(4),c(5),c(9))''')
-        self.assertEqual(out, '0.00,0.20,0.40,0.80,1.00,1.00')
+            return string.format("%.2f,%.2f,%.2f,%.2f,%.2f,%.2f", c(0),c(1),c(2),c(3),c(4),c(9))''')
+        self.assertEqual(out, '0.00,0.25,0.50,0.75,1.00,1.00')
         items = (ROOT / 'scripts/conch_blessing_items.lua').read_text(encoding='utf-8')
         row = items[items.index('    GIVEAWAY = {'):]
         row = row[:row.index('\n    },')]
-        self.assertIn('stackCap = 5,', row)
+        self.assertIn('stackCap = 4,', row)
         self.assertIn('stackShared = true', row)
 
     def test_roll_is_fixed_per_seed_and_spread_evenly(self):
@@ -97,7 +97,7 @@ class GiveawayTests(unittest.TestCase):
                     local v=r(first+i*step)
                     if v<lo then lo=v end
                     if v>hi then hi=v end
-                    if v<0.2 then u=u+1 end
+                    if v<0.25 then u=u+1 end
                 end
                 return u/n
             end
@@ -106,16 +106,16 @@ class GiveawayTests(unittest.TestCase):
             return string.format("%s %.4f %.4f %.6f %.6f", tostring(same), small, large, lo, hi)''')
         same, small, large, lo, hi = out.split()
         self.assertEqual(same, 'true')
-        self.assertAlmostEqual(float(small), 0.2, delta=0.01)
-        self.assertAlmostEqual(float(large), 0.2, delta=0.01)
+        self.assertAlmostEqual(float(small), 0.25, delta=0.01)
+        self.assertAlmostEqual(float(large), 0.25, delta=0.01)
         self.assertGreaterEqual(float(lo), 0.0)
         self.assertLess(float(hi), 1.0)
 
     def test_a_pickup_is_given_away_by_its_roll_for_the_whole_visit(self):
         out = self.run_lua('''
             player(1)
-            local free, paid = pickup(15, seedUnder(0.2)), pickup(15, seedOver(0.2))
-            local deal = pickup(-1, seedUnder(0.2, 50))
+            local free, paid = pickup(15, seedUnder(0.25)), pickup(15, seedOver(0.25))
+            local deal = pickup(-1, seedUnder(0.25, 50))
             local prices = {}
             for _=1,5 do update(free); update(paid); update(deal) end
             return table.concat({free.Price, paid.Price, deal.Price, tostring(free.save.giveaway),
@@ -149,7 +149,7 @@ class GiveawayTests(unittest.TestCase):
     def test_nobody_holding_it_judges_and_touches_nothing(self):
         out = self.run_lua('''
             player(0); player(3,true); player(3,false,true)
-            local p = pickup(15, seedUnder(0.2))
+            local p = pickup(15, seedUnder(0.25))
             for _=1,3 do update(p) end
             local before = p.Price..","..tostring(p.save.giveaway)
             players[1].copies = 1          -- now someone living holds it
@@ -300,11 +300,11 @@ class GiveawayTests(unittest.TestCase):
     def test_a_reroll_keeps_a_given_away_item_free_for_the_visit(self):
         out = self.run_lua('''
             player(1)
-            local p = pickup(15, seedUnder(0.2))
+            local p = pickup(15, seedUnder(0.25))
             update(p)
             local before = p.Price
             -- A die rerolls it into an item whose own roll would not be free.
-            p.InitSeed = seedOver(0.2); p.save = {}
+            p.InitSeed = seedOver(0.25); p.save = {}
             update(p); update(p)
             local after, judged = p.Price, tostring(p.save.giveaway)
             M.reset()                       -- left and came back
@@ -315,7 +315,7 @@ class GiveawayTests(unittest.TestCase):
     def test_buying_a_given_away_item_uses_it_up_and_a_refill_is_new(self):
         out = self.run_lua('''
             player(1)
-            local p = pickup(15, seedUnder(0.2))
+            local p = pickup(15, seedUnder(0.25))
             update(p)
             local free = p.Price
             -- Bought: the pedestal is empty and the engine gives it no price.
@@ -323,7 +323,7 @@ class GiveawayTests(unittest.TestCase):
             update(p)
             local bought = tostring(M.isFree(p))..":"..p.Price
             -- Restock fills the same pedestal with a new item (new seed, new save).
-            p.SubType = 7; p.engine = 15; p.InitSeed = seedOver(0.2); p.save = {}
+            p.SubType = 7; p.engine = 15; p.InitSeed = seedOver(0.25); p.save = {}
             update(p)
             return free..","..bought..","..p.Price..","..tostring(p.save.giveaway)''')
         self.assertEqual(out, '-1000,false:0,15,true')

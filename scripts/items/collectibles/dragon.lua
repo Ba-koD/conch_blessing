@@ -321,12 +321,15 @@ end
 
 -- `color` tints the pillar (Rose of the Rainmaker's Brimstone rain raises red
 -- ones through ConchBlessing.dragon.raiseTwister); nil keeps Hush's own.
-local function raiseTwister(player, position, color)
+-- `ticks` shortens its life (the updates it pulls and hurts before sinking);
+-- nil is the full twisterTicks. Only a full twister blows the wind: the wind
+-- runs 5.3 seconds, far past a short pillar.
+local function raiseTwister(player, position, color, ticks)
     local twisters = ConchBlessing.dragon._twisters
     twisters[#twisters + 1] = { position = Vector(position.X, position.Y), age = 0, player = EntityPtr(player),
-        color = color }
+        color = color, ticks = ticks }
     local d, sky = ConchBlessing.dragon.data, ConchBlessing.dragon._sky
-    if sky.sinceWind >= d.twisterWindGap then
+    if ticks == nil and sky.sinceWind >= d.twisterWindGap then
         sky.sinceWind = 0
         local id = soundId(TWISTER_SOUND)
         if id then SFXManager():Play(id, Sound.volume(d.twisterVolume), 0, false, 1) end
@@ -348,13 +351,14 @@ end
 local function updateTwister(twister)
     local d = ConchBlessing.dragon.data
     twister.age = twister.age + 1
-    local life = d.twisterTicks + d.twisterEndTicks
+    local ticks = twister.ticks or d.twisterTicks
+    local life = ticks + d.twisterEndTicks
     if twister.age >= life then return false end
-    if twister.age >= d.twisterTicks then return true end   -- fading out, harmless
+    if twister.age >= ticks then return true end   -- fading out, harmless
     local player = twister.player and twister.player.Ref
     player = player and player:ToPlayer()
     if not isActingPlayer(player) then
-        twister.age = d.twisterTicks            -- its owner is gone or dead: it fades out
+        twister.age = ticks                     -- its owner is gone or dead: it fades out
         return true
     end
     local damage = twisterTickDamage(player.Damage)
@@ -517,7 +521,8 @@ end
 -- The Hush pillar animation and frame for a twister at its age.
 local function twisterFrame(twister)
     local d = ConchBlessing.dragon.data
-    if twister.age >= d.twisterTicks then return "End", math.min(twister.age - d.twisterTicks, d.twisterEndTicks - 1) end
+    local ticks = twister.ticks or d.twisterTicks
+    if twister.age >= ticks then return "End", math.min(twister.age - ticks, d.twisterEndTicks - 1) end
     if twister.age < d.twisterStartTicks then return "Start", twister.age end
     return "Loop", twister.age % 8
 end
@@ -683,10 +688,11 @@ end
 
 -- A twister of `player`'s at `position`, exactly as 진's own (five seconds, the
 -- pull, 5% of the player's damage a tick, the wind), whether or not anyone
--- holds 진; `color` tints its pillar.
-ConchBlessing.dragon.raiseTwister = function(player, position, color)
+-- holds 진; `color` tints its pillar, and `ticks` (optional) shortens its life
+-- to that many updates, with no wind.
+ConchBlessing.dragon.raiseTwister = function(player, position, color, ticks)
     if not player or not position then return false end
-    raiseTwister(player, position, color)
+    raiseTwister(player, position, color, ticks)
     return true
 end
 

@@ -349,7 +349,7 @@ function probe.liveEye(samples, luck)
     local seed = Random()
     if seed == 0 then seed = 1 end
     rng:SetSeed(seed, 35)
-    local cases = { -10, 0, 5, 10 }
+    local cases = { -10, 0, 5, 10, 20 }
     if luck ~= nil then cases[#cases + 1] = luck end
     for _, l in ipairs(cases) do
         local chance = t.getMissForgiveChance({ Luck = l })
@@ -508,6 +508,23 @@ function probe.giveaway(samples)
         out(string.format("  %d cop%s: configured=%6.2f%%  measured=%7.3f%%", copies, copies == 1 and "y  " or "ies",
             chance * 100, free / samples * 100))
     end
+end
+
+-- --------------------------------------------------------------- plunder
+-- The shipped Satan roll over engine seeds (rng_report.py section 19).
+function probe.plunder(samples)
+    header("Plunder (a deadly heart deal brings Satan instead of the Fallen)")
+    local module = ConchBlessing.plunder
+    if not module or not module.satanRoll then out("SKIPPED (module not loaded)") return end
+    local rng = RNG()
+    local seed = Random()
+    if seed == 0 then seed = 1 end
+    rng:SetSeed(seed, 35)
+    local hits = 0
+    for _ = 1, samples do
+        if module.satanRoll(rng:Next()) < module.data.satanChance then hits = hits + 1 end
+    end
+    out(string.format("  Satan: configured=%6.2f%%  measured=%7.3f%%", module.data.satanChance * 100, hits / samples * 100))
 end
 
 -- --------------------------------------------------------------- patch notes
@@ -697,6 +714,7 @@ function probe.run(params)
     probe.landmine(samples)
     probe.giveaway(samples)
     probe.patchNotes(samples)
+    probe.plunder(samples)
     probe.injectableDeath()
     out("")
     out("cb test rng: done")

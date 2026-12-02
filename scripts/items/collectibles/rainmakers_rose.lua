@@ -12,9 +12,11 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --     pale and half transparent, dropped from height 500;
 --   * a hit brings down 25 of them at once (the downpour);
 --   * shot speed +0.2, once.
--- Differences: a drop comes every 3 x (MaxFireDelay + 1) updates, so the rain
--- is exactly a third of the tears stat (the original used 3 x MaxFireDelay
--- and stopped at one an update); a hit is what `player_hits` counts, so
+-- Differences: a drop comes every 5 / tears seconds for each copy, 5 x
+-- (MaxFireDelay + 1) updates, like 진's bolts, and copies are independent
+-- storms whose drops are spread out rather than falling together (user
+-- request 2026-12-02; it was a third of the tears, the original's 3 x
+-- MaxFireDelay, with every copy's drop at once); a hit is what `player_hits` counts, so
 -- self-damage brings no downpour; dead players and co-op ghosts bring no rain.
 -- The rain tears are not aimed, so Live Eye does not score them.
 -- Our own additions (user decisions 2026-11-27): while a living player holds
@@ -24,14 +26,15 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- plain tear with every weapon). Brimstone raises 진's own twister in red,
 -- Technology strikes straight down from above the room's top as a thin beam,
 -- Tech X leaves a ring, Dr. Fetus drops a bomb and Epic Fetus a rocket that
--- land as explosions hurting only enemies, and
+-- land as real bombs of the holder's, hurting them the way their own bombs do
+-- (user request 2026-12-02: their ordinary self-damage is never blocked, and
+-- what protects from it, Pyromaniac and the like, works as the engine has it), and
 -- Mom's Knife, Spirit Sword, the Forgotten's bone and C Section fall as blades,
 -- sword beams, bones and fetuses. A twister, beam, ring or blast is carried by
 -- an invisible, harmless homing drop and strikes where that drop lands or
 -- hits, so the rain still homes; a bomb or rocket is drawn where its carrier
 -- falls.
 local Hits = require("scripts.lib.player_hits")
-local Sound = require("scripts.lib.sound_volume")
 local M = {}
 ConchBlessing.rainmakersRose = M
 
@@ -39,7 +42,7 @@ local ID = Isaac.GetItemIdByName("Rose of the Rainmaker")
 local DRAGON = Isaac.GetItemIdByName("Dragon") -- 진, the God of Weather
 
 M.data = {
-    share = 3,                -- one drop per copy for every `share` shots' worth of fire delay
+    share = 5,                -- one drop per copy every `share` / tears seconds (5 like 진; 3 until 2026-12-02)
     storm = 2,                -- while a living player holds 진 (its rain always falls), the rain falls this many times over
     downpour = 25,            -- drops a hit brings down
     height = -500,            -- where a drop starts, above the floor
@@ -54,11 +57,23 @@ M.data = {
                               -- 2026-11-27: from very high up) and reaches down to where its drop lands
     laserTime = 2,            -- a Technology beam's life
     twisterColor = { 1, 0.25, 0.25, 1, 0.4, 0, 0 },  -- Brimstone: 진's twister, red (user request 2026-11-27)
+    -- ...lasting as long as a real Brimstone beam (user request 2026-12-02):
+    -- measured that day, FireBrimstone's beam has Timeout 9, hurts for 9
+    -- updates and is gone after 19; the twister hurts for 9, then sinks over 8.
+    twisterTicks = 9,
     ringRadius = 24,          -- a Tech X ring's radius
     ringTime = 12,            -- and its life
-    bombRadius = 40, bombScale = 0.6,       -- Dr. Fetus: a small blast
-    rocketRadius = 56, rocketScale = 0.85,  -- Epic Fetus: a larger one
-    blastVolume = 0.6,
+    bombRadius = 1,           -- Dr. Fetus: a bomb of the holder's (radius multiplier)
+    rocketRadius = 1.4,       -- Epic Fetus: a wider one
+    -- Mom's Knife: a real knife of the holder's falls blade-first and sticks
+    -- into the floor (user request 2026-12-02). Measured that day: a knife
+    -- FireKnife gives a tear as parent sits 20 ahead of it along its Rotation,
+    -- hits what it touches on every update (7 a hit at damage 3.5) and is
+    -- removed the update after its parent.
+    knifeReach = 20,          -- the blade sits this far ahead of its carrier
+    knifeLand = 12,           -- a knife lands once its carrier would come this close to the floor
+    knifeStab = 1,            -- updates its blade can hit on landing: one stab
+    knifeStuck = 12,          -- updates it then stays stuck in the floor, harmless
 }
 
 -- Marks on a drop's GetData: ours, and not aimed by the player.
@@ -68,8 +83,8 @@ M.CARRIER = "__ConchBlessingRainmakersRoseCarrier"
 
 local progress = {}   -- GetPtrHash(player) -> updates since its last drop
 local carriers = {}   -- drops in the air that strike as they land: { ref, x, y, form, owner, damage, born }
-local evidence = { rain = 0, downpour = 0, brimstone = 0, laser = 0, ring = 0, bomb = 0, rocket = 0, drawn = 0 }
-local soundFrame = -1
+local evidence = { rain = 0, downpour = 0, brimstone = 0, laser = 0, ring = 0, bomb = 0, rocket = 0, knife = 0,
+    drawn = 0 }
 
 -- What the rain becomes with each attack, first match wins (the engine lets
 -- some weapons sit together: Epic Fetus over Dr. Fetus over the beams).
@@ -82,7 +97,7 @@ for _, entry in ipairs({
     { "WEAPON_TECH_X", { strike = "ring" } },
     { "WEAPON_BRIMSTONE", { strike = "brimstone" } },
     { "WEAPON_LASER", { strike = "laser" } },
-    { "WEAPON_KNIFE", { variant = TV.RAZOR, pierce = true } },
+    { "WEAPON_KNIFE", { strike = "knife", variant = TV.RAZOR, pierce = true } },  -- razor tears without FireKnife
     { "WEAPON_SPIRIT_SWORD", { variant = TV.SWORD_BEAM } },
     { "WEAPON_BONE", { variant = TV.BONE } },
     { "WEAPON_FETUS", { variant = TV.FETUS } },
@@ -96,7 +111,7 @@ end
 
 -- ------------------------------------------------------------------ pure rules
 -- Updates between two drops of one copy for a player with this MaxFireDelay:
--- a third of the tears stat, 30 / (MaxFireDelay + 1) shots a second.
+-- every 5 / tears seconds, tears being 30 / (MaxFireDelay + 1) shots a second.
 local function interval(maxFireDelay)
     local delay = (tonumber(maxFireDelay) or 0) + 1
     return math.max(0.01, M.data.share * delay)
@@ -130,6 +145,23 @@ local function formOf(player)
     return nil
 end
 
+local NO_COLLISION = EntityCollisionClass and EntityCollisionClass.ENTCOLL_NONE or 0
+local ALL_COLLISION = EntityCollisionClass and EntityCollisionClass.ENTCOLL_ALL or 4
+
+-- A real knife of the holder's riding `tear` down, blade first and harmless
+-- until it lands, or nil when the runtime cannot make one.
+local function fireKnife(player, tear)
+    if type(player.FireKnife) ~= "function" then return nil end
+    local ok, knife = pcall(player.FireKnife, player, tear, 0, true, 0, 0)
+    knife = ok and knife and knife:ToKnife() or nil
+    if not knife then return nil end
+    knife.Rotation = 90
+    knife.EntityCollisionClass = NO_COLLISION
+    knife.SpriteOffset = Vector(0, tear.Height)
+    knife:GetData()[M.MARK] = true
+    return knife
+end
+
 -- One drop for this player on a random spot of the room.
 local function drop(player, room, form)
     local d = M.data
@@ -143,17 +175,24 @@ local function drop(player, room, form)
     local data = tear:GetData()
     data[M.MARK] = true
     data[M.UNAIMED] = true
-    if form and form.variant and type(tear.ChangeVariant) == "function" then tear:ChangeVariant(form.variant) end
-    if form and form.pierce then tear:AddTearFlags(TearFlags.TEAR_PIERCING) end
+    local knife = form and form.strike == "knife" and fireKnife(player, tear) or nil
+    if form and form.strike == "knife" and not knife then form = { variant = form.variant, pierce = form.pierce } end
+    if form and form.variant and not form.strike and type(tear.ChangeVariant) == "function" then
+        tear:ChangeVariant(form.variant)
+    end
+    if form and form.pierce and not form.strike then tear:AddTearFlags(TearFlags.TEAR_PIERCING) end
     if form and form.strike then
         -- An invisible, harmless homing carrier: it strikes where it lands or hits.
         carriers[#carriers + 1] = { ref = EntityPtr(tear), x = tear.Position.X, y = tear.Position.Y,
             form = form.strike, owner = EntityPtr(player), damage = tear.CollisionDamage,
-            born = Game():GetFrameCount() }
+            born = Game():GetFrameCount(), knife = knife and EntityPtr(knife) or nil }
         tear.CollisionDamage = 0
         tear.TearFlags = TearFlags.TEAR_HOMING
         tear.Visible = false
         data[M.CARRIER] = true
+        -- a knife's carrier touches nothing: it must not end on an enemy before
+        -- its knife lands (homing still steers it)
+        if knife and EntityCollisionClass then tear.EntityCollisionClass = EntityCollisionClass.ENTCOLL_NONE end
     end
     return tear
 end
@@ -166,12 +205,13 @@ local function rain(player, count, kind)
     end
 end
 
--- Brimstone: 진's own twister, red, where the drop landed.
+-- Brimstone: 진's own twister, red, where the drop landed, for as long as a
+-- real Brimstone beam lasts.
 local function twister(owner, at)
     local dragon = ConchBlessing.dragon
     if not (dragon and type(dragon.raiseTwister) == "function") then return false end
     local c = M.data.twisterColor
-    return dragon.raiseTwister(owner, at, Color(c[1], c[2], c[3], c[4], c[5], c[6], c[7])) == true
+    return dragon.raiseTwister(owner, at, Color(c[1], c[2], c[3], c[4], c[5], c[6], c[7]), M.data.twisterTicks) == true
 end
 
 -- A beam striking straight down from the sky onto `at`, from `fall` above it.
@@ -200,23 +240,25 @@ local function ring(owner, at, damage)
     return true
 end
 
--- A blast that hurts every vulnerable, unfriendly enemy within `radius` and
--- nobody else: the vanilla explosion is only its picture.
-local function blast(owner, at, radius, scale, damage)
-    local picture = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant.BOMB_EXPLOSION, 0, at, Vector(0, 0), nil)
-    if picture then picture.SpriteScale = Vector(scale, scale) end
-    local source = EntityRef(owner)
-    for _, entity in ipairs(Isaac.FindInRadius(at, radius + 80, EntityPartition.ENEMY)) do
-        if entity:IsVulnerableEnemy() and not entity:HasEntityFlags(EntityFlag.FLAG_FRIENDLY)
-            and entity.Position:Distance(at) <= radius + entity.Size then
-            entity:TakeDamage(damage, DamageFlag.DAMAGE_EXPLOSION, source, 0)
-        end
+-- A real bomb of the holder's going off where the drop landed: the engine's
+-- own explosion with the drop's damage and the holder's bomb flags, which
+-- breaks what bombs break and hurts players by the engine's rules, the holder
+-- included the way their own bombs do (Landmine's rusted mines measured the
+-- same: Game():BombExplosionEffects spares its source, a real bomb does not).
+local function blast(owner, at, radius, damage)
+    if not (EntityType and EntityType.ENTITY_BOMB) then return false end
+    local entity = Isaac.Spawn(EntityType.ENTITY_BOMB, BombVariant and BombVariant.BOMB_NORMAL or 0, 0, at, Vector(0, 0),
+        owner)
+    local bomb = entity and entity:ToBomb()
+    if not bomb then return false end
+    if type(owner.GetBombFlags) == "function" then
+        local ok, flags = pcall(owner.GetBombFlags, owner)
+        if ok and flags then bomb.Flags = flags end
     end
-    local frame = Game():GetFrameCount()
-    if frame ~= soundFrame and SoundEffect.SOUND_EXPLOSION_WEAK then
-        soundFrame = frame
-        SFXManager():Play(SoundEffect.SOUND_EXPLOSION_WEAK, Sound.volume(M.data.blastVolume), 0, false, 1.1)
-    end
+    bomb.ExplosionDamage = damage
+    bomb.RadiusMultiplier = radius
+    bomb:GetData()[M.MARK] = true
+    bomb:SetExplosionCountdown(0)
     return true
 end
 
@@ -235,20 +277,68 @@ local function strikeDown(record)
     elseif record.form == "ring" then
         done = ring(owner, at, record.damage)
     elseif record.form == "bomb" then
-        done = blast(owner, at, d.bombRadius, d.bombScale, record.damage)
+        done = blast(owner, at, d.bombRadius, record.damage)
     elseif record.form == "rocket" then
-        done = blast(owner, at, d.rocketRadius, d.rocketScale, record.damage)
+        done = blast(owner, at, d.rocketRadius, record.damage)
     end
     if done then evidence[record.form] = evidence[record.form] + 1 end
+end
+
+-- A falling knife: kept blade-down at its carrier's height; as the carrier
+-- would touch the floor it is held there, the blade stabs for knifeStab
+-- updates where the drop lands, stays stuck for knifeStuck and goes. Returns
+-- whether to keep the record.
+local function updateKnife(record, now)
+    local d = M.data
+    local tear = record.ref.Ref
+    tear = tear and tear:Exists() and tear:ToTear() or nil
+    local knife = record.knife and record.knife.Ref
+    knife = knife and knife:Exists() and knife:ToKnife() or nil
+    if not (tear and knife) then
+        if tear then tear:Remove() end
+        if knife then knife:Remove() end
+        return false
+    end
+    knife.Rotation = 90
+    if not record.landed then
+        knife.EntityCollisionClass = NO_COLLISION
+        if tear.Height + tear.FallingSpeed + tear.FallingAcceleration < -d.knifeLand then
+            knife.SpriteOffset = Vector(0, tear.Height)
+            return true
+        end
+        -- lands: the carrier is held just over the floor, a blade's length
+        -- back, so the blade comes down where the drop does
+        record.landed = now
+        tear.FallingSpeed, tear.FallingAcceleration, tear.Height = 0, 0, -1
+        tear.TearFlags = TearFlags.TEAR_NORMAL or 0
+        tear.Position = Vector(tear.Position.X, tear.Position.Y - d.knifeReach)
+        tear.Velocity = Vector(0, 0)
+        knife.SpriteOffset = Vector(0, 0)
+        knife.EntityCollisionClass = ALL_COLLISION
+        evidence.knife = evidence.knife + 1
+        return true
+    end
+    tear.Velocity = Vector(0, 0)
+    local age = now - record.landed
+    if age >= d.knifeStab then knife.EntityCollisionClass = NO_COLLISION end
+    if age >= d.knifeStab + d.knifeStuck then
+        knife:Remove()
+        tear:Remove()
+        return false
+    end
+    return true
 end
 
 -- Carriers that landed or hit something since the last update strike now.
 local function settle()
     if #carriers == 0 then return end
     local keep = {}
+    local now = Game():GetFrameCount()
     for _, record in ipairs(carriers) do
         local tear = record.ref.Ref
-        if tear and tear:Exists() and not tear:IsDead() then
+        if record.form == "knife" then
+            if updateKnife(record, now) then keep[#keep + 1] = record end
+        elseif tear and tear:Exists() and not tear:IsDead() then
             record.x, record.y = tear.Position.X, tear.Position.Y
             keep[#keep + 1] = record
         else
@@ -280,13 +370,13 @@ function M.onUpdate()
         local n = copies(player)
         local hash = player and GetPtrHash(player)
         if n > 0 and living(player) then
+            -- every copy is a storm of its own: n copies (twice as many under
+            -- 진's storm) bring a drop n times as often, spread out
+            if storm == nil then storm = stormOn(game) end
             local every = interval(player.MaxFireDelay)
-            local count, left = owed((progress[hash] or 0) + 1, every)
+            local count, left = owed((progress[hash] or 0) + n * (storm and M.data.storm or 1), every)
             progress[hash] = left
-            if count > 0 then
-                if storm == nil then storm = stormOn(game) end
-                rain(player, count * n * (storm and M.data.storm or 1), "rain")
-            end
+            if count > 0 then rain(player, count, "rain") end
         elseif hash then
             progress[hash] = nil
         end
@@ -390,6 +480,10 @@ M._test = {
     carriers = function() return carriers end,
     formOf = formOf,
     forms = FORMS,
+    -- strikes one carrier's form at `at` for `player` (a bench fixture)
+    strikeAt = function(player, form, at, damage)
+        strikeDown({ owner = EntityPtr(player), form = form, x = at.X, y = at.Y, damage = damage })
+    end,
 }
 
 return M

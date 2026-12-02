@@ -5,17 +5,32 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- While the player holds it:
 --
 --   coins   a price they can pay is paid as usual; one they cannot pay takes
---           every coin they have and brings Greed, with health twice their
---           damage for every coin short (10 short: 20 times their damage, 15
---           short: 30 times), so coins keep their worth and saving them makes
---           the fight shorter (user decisions 2026-12-02);
---   hearts  never paid: a heart price always brings the Fallen, one for a
+--           every coin they have and brings Greed, with health five times
+--           their damage for every coin short (10 short: 50 times their
+--           damage, 15 short: 75 times; it was twice until the user raised it
+--           the same day), so coins keep their worth and saving them makes the
+--           fight shorter (user decisions 2026-12-02);
+--   hearts  a deal that leaves them at least as much health as its price is
+--           paid as usual; one that would leave less (the hearts of its price
+--           are missing, paying kills, or what is left is less than the price:
+--           user decision 2026-12-02, replacing "only when paying kills",
+--           which almost never happened) is not paid and brings the Fallen
+--           instead, one for a
 --           deal of at most one heart's worth and two for a dearer one (one
 --           heart, one or two soul hearts: 1; two hearts, three soul hearts,
---           one heart with soul hearts: 2), each with health twenty times their
---           damage (a heart deal is almost never unaffordable, and a player who
---           cannot pay one is too weak to fight, so the user dropped fighting
---           only for an unaffordable deal).
+--           one heart with soul hearts: 2), each with health fifty times their
+--           damage (user decision 2026-12-02, after a version where a heart
+--           price was never paid: the engine sells a deal even when paying
+--           kills, so this is where a fight saves the player). Half of these
+--           deals bring Satan instead (user request the same day), one Satan
+--           with as much health as the Fallen he replaces, his body alone: the
+--           engine's Satan begins as a statue that wakes about 130 updates
+--           after it appears, sends The Fallen and two leeches, stands up 600
+--           strong once they are gone and, when he dies, leaves two stomping
+--           legs (measured 2026-12-02), so the statue's timer is set near its
+--           end, everything he would spawn is stopped as it spawns, and his
+--           health is set the moment he stands up. Which one guards a deal
+--           comes from the deal's own seed, so its description can say.
 --
 -- The enemies' health follows the player's damage so a fight takes about as
 -- many hits however strong the build is (Greed's own health is 80 on the first
@@ -23,7 +38,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- about 23 hits for that Greed). The price is the one the engine shows, which
 -- follows the player's health (measured 2026-12-02 with cb test deal_price: a
 -- one-heart item shows one heart with any heart container and three soul
--- hearts with none, so for a player with no containers two Fallen guard it).
+-- hearts with none, so for a player with no containers two Fallen guard it;
+-- one container and a one-heart deal, and Isaac died paying it).
 --
 -- The doors shut while the fight lasts and the pickup cannot be taken; when
 -- every enemy of the fight is dead the pickup is the player's at once (user
@@ -70,10 +86,14 @@ local FREE = PickupPrice and PickupPrice.PRICE_FREE or -1000
 local DATA_KEY = "__ConchBlessingPlunder"
 
 M.data = {
-    greedPerCoin = 2,    -- Greed's health: the player's damage this many times per coin short
-    fallenTimes = 20,    -- each Fallen's health: the player's damage this many times
+    greedPerCoin = 5,    -- Greed's health: the player's damage this many times per coin short
+    fallenTimes = 50,    -- each Fallen's health: the player's damage this many times (20 until the user raised it)
     greed = { type = EntityType.ENTITY_GREED or 50, variant = 0 },
     fallen = { type = EntityType.ENTITY_FALLEN or 81, variant = 0 },
+    satan = { type = EntityType.ENTITY_SATAN or 84, variant = 0 },
+    satanChance = 0.5,   -- a heart deal taken by force brings Satan instead of the Fallen
+    satanSalt = 0x2545f491,
+    satanWake = 125,     -- the statue's StateFrame at spawn: it wakes at about 130
     spawnDistance = 120, -- an enemy comes out at least this far from the player
     fallenGap = 90,      -- the second Fallen stands this far from the first
     handOver = 60,       -- updates the won pickup keeps being touched for its owner
@@ -107,11 +127,73 @@ M.holds = holds
 
 -- ------------------------------------------------------------------ pure rules
 
--- What touching a pickup of this price with this many coins starts, or nil
--- when it is bought as usual (or has no price): { kind = "greed", short,
--- times } or { kind = "fallen", count, times }, `times` being each enemy's
--- health in multiples of the player's damage.
-function M.planFor(price, coins)
+-- Each heart price: the heart containers and soul half-hearts it takes.
+M.HEART_COSTS = {
+    [P.PRICE_ONE_HEART or -1] = { red = 1, soul = 0 },
+    [P.PRICE_TWO_HEARTS or -2] = { red = 2, soul = 0 },
+    [P.PRICE_THREE_SOULHEARTS or -3] = { red = 0, soul = 6 },
+    [P.PRICE_ONE_HEART_AND_TWO_SOULHEARTS or -4] = { red = 1, soul = 4 },
+    [P.PRICE_ONE_SOUL_HEART or -7] = { red = 0, soul = 2 },
+    [P.PRICE_TWO_SOUL_HEARTS or -8] = { red = 0, soul = 4 },
+    [P.PRICE_ONE_HEART_AND_ONE_SOUL_HEART or -9] = { red = 1, soul = 2 },
+}
+
+-- The health (half hearts) a player with this health would have left after
+-- paying a deal of this price, or nil when the containers or soul hearts of
+-- the price are missing. `health` is in half hearts: max = heart containers,
+-- red (GetHearts: red in containers and in bone hearts), soul (black hearts
+-- included), bone (bone hearts). The containers go with the red in them; a
+-- bone heart is worth the red in it, or one hit when empty.
+function M.leftAfter(price, health)
+    local cost = M.HEART_COSTS[price]
+    if not cost or not health then return nil end
+    local containers, soul = health.max or 0, health.soul or 0
+    if containers < cost.red * 2 or soul < cost.soul then return nil end
+    local red = health.red or 0
+    local inContainers = math.min(red, containers)
+    local inBones = red - inContainers
+    local bones = inBones + math.max(0, (health.bone or 0) - math.ceil(inBones / 2))
+    return math.min(inContainers, containers - cost.red * 2) + (soul - cost.soul) + bones
+end
+
+-- A deal's price in half hearts (a heart container counts as two).
+function M.priceOf(price)
+    local cost = M.HEART_COSTS[price]
+    return cost and cost.red * 2 + cost.soul or nil
+end
+
+-- Whether paying a deal of this price would kill a player with this health:
+-- its hearts are missing, or nothing would be left.
+function M.wouldKill(price, health)
+    if not (M.HEART_COSTS[price] and health) then return false end
+    local left = M.leftAfter(price, health)
+    return left == nil or left <= 0
+end
+
+-- Whether Plunder takes this deal by force: paying would leave the player
+-- less health than the price (a deal that kills included).
+function M.tooDear(price, health)
+    if not (M.HEART_COSTS[price] and health) then return false end
+    local left = M.leftAfter(price, health)
+    return left == nil or left < M.priceOf(price)
+end
+
+-- A pickup's own roll in [0, 1) for Satan, from its seed (the murmur3
+-- finaliser, salted): no gameplay RNG, and the same deal always rolls alike.
+function M.satanRoll(seed)
+    local h = (math.floor(tonumber(seed) or 0) ~ M.data.satanSalt) & 0xffffffff
+    h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
+    h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
+    h = h ~ (h >> 16)
+    return h / 4294967296
+end
+
+-- What touching a pickup of this price with these coins and this health
+-- starts, or nil when it is bought as usual (or has no price): { kind =
+-- "greed", short, times }, { kind = "fallen", count, times } or { kind =
+-- "satan", count = 1, times }, `times` being each enemy's health in multiples
+-- of the player's damage; `seed` (the pickup's) picks Satan or the Fallen.
+function M.planFor(price, coins, health, seed)
     price = tonumber(price) or 0
     if price > 0 then
         local short = price - math.max(0, tonumber(coins) or 0)
@@ -119,8 +201,16 @@ function M.planFor(price, coins)
         return { kind = "greed", short = short, times = short * M.data.greedPerCoin }
     end
     local count = M.HEART_PRICES[price]
-    if count then return { kind = "fallen", count = count, times = M.data.fallenTimes } end
-    return nil
+    if not (count and M.tooDear(price, health)) then return nil end
+    if seed and M.satanRoll(seed) < M.data.satanChance then
+        return { kind = "satan", count = 1, times = M.data.fallenTimes * count }
+    end
+    return { kind = "fallen", count = count, times = M.data.fallenTimes }
+end
+
+local function healthOf(player)
+    local bone = type(player.GetBoneHearts) == "function" and player:GetBoneHearts() or 0
+    return { max = player:GetMaxHearts(), red = player:GetHearts(), soul = player:GetSoulHearts(), bone = bone }
 end
 
 -- What this player touching this pickup would start, or nil.
@@ -129,7 +219,7 @@ function M.planForPickup(pickup, player)
     local price = pickup.Price
     if price == 0 or price == FREE then return nil end
     if pickup.Variant == PickupVariant.PICKUP_COLLECTIBLE and pickup.SubType == 0 then return nil end
-    return M.planFor(price, player:GetNumCoins())
+    return M.planFor(price, player:GetNumCoins(), healthOf(player), pickup.InitSeed)
 end
 
 -- An enemy's health for a plan's multiple of this player's damage.
@@ -148,6 +238,10 @@ local flagged = nil
 -- of the drops turned into empty effects that are still to be removed.
 local guard = 0
 local stopped = {}
+-- The last fight's enemies while any of them still exists (a dead Satan plays
+-- his death for about 120 updates before his legs would come): the stop on
+-- what they spawn lasts until they are all gone.
+local lingering = nil
 
 local NO_REWARD_ROOM = RoomDescriptor and RoomDescriptor.FLAG_NO_REWARD or (1 << 7)
 local NO_REWARD_NPC = EntityFlag and EntityFlag.FLAG_NO_REWARD or (1 << 42)
@@ -345,7 +439,7 @@ function M.reset()
     dropLook()
     unflag()
     fight = nil
-    guard, stopped = 0, {}
+    guard, stopped, lingering = 0, {}, nil
 end
 
 local function shutDoors(room)
@@ -405,12 +499,19 @@ local function start(pickup, player, plan)
     local health = M.healthFor(plan.times, player.Damage)
     local from = pickup.Position
     local enemies, spawned = {}, {}
-    local which = plan.kind == "greed" and M.data.greed or M.data.fallen
-    local count = plan.kind == "greed" and 1 or plan.count
+    local which = M.data[plan.kind]
+    local count = plan.kind == "fallen" and plan.count or 1
     if plan.kind == "greed" then player:AddCoins(-player:GetNumCoins()) end
     for i = 1, count do
         local spot = spawnSpot(room, player, i, count)
         local npc = spawnEnemy(which, from, seed + i - 1, health)
+        if npc and plan.kind == "satan" then
+            -- the statue wakes at once; his health is set when he stands up
+            npc.StateFrame = M.data.satanWake
+            npc:GetData()[DATA_KEY .. "Health"] = health
+            -- and he stays where he lands (user request 2026-12-02)
+            npc:GetData()[DATA_KEY .. "Spot"] = { spot.X, spot.Y }
+        end
         if npc then
             enemies[#enemies + 1] = EntityPtr(npc)
             spawned[#spawned + 1] = { npc = npc, spot = spot }
@@ -499,14 +600,46 @@ end
 function M.onUpdate()
     local frame = Game():GetFrameCount()
     updateLook(frame)
+    if lingering then
+        local any = false
+        for _, ptr in ipairs(lingering) do
+            if live(ptr) then any = true; break end
+        end
+        if any then guard = math.max(guard, M.data.guard) else lingering = nil end
+    end
     if guard > 0 and not fight then guard = guard - 1 end
     if flagged and not fight and Game():GetRoom():IsClear() then unflag() end
     if not fight then return end
+    if fight.kind == "satan" then
+        -- He appears at 600, turns into the statue's 0 on his first update and
+        -- gets 600 again when he stands up (measured 2026-12-02): his health is
+        -- set once the statue has been seen. The engine also gives him, on that
+        -- first update, a place he is held at for good (TargetPosition: 80
+        -- below where he appeared, the item), so after leaping out he jumped
+        -- back beside the item; he is held where he landed instead.
+        for _, ptr in ipairs(fight.enemies) do
+            local npc = live(ptr)
+            local data = npc and npc:GetData()
+            local spot = data and data[DATA_KEY .. "Spot"]
+            if spot then npc.TargetPosition = Vector(spot[1], spot[2]) end
+            local want = data and data[DATA_KEY .. "Health"]
+            if want then
+                if npc.MaxHitPoints <= 0 then
+                    data[DATA_KEY .. "Statue"] = true
+                elseif data[DATA_KEY .. "Statue"] then
+                    npc.MaxHitPoints = want
+                    npc.HitPoints = want
+                    data[DATA_KEY .. "Health"] = nil
+                end
+            end
+        end
+    end
     if not fight.won then
         if enemiesLeft() then return end
         fight.won = true
         fight.wonAt = frame
         guard = M.data.guard
+        lingering = fight.enemies
         if look.lock then look.lock.breakAt = frame end
         ConchBlessing.printDebug("[Plunder] won")
     end
@@ -575,11 +708,16 @@ if ModCallbacks and ModCallbacks.MC_PRE_MOD_UNLOAD then
     end)
 end
 
--- A pickup one of the fight's enemies spawns (Greed's coins) never appears:
--- it becomes an empty effect, removed as it starts. Nothing is looked at
--- outside a fight and the updates after it.
+-- A pickup or a monster one of the fight's enemies spawns (Greed's coins,
+-- Satan's Fallen, leeches and legs) never appears: it becomes an empty effect,
+-- removed as it starts. Their shots, lasers and effects are left alone, and
+-- nothing is looked at outside a fight and the updates after it.
+local function stoppedKind(entityType)
+    return entityType == EntityType.ENTITY_PICKUP or (entityType >= 10 and entityType < 1000)
+end
+
 function M.onEntitySpawn(_, entityType, _, _, _, _, spawner, seed)
-    if guard <= 0 or entityType ~= EntityType.ENTITY_PICKUP or not isFightEnemy(spawner) then return nil end
+    if guard <= 0 or not stoppedKind(entityType) or not isFightEnemy(spawner) then return nil end
     stopped[seed] = true
     return { EntityType.ENTITY_EFFECT, 0, 0, seed }
 end
@@ -603,6 +741,7 @@ function M.eidLine(pickup, player)
     local Locale = ConchBlessing.Locale
     if not Locale then return nil end
     if plan.kind == "greed" then return Locale.text("ui.plunder.greed", tostring(plan.times)) end
+    if plan.kind == "satan" then return Locale.text("ui.plunder.satan", tostring(plan.times)) end
     return Locale.text("ui.plunder.fallen", tostring(plan.count), tostring(plan.times))
 end
 
@@ -644,6 +783,7 @@ M._test = {
     marks = function() return marksSprite() end,
     flagged = function() return flagged end,
     guard = function() return guard end,
+    lingering = function() return lingering end,
     start = start,
     handOver = handOver,
 }

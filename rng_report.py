@@ -49,6 +49,7 @@ SRC = {
     "landmine": "scripts/items/collectibles/landmine.lua",
     "giveaway": "scripts/items/collectibles/giveaway.lua",
     "patchnotes": "scripts/items/collectibles/patch_notes.lua",
+    "plunder": "scripts/items/collectibles/plunder.lua",
 }
 
 _cache: dict[str, list[str]] = {}
@@ -606,12 +607,13 @@ def build(samples: int, seed: int) -> str:
     w("## 11. Live Eye miss forgiveness")
     w("")
     w(f"A tear that misses lowers the damage multiplier unless a roll forgives it: base {base:.0%}")
-    w(f"({base_cite}) plus {per_luck:.0%} per point of luck ({per_luck_cite}), clamped to `[0, 1]`")
+    w(f"({base_cite}; the user removed the 50% base on 2026-12-02) plus {per_luck:.0%} per point of luck")
+    w(f"({per_luck_cite}), clamped to `[0, 1]`")
     w(f"({cite('liveeye', 'return math.max(0, math.min(1, chance))')}). The roll is `RandomFloat() < chance` on")
     w("the Live Eye collectible RNG of the tear's owner, so the effective odds equal the formula.")
     w("")
     rows = []
-    for luck in (-10, -5, -2, 0, 1, 3, 5, 8, 10, 15):
+    for luck in (-10, -5, -2, 0, 1, 3, 5, 8, 10, 15, 20):
         p = max(0.0, min(1.0, base + per_luck * luck))
         hits = sum(1 for _ in range(samples) if rng.random() < p)
         rows.append([str(luck), f"**{p:.0%}**", f"{hits / samples:.3%}"])
@@ -903,6 +905,37 @@ def build(samples: int, seed: int) -> str:
     n = (samples // 2) * int(picks)
     w(f"A stat rolled up: **50%**, measured {ups / n:.3%}. Each stat is picked by an ordinary patch with **{picks / stats:.1%}**,")
     w("measured " + ", ".join(f"{h / (samples // 2):.2%}" for h in hits) + ".")
+    w("")
+
+    # 19 -------------------------------------------------------------------------
+    pl = lines("plunder")
+    pl_salt = [(i + 1, m.group(1)) for i, ln in enumerate(pl)
+               if (m := re.match(r"^\s*satanSalt\s*=\s*(0x[0-9a-fA-F]+)\s*,", ln))]
+    if not pl_salt:
+        sys.exit("ERROR: constant 'satanSalt' not found in " + SRC["plunder"])
+    ssalt = int(pl_salt[0][1], 16)
+    satan, satan_cite = const("plunder", "satanChance")
+
+    def satan_roll(seed: int) -> float:
+        h = (seed ^ ssalt) & 0xFFFFFFFF
+        h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF
+        h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF
+        h ^= h >> 16
+        return h / 4294967296
+
+    w("## 19. Plunder")
+    w("")
+    w("A heart deal that would kill the holder brings Satan instead of the Fallen when the deal's own seed rolls under")
+    w(f"satanChance = {satan:g} ({satan_cite}), the roll being the same 32-bit finaliser as Giveaway's, salted with")
+    w(f"satanSalt = {pl_salt[0][1]} (`{SRC['plunder']}:{pl_salt[0][0]}`), so a deal's guard never changes and its")
+    w("description can name it.")
+    w("")
+    seeds = [rng.getrandbits(32) for _ in range(samples)]
+    hits = sum(1 for x in seeds if satan_roll(x) < satan)
+    low = sum(1 for x in range(1, samples + 1) if satan_roll(x) < satan)
+    w("\n".join(table(["Guard", "Exact P", "Measured, random seeds", "Measured, seeds 1.."],
+                     [["Satan", f"**{satan:.0%}**", f"{hits / samples:.3%}", f"{low / samples:.3%}"],
+                      ["the Fallen", f"**{1 - satan:.0%}**", f"{1 - hits / samples:.3%}", f"{1 - low / samples:.3%}"]])))
     w("")
 
     return "\n".join(md) + "\n"

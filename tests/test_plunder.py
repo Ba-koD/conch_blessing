@@ -1,9 +1,9 @@
 """약탈 (Plunder) through its shipped Lua: the user's design (2026-12-02) is
 Steam Sale's negative answer. Shops stay as they are. A coin price the holder
-cannot pay takes every coin they have and brings Greed with health twice their
-damage per coin short; a heart price is never paid and brings the Fallen (one
-for at most one heart, two above), each with twenty times their damage in
-health; winning hands the pickup over at once, and nothing the fight's enemies
+cannot pay takes every coin they have and brings Greed with health five times
+their damage per coin short; a heart deal that would kill them is not paid and brings
+the Fallen (one for at most one heart, two above), each with twenty times their
+damage in health; winning hands the pickup over at once, and nothing the fight's enemies
 spawn as a pickup ever appears. Covers the rules, the fight's start, lock, win
 and hand-over, the stopped drops, the room flag, the EID line and the registry
 and text. These are Lua regressions with doubles, not proof of engine
@@ -137,12 +137,67 @@ class PlunderTests(unittest.TestCase):
             local function show(p) if not p then return 'buy' end
                 return p.kind..':'..(p.short or p.count)..':'..p.times end
             local out={}
+            local dying={max=0,red=0,soul=0}
             for _,c in ipairs({{15,5},{30,0},{15,15},{15,40},{1,0},{-1000,0},{-1,99},{-2,0},{-3,0},{-4,0},{-7,0},
-                {-8,0},{-9,0},{-5,0},{-6,0},{0,0}}) do out[#out+1]=show(M.planFor(c[1],c[2])) end
+                {-8,0},{-9,0},{-5,0},{-6,0},{0,0}}) do out[#out+1]=show(M.planFor(c[1],c[2],dying)) end
+            local healthy={max=6,red=6,soul=0}
+            out[#out+1]=show(M.planFor(-1,0,healthy))
+            out[#out+1]=show(M.planFor(-2,0,healthy))
+            out[#out+1]=show(M.planFor(-2,0,{max=4,red=4,soul=0}))
             return table.concat(out,' ')
         ''')
-        self.assertEqual(result, 'greed:10:20 greed:30:60 buy buy greed:1:2 buy fallen:1:20 fallen:2:20 fallen:2:20 '
-                                 'fallen:2:20 fallen:1:20 fallen:1:20 fallen:2:20 buy buy buy')
+        # 2026-12-02: a heart deal is taken by force when paying would leave less
+        # health than the price: three hearts and a two-heart deal leave one.
+        self.assertEqual(result, 'greed:10:50 greed:30:150 buy buy greed:1:5 buy fallen:1:50 fallen:2:50 fallen:2:50 '
+                                 'fallen:2:50 fallen:1:50 fallen:1:50 fallen:2:50 buy buy buy buy fallen:2:50 fallen:2:50')
+
+    def test_a_heart_deal_kills_when_hearts_are_missing_or_nothing_would_be_left(self):
+        result = self.run_lua('''
+            local s=M.wouldKill
+            return
+                s(-1,{max=2,red=2,soul=0}),   -- the last container: dies
+                s(-1,{max=2,red=2,soul=2}),   -- a soul heart is left
+                s(-1,{max=4,red=4,soul=0}),
+                s(-2,{max=4,red=4,soul=0}),   -- both containers: dies
+                s(-2,{max=6,red=2,soul=0}),   -- an empty container goes, two red are left
+                s(-4,{max=2,red=2,soul=2}),   -- two soul hearts missing
+                s(-4,{max=2,red=2,soul=4}),   -- everything paid: dies
+                s(-4,{max=2,red=2,soul=6}),
+                s(-3,{max=0,red=0,soul=6}),   -- all three soul hearts: dies
+                s(-3,{max=0,red=0,soul=8}),
+                s(-3,{max=0,red=0,soul=6,bone=2}), -- a bone heart is left
+                s(-7,{max=0,red=0,soul=2}),
+                s(15,{max=0,red=0,soul=0}),   -- a coin price is no heart deal
+                s(-1,nil)
+        ''')
+        self.assertEqual(result, (True, False, False, True, False, True, True, False, True, False, False, True, False,
+                                  False))
+
+    def test_a_heart_deal_is_too_dear_when_less_health_than_its_price_would_be_left(self):
+        # User decision 2026-12-02: fight when what is left after paying is less
+        # than the price (in half hearts; a container counts as two).
+        result = self.run_lua('''
+            local s=M.tooDear
+            return
+                s(-1,{max=6,red=6,soul=0}),   -- one heart from three: two left, as much as the price
+                s(-1,{max=4,red=4,soul=0}),   -- one heart from two: one left, as much as the price
+                s(-1,{max=4,red=1,soul=0}),   -- half a heart left: less
+                s(-2,{max=6,red=6,soul=0}),   -- two hearts from three: one left, less
+                s(-2,{max=8,red=8,soul=0}),   -- two hearts from four: two left
+                s(-2,{max=6,red=6,soul=2}),   -- one heart and a soul heart left
+                s(-3,{max=0,red=0,soul=10}),  -- two soul hearts left of three
+                s(-3,{max=0,red=0,soul=12}),
+                s(-4,{max=4,red=4,soul=6}),   -- one heart and a soul heart left of three
+                s(-7,{max=0,red=0,soul=4}),
+                s(-1,{max=2,red=2,soul=0,bone=1}), -- an empty bone heart left: one hit
+                s(-1,{max=2,red=4,soul=0,bone=1}), -- a full bone heart left
+                s(-1,{max=0,red=0,soul=6}),   -- no container to pay: taken by force
+                s(15,{max=0,red=0,soul=0}),
+                s(-1,nil),
+                M.leftAfter(-2,{max=6,red=6,soul=2}), M.priceOf(-4), M.leftAfter(-1,{max=0,red=0,soul=6})
+        ''')
+        self.assertEqual(result, (False, False, True, True, False, False, True, False, True, False, True, False, True,
+                                  False, False, 4, 6, None))
 
     def test_health_follows_the_damage(self):
         result = self.run_lua('''
@@ -160,7 +215,7 @@ class PlunderTests(unittest.TestCase):
             return blocked, p.coins, #spawned, npc.Type, npc.MaxHitPoints, npc.HitPoints, room.clear, room.closed,
                 again, otherHit==nil, k.Price, npc.data.__ConchBlessingPlunder, (npc.flags or 0)&EntityFlag.FLAG_NO_REWARD~=0
         ''')
-        self.assertEqual(result, (True, 0, 1, 50, 80, 80, False, 4, True, True, 15, True, True))
+        self.assertEqual(result, (True, 0, 1, 50, 200, 200, False, 4, True, True, 15, True, True))
 
     def test_a_coin_price_that_can_be_paid_is_paid_as_usual(self):
         result = self.run_lua('''
@@ -169,18 +224,32 @@ class PlunderTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (None, 15, 0))
 
-    def test_a_heart_price_is_never_paid_and_brings_the_fallen(self):
+    def test_a_deadly_heart_deal_is_not_paid_and_brings_the_fallen(self):
         result = self.run_lua('''
-            local p=player(9,6,6,0); p.Damage=5; local k=pickup(-2)
+            local p=player(9,4,4,0); p.Damage=5; local k=pickup(-2)
             M.onPickupCollision(nil,k,p)
             local types, hp = {}, {}
             for _,n in ipairs(spawned) do types[#types+1]=n.Type; hp[#hp+1]=n.MaxHitPoints end
             spawned={}
             M.reset()
-            M.onPickupCollision(nil,pickup(-1),player(0,6,6,0))
+            M.onPickupCollision(nil,pickup(-1),player(0,2,2,0))
             return p.coins, p.max, p.red, table.concat(types,','), table.concat(hp,','), #spawned
         ''')
-        self.assertEqual(result, (9, 6, 6, '81,81', '100,100', 1))
+        self.assertEqual(result, (9, 4, 4, '81,81', '250,250', 1))
+
+    def test_a_heart_deal_that_can_be_paid_is_paid_as_usual(self):
+        result = self.run_lua('''
+            -- three hearts pay one; four hearts pay two (two are left, as much as the price)
+            local p=player(0,6,6,0)
+            local a=M.onPickupCollision(nil,pickup(-1),p)
+            local b=M.onPickupCollision(nil,pickup(-2),player(0,8,8,0))
+            local before=#spawned
+            -- three hearts and a two-heart deal would leave one: taken by force (2026-12-02)
+            local q=player(0,6,6,0)
+            M.onPickupCollision(nil,pickup(-2),q)
+            return a, b, before, #spawned > 0, q.max, q.red
+        ''')
+        self.assertEqual(result, (None, None, 0, True, 6, 6))
 
     def test_winning_hands_the_pickup_over_where_it_stands(self):
         result = self.run_lua('''
@@ -241,6 +310,7 @@ class PlunderTests(unittest.TestCase):
             k.alive=false
             tick()                               -- taken: the fight is over
             local soon=M.onEntitySpawn(nil,5,20,1,nil,nil,greed,21)
+            greed.Exists=function() return false end   -- its body is gone
             tick(M.data.guard+2)
             local late=M.onEntitySpawn(nil,5,20,1,nil,nil,greed,22)
             return soon~=nil, late
@@ -265,9 +335,71 @@ class PlunderTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (1 | 128, 1 | 128, 1, 1 | 128, True))
 
+    def test_half_the_deadly_heart_deals_bring_satan(self):
+        result = self.run_lua('''
+            local satan=0
+            for seed=1,20000 do if M.satanRoll(seed) < M.data.satanChance then satan=satan+1 end end
+            local seedS, seedF
+            for seed=1,100 do
+                if not seedS and M.satanRoll(seed) < 0.5 then seedS=seed end
+                if not seedF and M.satanRoll(seed) >= 0.5 then seedF=seed end
+            end
+            local dying={max=0,red=0,soul=0}
+            local function show(p) return p and (p.kind..':'..(p.count or p.short)..':'..p.times) or 'buy' end
+            return string.format('%.3f', satan/20000), show(M.planFor(-1,0,dying,seedS)), show(M.planFor(-2,0,dying,seedS)),
+                show(M.planFor(-2,0,dying,seedF)), show(M.planFor(-2,0,{max=8,red=8,soul=0},seedS)),
+                show(M.planFor(15,0,dying,seedS)), M.satanRoll(seedS)==M.satanRoll(seedS)
+        ''')
+        rate = float(result[0])
+        self.assertTrue(0.48 < rate < 0.52, rate)
+        self.assertEqual(result[1:], ('satan:1:50', 'satan:1:100', 'fallen:2:50', 'buy', 'greed:15:75', True))
+
+    def test_a_satan_fight_wakes_him_at_once_and_stops_everything_he_spawns(self):
+        result = self.run_lua('''
+            local seed=1; while M.satanRoll(seed) >= 0.5 do seed=seed+1 end
+            local p=player(0,2,2,0); p.Damage=4; local k=pickup(-2); k.InitSeed=seed
+            M.onPickupCollision(nil,k,p)
+            local s=spawned[1]
+            local one=#spawned
+            local statue=s.Type==84 and s.StateFrame==M.data.satanWake
+            s.MaxHitPoints=600; s.HitPoints=600   -- as he appears, before his first update
+            tick()
+            local early=s.MaxHitPoints
+            s.MaxHitPoints=0; s.HitPoints=0       -- the statue
+            tick()
+            local stillStatue=s.MaxHitPoints
+            s.MaxHitPoints=600; s.HitPoints=600   -- he stands up
+            tick()
+            local hp=s.MaxHitPoints
+            s.MaxHitPoints=600; tick()             -- set once only
+            local fallen=M.onEntitySpawn(nil,81,0,0,nil,nil,s,5)
+            local leech=M.onEntitySpawn(nil,55,1,0,nil,nil,s,6)
+            local legs=M.onEntitySpawn(nil,84,10,0,nil,nil,s,7)
+            local shot=M.onEntitySpawn(nil,9,0,0,nil,nil,s,8)
+            local laser=M.onEntitySpawn(nil,7,1,0,nil,nil,s,9)
+            return one, statue, early, stillStatue, hp, s.MaxHitPoints, fallen~=nil, leech~=nil, legs~=nil, shot, laser
+        ''')
+        self.assertEqual(result, (1, True, 600, 0, 400, 600, True, True, True, None, None))
+
+    def test_the_stop_lasts_while_a_dying_enemy_still_exists(self):
+        result = self.run_lua('''
+            local k=pickup(15)
+            M.onPickupCollision(nil,k,player(0))
+            local greed=spawned[1]
+            greed.dead=true                      -- dead, still playing its death
+            tick(M.look.lockShake+1); k.alive=false; tick()
+            tick(M.data.guard+30)
+            local during=M.onEntitySpawn(nil,84,10,0,nil,nil,greed,31)~=nil
+            greed.Exists=function() return false end
+            tick(M.data.guard+2)
+            local after=M.onEntitySpawn(nil,84,10,0,nil,nil,greed,32)
+            return during, after, T.lingering()==nil
+        ''')
+        self.assertEqual(result, (True, None, True))
+
     def test_the_enemies_leap_out_of_the_item_untouchable_until_they_land(self):
         result = self.run_lua('''
-            local p=player(0); local k=pickup(-2)
+            local p=player(0,4,4,0); local k=pickup(-2)
             M.onPickupCollision(nil,k,p)
             local a,b=spawned[1],spawned[2]
             local startAtItem=(a.Position.X==k.Position.X and a.Position.Y==k.Position.Y)
@@ -349,11 +481,14 @@ class PlunderTests(unittest.TestCase):
     def test_the_eid_line(self):
         result = self.run_lua('''
             return M.eidLine(pickup(15),player(5)), M.eidLine(pickup(30),player(0)), M.eidLine(pickup(15),player(99)),
-                M.eidLine(pickup(-2),player(0,6,6,0)), M.eidLine(pickup(-1),player(50)),
+                M.eidLine(pickup(-2),player(0,4,4,0)), M.eidLine(pickup(-1),player(50,2,2,0)),
+                M.eidLine(pickup(-1),player(0,6,6,0)),
+                (function() local seed=1; while M.satanRoll(seed) >= 0.5 do seed=seed+1 end
+                    local k=pickup(-2); k.InitSeed=seed; return M.eidLine(k,player(0,4,4,0)) end)(),
                 M.eidLine(pickup(15),player(0,6,6,0,0)), M.eidLine(pickup(-1000),player(0))
         ''')
-        self.assertEqual(result, ('ui.plunder.greed:20', 'ui.plunder.greed:60', None, 'ui.plunder.fallen:2|20',
-                                  'ui.plunder.fallen:1|20', None, None))
+        self.assertEqual(result, ('ui.plunder.greed:50', 'ui.plunder.greed:150', None, 'ui.plunder.fallen:2|50',
+                                  'ui.plunder.fallen:1|50', None, 'ui.plunder.satan:100', None, None))
 
     def test_registry_row_and_text(self):
         registry = (ROOT / 'scripts/conch_blessing_items.lua').read_text(encoding='utf-8')
@@ -369,13 +504,14 @@ class PlunderTests(unittest.TestCase):
             entry = text[text.index('        PLUNDER = {'):]
             entry = entry[:entry.index('\n        },\n')]
             self.assertIn('REPENTOGON', entry, lang)  # the hand-over uses ForceCollide: recommended
-            ui = re.search(r'        plunder = \{ greed = "([^"]*)", fallen = "([^"]*)" \}', text)
+            ui = re.search(r'        plunder = \{ greed = "([^"]*)", fallen = "([^"]*)", satan = "([^"]*)" \}', text)
             self.assertIsNotNone(ui, lang)
             self.assertEqual(ui.group(1).count('%s'), 1, lang)
             self.assertEqual(ui.group(2).count('%s'), 2, lang)
+            self.assertEqual(ui.group(3).count('%s'), 1, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
         self.assertIn('name = "약탈"', kr)
-        self.assertIn('"#그리드 체력은 모자란 돈 1원마다 내 공격력의 2배입니다",', kr)
+        self.assertIn('"#그리드 체력은 모자란 돈 1원마다 내 공격력의 5배입니다",', kr)
 
 
 if __name__ == '__main__':

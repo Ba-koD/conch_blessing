@@ -106,7 +106,7 @@ local function rainWindow(plan, updates)
     plan.act(function(player, ctx)
         observe(true)
         T().resetEvidence()
-        ctx.every = 3 * (player.MaxFireDelay + 1)
+        ctx.every = 5 * (player.MaxFireDelay + 1)
         ctx.startFrame = Game():GetFrameCount()
     end)
     plan.wait(updates)
@@ -121,8 +121,9 @@ local function rainWindow(plan, updates)
     end)
 end
 
--- n copies: shot speed +0.2 once, and n drops every 3 x (MaxFireDelay + 1)
--- updates, each a real homing tear of the holder falling from high above.
+-- n copies: shot speed +0.2 once, and a drop every 5 x (MaxFireDelay + 1) / n
+-- updates (each copy a storm of its own, spread out like 진's), each a real
+-- homing tear of the holder falling from high above.
 C.RAINMAKERS_ROSE = { stage = function(plan, id, n)
     requireModule(plan)
     measureShotSpeed(plan, id)
@@ -134,13 +135,12 @@ C.RAINMAKERS_ROSE = { stage = function(plan, id, n)
         end)
     local window = 165
     rainWindow(plan, window)
-    plan.check(n > 0 and string.format("%d drop%s every third of the tears", n, n == 1 and "" or "s")
+    plan.check(n > 0 and string.format("%d cop%s, each a drop every 5 / tears seconds", n, n == 1 and "y" or "ies")
         or "without the rose no rain falls", function(player, ctx)
-        local low = math.floor(window / ctx.every)
-        local ok = ctx.fired % math.max(1, n) == 0 and ctx.fired >= low * n and ctx.fired <= (low + 1) * n
-            and #ctx.drops >= ctx.fired - n and #ctx.drops <= ctx.fired
-        return ok, string.format("%d cop%s, a drop every %.2f updates: %d fired in %d updates (want %d-%d), %d seen",
-            n, n == 1 and "y" or "ies", ctx.every, ctx.fired, window, low * n, (low + 1) * n, #ctx.drops)
+        local low = math.floor(window * n / ctx.every)
+        local ok = ctx.fired >= low and ctx.fired <= low + 1 and #ctx.drops >= ctx.fired - 1 and #ctx.drops <= ctx.fired
+        return ok, string.format("%d cop%s, a drop every %.2f updates each: %d fired in %d updates (want %d-%d), %d seen",
+            n, n == 1 and "y" or "ies", ctx.every, ctx.fired, window, low, low + 1, #ctx.drops)
     end)
     if n > 0 then
         plan.check("every drop is the holder's homing tear falling from high above", function(player, ctx)
@@ -282,10 +282,10 @@ S.add("RAINMAKERS_ROSE", "dragon", { conditions = true }, function(plan, id)
     plan.wait(5)
     rainWindow(plan, 165)
     plan.check("with 진 the rain falls twice over", function(_, ctx)
-        local low = math.floor(165 / ctx.every)
-        return ctx.fired >= 2 * low and ctx.fired <= 2 * (low + 1) and ctx.fired % 2 == 0,
-            string.format("a drop every %.2f updates: %d fired in 165 updates (want %d-%d, even)", ctx.every,
-                ctx.fired, 2 * low, 2 * (low + 1))
+        local low = math.floor(165 * 2 / ctx.every)
+        return ctx.fired >= low and ctx.fired <= low + 1,
+            string.format("a drop every %.2f updates, twice over: %d fired in 165 updates (want %d-%d)", ctx.every,
+                ctx.fired, low, low + 1)
     end)
     plan.act(function(player)
         player:RemoveCollectible(Isaac.GetItemIdByName("Dragon"))
@@ -296,15 +296,17 @@ end, { "dragon" })
 
 -- The rain takes the form of the attack (user decision 2026-11-27). Each item
 -- is held with three roses until three of its drops have come down: a beam,
--- ring or blast strikes for each (its carrier unseen and harmless), and blades,
--- sword beams and fetuses fall as those tears. Isaac's health never moves.
+-- ring, blast or real knife strikes for each (its carrier unseen and harmless;
+-- the holder's own knife stays), and sword beams and fetuses fall as those tears. Isaac's health never moves,
+-- except under a falling bomb or rocket, a real bomb of his that may hurt him
+-- like his own (see self_damage).
 local FORM_ITEMS = {
     { item = "BRIMSTONE", strike = "brimstone" },
     { item = "TECHNOLOGY", strike = "laser" },
     { item = "TECH_X", strike = "ring" },
     { item = "DR_FETUS", strike = "bomb" },
     { item = "EPIC_FETUS", strike = "rocket" },
-    { item = "MOMS_KNIFE", variant = "RAZOR" },
+    { item = "MOMS_KNIFE", strike = "knife" },
     { item = "SPIRIT_SWORD", variant = "SWORD_BEAM" },
     { item = "C_SECTION", variant = "FETUS" },
 }
@@ -352,12 +354,17 @@ S.add("RAINMAKERS_ROSE", "weapon_forms", { conditions = true }, function(plan, i
                 end
                 local struck = entry.strike and T().evidence[entry.strike] or 0
                 local falls = entry.strike == "bomb" or entry.strike == "rocket"
+                -- with Mom's Knife the holder's own knife stays beside the falling ones
+                local own = 0
+                for _, knife in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
+                    if not knife:GetData()[ConchBlessing.rainmakersRose.MARK] then own = own + 1 end
+                end
                 local ok = #drops >= 3 and wrong == 0 and (not entry.strike or struck >= 3)
-                    and health(player) == ctx.health and (not entry.strike or ctx.target.HitPoints < ctx.hp0)
-                    and (not falls or T().evidence.drawn > 0)
+                    and (falls or health(player) == ctx.health) and (not entry.strike or ctx.target.HitPoints < ctx.hp0)
+                    and (not falls or T().evidence.drawn > 0) and (entry.strike ~= "knife" or own >= 1)
                 return ok, string.format("%d drops seen, %d of the wrong kind, %d strikes, health %d -> %d,"
-                    .. " target lost %.2f, falling bombs/rockets drawn %d", #drops, wrong, struck, ctx.health,
-                    health(player), ctx.hp0 - ctx.target.HitPoints, T().evidence.drawn)
+                    .. " target lost %.2f, falling bombs/rockets drawn %d, own knives %d", #drops, wrong, struck,
+                    ctx.health, health(player), ctx.hp0 - ctx.target.HitPoints, T().evidence.drawn, own)
             end)
             plan.act(function(player)
                 observe(false)
@@ -372,6 +379,52 @@ S.add("RAINMAKERS_ROSE", "weapon_forms", { conditions = true }, function(plan, i
     end)
     plan.wait(30)
 end, { "brimstone", "technology", "tech_x", "dr_fetus", "epic_fetus", "moms_knife", "spirit_sword", "c_section" })
+
+-- A falling bomb is a real bomb of the holder's (user request 2026-12-02): its
+-- ordinary self-damage is never blocked, so one at Isaac's feet hurts him, and
+-- what protects from it works as the engine has it (Pyromaniac: no loss).
+S.add("RAINMAKERS_ROSE", "self_damage", { conditions = true }, function(plan, id)
+    requireModule(plan)
+    plan.act(function(player, ctx)
+        give(player, id, 1)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_DR_FETUS, 0, false)
+        player:AddMaxHearts(6 - player:GetMaxHearts())
+        player:AddHearts(12)
+        ctx.target = H.target(player, true)
+        ctx.target.Position = player.Position + Vector(30, 0)
+    end)
+    plan.waitUntil(function(_, ctx) return H.targetReady(ctx.target) end, 60, "target ready")
+    plan.wait(40)
+    plan.act(function(player, ctx)
+        ctx.health, ctx.hp0 = health(player), ctx.target.HitPoints
+        T().strikeAt(player, "bomb", player.Position, 3.5)
+    end)
+    plan.wait(20)
+    plan.check("a rain bomb at Isaac's feet hurts him like his own bomb, and the enemy beside him", function(player, ctx)
+        return health(player) < ctx.health and ctx.target.HitPoints < ctx.hp0,
+            string.format("health %d -> %d, enemy lost %.2f", ctx.health, health(player), ctx.hp0 - ctx.target.HitPoints)
+    end)
+    plan.act(function(player, ctx)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_PYROMANIAC, 0, false)
+        player:AddHearts(12)
+    end)
+    plan.wait(40)
+    plan.act(function(player, ctx)
+        ctx.health = health(player)
+        T().strikeAt(player, "rocket", player.Position, 3.5)
+    end)
+    plan.wait(20)
+    plan.check("with Pyromaniac the engine keeps him safe as usual", function(player, ctx)
+        return health(player) >= ctx.health, string.format("health %d -> %d", ctx.health, health(player))
+    end)
+    plan.act(function(player, ctx)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_PYROMANIAC)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_DR_FETUS)
+        give(player, id, 0)
+        if ctx.target and ctx.target:Exists() then ctx.target:Remove() end
+    end)
+    plan.wait(20)
+end)
 
 -- A measurement (run by name): what the rain is with each attack. For every
 -- item that changes the weapon or the tears, three roses rain for 70 updates
