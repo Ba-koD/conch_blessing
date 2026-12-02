@@ -70,6 +70,11 @@
     "detail": "gfx/effects/conch_ox_sleep_equipped_af3d.png"
   },
   {
+    "source": "gfx/effects/conch_plunder_lock.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Plunder lock, added 2026-12-02)"
+  },
+  {
     "source": "gfx/effects/conch_rabbit_tracks.png",
     "status": "modelled",
     "detail": "gfx/effects/conch_rabbit_tracks_af3d.png"
@@ -318,6 +323,11 @@
     "source": "gfx/items/collectibles/pig.png",
     "status": "modelled",
     "detail": "gfx/items/collectibles/pig_af3d.png"
+  },
+  {
+    "source": "gfx/items/collectibles/plunder.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Plunder, added 2026-12-02)"
   },
   {
     "source": "gfx/items/collectibles/polycoria.png",

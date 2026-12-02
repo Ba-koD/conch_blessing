@@ -818,6 +818,16 @@ return {
                 "#{{ConchPatchBugFix}} Bug Fix (1.5%) : curses are removed",
             },
         },
+        PLUNDER = {
+            name = "Plunder",
+            description = "Grand Theft Auto!",
+            eid = {
+                "Touching an item you can't afford makes you pay all your coins and fight Greed",
+                "#Greed has 2x your damage in health for every coin short",
+                "#Heart deals cost no health and bring The Fallen instead (with 20x your damage in health)",
+                "#{{Warning}} REPENTOGON recommended",
+            },
+        },
 
         -- Familiars
         TIME_MONEY = {
@@ -1082,6 +1092,7 @@ return {
                 bug_fix = "Bug Fix: curses removed",
             },
         },
+        plunder = { greed = "{{Warning}} Plunder: Greed (health %sx your damage)", fallen = "{{Warning}} Plunder: The Fallen x%s (health %sx your damage)" },
         gebo = {
             options = "#{{Card%s}} Turns into one of %s",
             none = "#{{Card%s}} Cannot change",

@@ -804,6 +804,16 @@ return {
                 "#{{ConchPatchBugFix}} 벌레 잡기(1푼 5리) : 저주 없애기",
             },
         },
+        PLUNDER = {
+            name = "빼앗기",
+            description = "거대한 차 도둑!",
+            eid = {
+                "돈이 모자란 물건을 집으면 가진 동전을 모두 내고 그리드와 싸웁니다",
+                "#그리드 체력은 모자란 돈 1원마다 내 때리는 힘의 2배입니다",
+                "#체력 거래는 체력을 치르지 않고 폴른과 싸웁니다(체력은 내 때리는 힘의 20배)",
+                "#{{Warning}} 덧붙임 도우미(REPENTOGON)를 쓰면 좋습니다",
+            },
+        },
 
         -- Familiars
         TIME_MONEY = {
@@ -1125,6 +1135,7 @@ return {
                 bug_fix = "벌레 잡기: 저주 없애기",
             },
         },
+        plunder = { greed = "{{Warning}} 빼앗기 : 그리드 (체력 때리는 힘 %s배)", fallen = "{{Warning}} 빼앗기 : 폴른 %s마리 (체력 때리는 힘 %s배)" },
         gebo = {
             options = "#{{Card%s}} %s 가운데 하나로 바뀝니다",
             none = "#{{Card%s}} 바꿀 수 없습니다",

@@ -1298,6 +1298,36 @@ ConchBlessing.ItemData = {
             preGameExit = "patchNotes.onGameExit",
         },
     },
+    PLUNDER = {
+        -- 약탈 (user design 2026-12-02): Steam Sale's negative answer. Shops
+        -- stay as they are. A coin price the holder cannot pay takes every coin
+        -- and brings Greed (health twice their damage per coin short); a heart
+        -- price is never paid and brings the Fallen (one for at most one heart,
+        -- two above, each twenty times their damage). Winning hands the pickup
+        -- over at once, with no other reward. Copies change nothing.
+        type = "passive",
+        id = Isaac.GetItemIdByName("Plunder"),
+        gfx = "plunder.png",
+        tags = "summonable",
+        pool = { RoomType.ROOM_SHOP }, -- Steam Sale's pool
+        quality = 2,
+        hidden = false,
+        shopprice = 15,
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_STEAM_SALE, type = "collectible" },
+        flag = "negative",
+        script = "scripts/items/collectibles/plunder",
+        callbacks = {
+            prePickupCollision = "plunder.onPickupCollision",
+            preEntitySpawn = "plunder.onEntitySpawn",
+            postEffectInit = "plunder.onEffectInit",
+            postRender = "plunder.onRender",
+            postUpdate = "plunder.onUpdate",
+            postNewRoom = "plunder.reset",
+            postGameStarted = "plunder.reset",
+            preGameExit = "plunder.reset",
+        },
+    },
 
     -- The twelve zodiac items (십이지) close the collectible group in their own
     -- order, 자 … 해, followed by the familiars and trinkets.

@@ -58,4 +58,5 @@ return {
     { key = "GIVEAWAY" },
     { key = "INFANT_REGRESSION" },
     { key = "PATCH_NOTES" },
+    { key = "PLUNDER" },
 }

@@ -23,6 +23,7 @@ load("april_fools_probe")  -- cb test april_fools
 load("appraisal_probe")    -- cb test appraisal detail
 load("player_reset_probe") -- cb test player_reset (a measurement)
 load("shop_price_probe")   -- cb test shop_price (a measurement)
+load("deal_price_probe")   -- cb test deal_price (a measurement)
 -- Last, so cb test can include the detailed benches above in its suite.
 load("item_probe")
 

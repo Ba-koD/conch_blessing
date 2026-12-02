@@ -1,0 +1,651 @@
+local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- 약탈 (Plunder): Steam Sale's negative Magic Conch answer (user design
+-- 2026-12-02: instead of stealing, the player fights for what they cannot or
+-- will not pay for). Shops stay exactly as they are; nothing is shown as free.
+-- While the player holds it:
+--
+--   coins   a price they can pay is paid as usual; one they cannot pay takes
+--           every coin they have and brings Greed, with health twice their
+--           damage for every coin short (10 short: 20 times their damage, 15
+--           short: 30 times), so coins keep their worth and saving them makes
+--           the fight shorter (user decisions 2026-12-02);
+--   hearts  never paid: a heart price always brings the Fallen, one for a
+--           deal of at most one heart's worth and two for a dearer one (one
+--           heart, one or two soul hearts: 1; two hearts, three soul hearts,
+--           one heart with soul hearts: 2), each with health twenty times their
+--           damage (a heart deal is almost never unaffordable, and a player who
+--           cannot pay one is too weak to fight, so the user dropped fighting
+--           only for an unaffordable deal).
+--
+-- The enemies' health follows the player's damage so a fight takes about as
+-- many hits however strong the build is (Greed's own health is 80 on the first
+-- floor and The Fallen's 105, growing every floor; Isaac's 3.5 damage needs
+-- about 23 hits for that Greed). The price is the one the engine shows, which
+-- follows the player's health (measured 2026-12-02 with cb test deal_price: a
+-- one-heart item shows one heart with any heart container and three soul
+-- hearts with none, so for a player with no containers two Fallen guard it).
+--
+-- The doors shut while the fight lasts and the pickup cannot be taken; when
+-- every enemy of the fight is dead the pickup is the player's at once (user
+-- decision: no walking back for it): it becomes free and REPENTOGON's
+-- ForceCollide touches it for the player where it stands, so the engine hands
+-- it over the way it hands over any pickup (a deal still counts as a deal).
+-- Moving a pedestal onto the player does not work (measured 2026-12-02: it
+-- stayed where it was). Without REPENTOGON the pickup is left free where it
+-- stands for the player to take.
+--
+-- A fight pays nothing beyond the pickup (user request 2026-12-02): nothing an
+-- enemy of the fight spawns as a pickup ever appears (MC_PRE_ENTITY_SPAWN turns
+-- it into an empty effect, removed as it starts: Greed otherwise drops a
+-- handful of pennies and nickels, once a Steam Sale pedestal, all spawned with
+-- the dead Greed as spawner, and its EntityFlag.FLAG_NO_REWARD does not stop
+-- them, though it does stop the Fallen's); only a pickup whose spawner is one
+-- of the fight's own marked enemies is touched. The room carries
+-- RoomDescriptor.FLAG_NO_REWARD, the engine's flag for traps that lock the
+-- player in, until it is clear again (otherwise the reopened room pays a clear
+-- reward, measured: half a heart), then the flag is taken off if the room did
+-- not have it before.
+--
+-- The fight is marked on the item (user request 2026-12-02: both previewed
+-- ideas, docs/previews/plunder/reveal_preview.py, together): the enemies leap
+-- out of the item in red smoke, the item flashes red and stays dimmed, a lock
+-- drops onto it, and a red chain (the vanilla Anima Sola chain) runs from it to
+-- each enemy and snaps into chain gibs when that enemy dies; when the fight is
+-- won the lock shakes and breaks in two, the item gets its own colour back and
+-- only then is it handed over. All of it is cosmetic: standalone sprites drawn
+-- in MC_POST_RENDER, vanilla poof and gib effects, and the item's Color and
+-- SpriteOffset borrowed by value and put back when the fight is won, the room
+-- changes, the game exits or this mod unloads.
+--
+-- One fight at a time, kept for its room visit only: leaving the room (a
+-- teleport) ends it, the coins stay paid and the pickup keeps its price. Only
+-- the hand-over uses REPENTOGON (EID: recommended).
+ConchBlessing.plunder = {}
+local M = ConchBlessing.plunder
+
+local Sound = require("scripts.lib.sound_volume")
+
+local ITEM_ID = Isaac.GetItemIdByName("Plunder")
+local FREE = PickupPrice and PickupPrice.PRICE_FREE or -1000
+local DATA_KEY = "__ConchBlessingPlunder"
+
+M.data = {
+    greedPerCoin = 2,    -- Greed's health: the player's damage this many times per coin short
+    fallenTimes = 20,    -- each Fallen's health: the player's damage this many times
+    greed = { type = EntityType.ENTITY_GREED or 50, variant = 0 },
+    fallen = { type = EntityType.ENTITY_FALLEN or 81, variant = 0 },
+    spawnDistance = 120, -- an enemy comes out at least this far from the player
+    fallenGap = 90,      -- the second Fallen stands this far from the first
+    handOver = 60,       -- updates the won pickup keeps being touched for its owner
+    guard = 90,          -- updates after a fight ends that its enemies' drops are still stopped
+}
+
+local P = PickupPrice or {}
+-- How many Fallen guard each heart price: one for at most one heart's worth,
+-- two above (a soul heart counts as half a heart).
+M.HEART_PRICES = {
+    [P.PRICE_ONE_HEART or -1] = 1,
+    [P.PRICE_TWO_HEARTS or -2] = 2,
+    [P.PRICE_THREE_SOULHEARTS or -3] = 2,
+    [P.PRICE_ONE_HEART_AND_TWO_SOULHEARTS or -4] = 2,
+    [P.PRICE_ONE_SOUL_HEART or -7] = 1,
+    [P.PRICE_TWO_SOUL_HEARTS or -8] = 1,
+    [P.PRICE_ONE_HEART_AND_ONE_SOUL_HEART or -9] = 2,
+}
+
+local function isActingPlayer(player)
+    if not player then return false end
+    if type(player.IsDead) == "function" and player:IsDead() then return false end
+    if type(player.IsCoopGhost) == "function" and player:IsCoopGhost() then return false end
+    return true
+end
+
+local function holds(player)
+    return ITEM_ID > 0 and isActingPlayer(player) and player:GetCollectibleNum(ITEM_ID) > 0
+end
+M.holds = holds
+
+-- ------------------------------------------------------------------ pure rules
+
+-- What touching a pickup of this price with this many coins starts, or nil
+-- when it is bought as usual (or has no price): { kind = "greed", short,
+-- times } or { kind = "fallen", count, times }, `times` being each enemy's
+-- health in multiples of the player's damage.
+function M.planFor(price, coins)
+    price = tonumber(price) or 0
+    if price > 0 then
+        local short = price - math.max(0, tonumber(coins) or 0)
+        if short <= 0 then return nil end
+        return { kind = "greed", short = short, times = short * M.data.greedPerCoin }
+    end
+    local count = M.HEART_PRICES[price]
+    if count then return { kind = "fallen", count = count, times = M.data.fallenTimes } end
+    return nil
+end
+
+-- What this player touching this pickup would start, or nil.
+function M.planForPickup(pickup, player)
+    if not (pickup and player) then return nil end
+    local price = pickup.Price
+    if price == 0 or price == FREE then return nil end
+    if pickup.Variant == PickupVariant.PICKUP_COLLECTIBLE and pickup.SubType == 0 then return nil end
+    return M.planFor(price, player:GetNumCoins())
+end
+
+-- An enemy's health for a plan's multiple of this player's damage.
+function M.healthFor(times, damage)
+    return math.max(1, (tonumber(times) or 0) * math.max(0, tonumber(damage) or 0))
+end
+
+-- ------------------------------------------------------------------ the fight
+
+-- The fight of this room visit: { target, hash, owner, ownerHash, kind,
+-- enemies, won, handOver }. Gone on every new room, game start and exit.
+local fight = nil
+-- The room whose no-reward flag a fight put on: { index }, until it is clear.
+local flagged = nil
+-- Updates left in which the fight's enemies' drops are stopped, and the seeds
+-- of the drops turned into empty effects that are still to be removed.
+local guard = 0
+local stopped = {}
+
+local NO_REWARD_ROOM = RoomDescriptor and RoomDescriptor.FLAG_NO_REWARD or (1 << 7)
+local NO_REWARD_NPC = EntityFlag and EntityFlag.FLAG_NO_REWARD or (1 << 42)
+
+local function live(ptr)
+    local entity = ptr and ptr.Ref
+    if entity and entity:Exists() then return entity end
+    return nil
+end
+
+-- ------------------------------------------------------------------ the look
+
+M.look = {
+    leap = 8,          -- updates an enemy takes to leap out of the item
+    arc = 30,          -- how high it leaps
+    flash = 6,         -- updates the item flashes red and shakes
+    dim = 0.55,        -- the item's brightness while it is guarded
+    lockDrop = 5,      -- updates the lock takes to drop onto the item
+    lockShake = 6,     -- updates the lock shakes once the fight is won
+    lockBreak = 14,    -- updates its halves take to fall away
+    lockAt = -8,       -- the lock's foot above the pickup's position
+    chainFrom = -22,   -- where the chains leave the item, above its position
+    chainTo = -16,     -- where they reach an enemy, above its position
+    chainStep = 11,    -- the distance between two drawn links
+    sag = 10,          -- how far a chain sags
+    gibs = 3,          -- chain gibs when one snaps
+    volume = 0.8,
+}
+local SFX = SoundEffect or {}
+local SOUNDS = {
+    summon = SFX.SOUND_SUMMON_POOF or 286,
+    lockDown = SFX.SOUND_KEY_DROP0 or 59,
+    chainBreak = SFX.SOUND_CHAIN_BREAK or 504,
+    unlock = SFX.SOUND_UNLOCK00 or 156,
+}
+
+-- item: { ptr, hash, color, offset, start } the plundered pickup's borrowed look;
+-- lock: { pos, start, breakAt }; leaps: npc hash -> { ptr, from, to, start,
+-- collision, grid, offset }; chains: npc hash -> { ptr, last }.
+local look = { item = nil, lock = nil, leaps = {}, chains = {} }
+local marks = nil
+
+local function play(id)
+    if id and SFXManager then SFXManager():Play(id, Sound.volume(M.look.volume), 0, false, 1) end
+end
+
+local function marksSprite()
+    if marks == false then return nil end
+    if not marks then
+        local ok, sprite = pcall(Sprite)
+        if not ok or not sprite then marks = false; return nil end
+        sprite:Load("gfx/effects/conch_plunder_marks.anm2", true)
+        marks = sprite
+    end
+    return marks
+end
+
+local function borrowItem(pickup, frame)
+    local c, o = pickup.Color, pickup.SpriteOffset
+    look.item = { ptr = EntityPtr(pickup), hash = GetPtrHash(pickup), start = frame,
+        color = { c.R, c.G, c.B, c.A, c.RO, c.GO, c.BO }, offset = { o.X, o.Y } }
+end
+
+local function restoreItem()
+    local item = look.item
+    look.item = nil
+    if not item then return end
+    local pickup = live(item.ptr)
+    if not pickup or GetPtrHash(pickup) ~= item.hash then return end
+    local c = item.color
+    pickup.Color = Color(c[1], c[2], c[3], c[4], c[5], c[6], c[7])
+    pickup.SpriteOffset = Vector(item.offset[1], item.offset[2])
+end
+
+local function updateItem(frame)
+    local item = look.item
+    if not item then return end
+    local pickup = live(item.ptr)
+    if not pickup then look.item = nil; return end
+    local c, t = item.color, frame - item.start
+    if t < M.look.flash then
+        local on = t % 2 == 0
+        pickup.Color = Color(c[1], c[2] * 0.6, c[3] * 0.6, c[4], c[5] + (on and 0.6 or 0.25), c[6], c[7])
+        pickup.SpriteOffset = Vector(item.offset[1] + (on and 2 or -2), item.offset[2])
+    else
+        local k = M.look.dim
+        pickup.Color = Color(c[1] * k, c[2] * k * 0.85, c[3] * k * 0.85, c[4], c[5], c[6], c[7])
+        pickup.SpriteOffset = Vector(item.offset[1], item.offset[2])
+    end
+end
+
+-- An enemy leaps out of the item: it starts there, passes through nothing and
+-- touches nobody until it lands.
+local function startLeap(npc, from, to, frame)
+    local o = npc.SpriteOffset
+    look.leaps[GetPtrHash(npc)] = { ptr = EntityPtr(npc), from = from, to = to, start = frame,
+        collision = npc.EntityCollisionClass, grid = npc.GridCollisionClass, offset = { o.X, o.Y } }
+    npc.EntityCollisionClass = EntityCollisionClass and EntityCollisionClass.ENTCOLL_NONE or 0
+    npc.GridCollisionClass = EntityGridCollisionClass and EntityGridCollisionClass.GRIDCOLL_NONE or 0
+    look.chains[GetPtrHash(npc)] = { ptr = EntityPtr(npc), last = from }
+end
+
+local function endLeap(hash, leap, npc)
+    look.leaps[hash] = nil
+    if not npc then return end
+    npc.EntityCollisionClass = leap.collision
+    npc.GridCollisionClass = leap.grid
+    npc.SpriteOffset = Vector(leap.offset[1], leap.offset[2])
+end
+
+local function updateLeaps(frame)
+    for hash, leap in pairs(look.leaps) do
+        local npc = live(leap.ptr)
+        local t = frame - leap.start
+        if not npc or t >= M.look.leap then
+            if npc then npc.Position = leap.to end
+            endLeap(hash, leap, npc)
+        else
+            local k = t / M.look.leap
+            npc.Position = leap.from + (leap.to - leap.from) * k
+            npc.Velocity = Vector.Zero
+            npc.SpriteOffset = Vector(leap.offset[1], leap.offset[2] - math.sin(math.pi * k) * M.look.arc)
+        end
+    end
+end
+
+-- A point on a chain from a to b, k along it, sagging.
+local function chainPoint(a, b, k)
+    return a + (b - a) * k + Vector(0, math.sin(math.pi * k) * M.look.sag)
+end
+
+-- A chain whose enemy died snaps into vanilla chain gibs.
+local function updateChains()
+    local anchor = look.lock and look.lock.pos
+    for hash, chain in pairs(look.chains) do
+        local npc = live(chain.ptr)
+        if npc and not npc:IsDead() then
+            chain.last = npc.Position
+        else
+            look.chains[hash] = nil
+            if anchor then
+                local a = anchor + Vector(0, M.look.chainFrom)
+                local b = chain.last + Vector(0, M.look.chainTo)
+                for i = 1, M.look.gibs do
+                    local k = i / (M.look.gibs + 1)
+                    local gib = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant and EffectVariant.CHAIN_GIB or 163, 0,
+                        chainPoint(a, b, k), Vector((i - (M.look.gibs + 1) / 2) * 1.5, -2), nil)
+                    if gib then gib.Color = Color(1, 0.4, 0.4, 1, 0.3, 0, 0) end
+                end
+                play(SOUNDS.chainBreak)
+            end
+        end
+    end
+end
+
+local function updateLook(frame)
+    updateLeaps(frame)
+    updateItem(frame)
+    updateChains()
+    local lock = look.lock
+    if lock and not lock.landed and frame - lock.start >= M.look.lockDrop then
+        lock.landed = true
+        play(SOUNDS.lockDown)
+    end
+    if lock and lock.breakAt and not lock.broken and frame - lock.breakAt >= M.look.lockShake then
+        lock.broken = true
+        play(SOUNDS.unlock)
+        restoreItem()
+    end
+end
+
+-- Puts back everything the look borrowed.
+local function dropLook()
+    restoreItem()
+    for hash, leap in pairs(look.leaps) do endLeap(hash, leap, live(leap.ptr)) end
+    look = { item = nil, lock = nil, leaps = {}, chains = {} }
+end
+
+local function roomDesc(index)
+    local level = Game():GetLevel()
+    local ok, desc = pcall(level.GetRoomByIdx, level, index or level:GetCurrentRoomIndex())
+    if ok then return desc end
+    return nil
+end
+
+-- Takes the no-reward flag off the room again, if this mod put it on.
+local function unflag()
+    if not flagged then return end
+    local desc = roomDesc(flagged.index)
+    if desc then desc.Flags = desc.Flags & ~NO_REWARD_ROOM end
+    flagged = nil
+end
+
+function M.reset()
+    dropLook()
+    unflag()
+    fight = nil
+    guard, stopped = 0, {}
+end
+
+local function shutDoors(room)
+    room:SetClear(false)
+    for slot = 0, (DoorSlot and DoorSlot.NUM_DOOR_SLOTS or 8) - 1 do
+        local door = room:GetDoor(slot)
+        if door then door:Close(true) end
+    end
+end
+
+-- Where an enemy comes out: the room's middle, or across the middle from the
+-- player when they stand near it, on free ground.
+local function spawnSpot(room, player, index, count)
+    local center = room:GetCenterPos()
+    local spot = center
+    local away = center - player.Position
+    if away:Length() < M.data.spawnDistance then
+        if away:Length() < 1 then away = Vector(0, -1) end
+        spot = center + away:Resized(M.data.spawnDistance)
+    end
+    if count > 1 then
+        local side = Vector(1, 0)
+        if away:Length() > 1 then side = Vector(-away.Y, away.X):Resized(1) end
+        spot = spot + side * (M.data.fallenGap * (index - (count + 1) / 2))
+    end
+    spot = room:GetClampedPosition(spot, 40)
+    return Isaac.GetFreeNearPosition(spot, 40)
+end
+
+local function spawnEnemy(which, position, seed, health)
+    local entity = Game():Spawn(which.type, which.variant, position, Vector.Zero, nil, 0, seed)
+    local npc = entity and entity:ToNPC()
+    if npc then
+        npc:GetData()[DATA_KEY] = true
+        npc:AddEntityFlags(NO_REWARD_NPC)
+        npc.MaxHitPoints = health
+        npc.HitPoints = health
+    end
+    return npc
+end
+
+-- The room pays no clear reward for the fight.
+local function flagRoom()
+    if flagged then return end
+    local level = Game():GetLevel()
+    local index = level:GetCurrentRoomIndex()
+    local desc = roomDesc(index)
+    if not desc or desc.Flags & NO_REWARD_ROOM ~= 0 then return end
+    desc.Flags = desc.Flags | NO_REWARD_ROOM
+    flagged = { index = index }
+end
+
+local function start(pickup, player, plan)
+    local room = Game():GetRoom()
+    local frame = Game():GetFrameCount()
+    local seed = math.max(1, pickup.InitSeed or 1)
+    local health = M.healthFor(plan.times, player.Damage)
+    local from = pickup.Position
+    local enemies, spawned = {}, {}
+    local which = plan.kind == "greed" and M.data.greed or M.data.fallen
+    local count = plan.kind == "greed" and 1 or plan.count
+    if plan.kind == "greed" then player:AddCoins(-player:GetNumCoins()) end
+    for i = 1, count do
+        local spot = spawnSpot(room, player, i, count)
+        local npc = spawnEnemy(which, from, seed + i - 1, health)
+        if npc then
+            enemies[#enemies + 1] = EntityPtr(npc)
+            spawned[#spawned + 1] = { npc = npc, spot = spot }
+        end
+    end
+    if #enemies == 0 then
+        ConchBlessing.printError("[Plunder] no enemy could be spawned")
+        return false
+    end
+    dropLook()
+    for _, s in ipairs(spawned) do startLeap(s.npc, from, s.spot, frame) end
+    borrowItem(pickup, frame)
+    look.lock = { pos = from, start = frame }
+    local smoke = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant and EffectVariant.POOF01 or 15, 0, from,
+        Vector.Zero, nil)
+    if smoke then smoke.Color = Color(1, 0.3, 0.3, 1, 0.4, 0, 0) end
+    play(SOUNDS.summon)
+    flagRoom()
+    shutDoors(room)
+    guard = M.data.guard
+    fight = { target = EntityPtr(pickup), hash = GetPtrHash(pickup), owner = EntityPtr(player),
+        ownerHash = GetPtrHash(player), kind = plan.kind, enemies = enemies, won = false, handOver = 0 }
+    ConchBlessing.printDebug("[Plunder] %s fight for %d.%d (price %d, health %.1f each)", plan.kind, pickup.Variant,
+        pickup.SubType, pickup.Price, health)
+    return true
+end
+
+local function enemiesLeft()
+    for _, ptr in ipairs(fight.enemies) do
+        local npc = live(ptr)
+        if npc and not npc:IsDead() then return true end
+    end
+    return false
+end
+
+-- The pickup goes to its owner: free, and touched for them where it stands
+-- (REPENTOGON's ForceCollide) until the engine has taken it; without that
+-- call it stays free where it is.
+local function handOver()
+    local pickup = live(fight.target)
+    pickup = pickup and pickup:ToPickup()
+    local owner = live(fight.owner)
+    owner = owner and owner:ToPlayer()
+    local taken = not pickup or (pickup.Variant == PickupVariant.PICKUP_COLLECTIBLE and pickup.SubType == 0)
+    if taken or not owner or fight.handOver >= M.data.handOver then
+        fight = nil
+        return
+    end
+    fight.handOver = fight.handOver + 1
+    pickup.AutoUpdatePrice = false
+    pickup.Price = FREE
+    if type(owner.ForceCollide) == "function" then
+        pcall(owner.ForceCollide, owner, pickup, false)
+    else
+        fight = nil
+    end
+end
+
+-- Whether an entity is one of a fight's own enemies.
+local function isFightEnemy(entity)
+    if not entity then return false end
+    local ok, data = pcall(entity.GetData, entity)
+    return ok and type(data) == "table" and data[DATA_KEY] == true
+end
+M.isFightEnemy = isFightEnemy
+
+-- ------------------------------------------------------------------ callbacks
+
+function M.onPickupCollision(_, pickup, collider)
+    if fight then
+        if fight.hash ~= GetPtrHash(pickup) then return nil end
+        local player = collider and collider:ToPlayer()
+        if fight.won and player and GetPtrHash(player) == fight.ownerHash then return nil end
+        return true -- the plundered pickup waits for the fight
+    end
+    local player = collider and collider:ToPlayer()
+    if not holds(player) then return nil end
+    local upgrade = ConchBlessing.upgrade
+    if upgrade and type(upgrade.isAnimatingPickup) == "function" and upgrade.isAnimatingPickup(pickup) then return nil end
+    local plan = M.planForPickup(pickup, player)
+    if not plan then return nil end
+    if start(pickup, player, plan) then return true end
+    return nil
+end
+
+function M.onUpdate()
+    local frame = Game():GetFrameCount()
+    updateLook(frame)
+    if guard > 0 and not fight then guard = guard - 1 end
+    if flagged and not fight and Game():GetRoom():IsClear() then unflag() end
+    if not fight then return end
+    if not fight.won then
+        if enemiesLeft() then return end
+        fight.won = true
+        fight.wonAt = frame
+        guard = M.data.guard
+        if look.lock then look.lock.breakAt = frame end
+        ConchBlessing.printDebug("[Plunder] won")
+    end
+    -- the lock breaks before the item goes
+    if look.lock and not look.lock.broken then return end
+    handOver()
+end
+
+-- The marks: the chains from the item to each enemy and the lock on the item.
+local function drawChain(sprite, a, b)
+    local length = (b - a):Length()
+    if length < 4 then return end
+    local n = math.max(2, math.ceil(length / M.look.chainStep))
+    for i = 0, n - 1 do
+        local p0, p1 = chainPoint(a, b, i / n), chainPoint(a, b, (i + 1) / n)
+        sprite.Rotation = math.deg(math.atan(p1.Y - p0.Y, p1.X - p0.X)) - 90
+        sprite:Render(Isaac.WorldToScreen((p0 + p1) * 0.5))
+    end
+end
+
+function M.onRender()
+    local lock = look.lock
+    if not lock then return end
+    local sprite = marksSprite()
+    if not sprite then return end
+    local frame = Game():GetFrameCount()
+    local anchor = lock.pos + Vector(0, M.look.chainFrom)
+    sprite:SetFrame("Chain", 0)
+    sprite.Color = Color(1, 0.35, 0.35, 1, 0.3, 0, 0)
+    for _, chain in pairs(look.chains) do
+        local npc = live(chain.ptr)
+        if npc and not npc:IsDead() then
+            local leap = look.leaps[GetPtrHash(npc)]
+            local lift = leap and Vector(0, -math.sin(math.pi * math.min(1, (frame - leap.start) / M.look.leap)) * M.look.arc)
+                or Vector.Zero
+            drawChain(sprite, anchor, npc.Position + Vector(0, M.look.chainTo) + lift)
+        end
+    end
+    sprite.Rotation = 0
+    local t = frame - lock.start
+    local at = lock.pos + Vector(0, M.look.lockAt)
+    if not lock.breakAt or frame - lock.breakAt < M.look.lockShake then
+        local dy = t < M.look.lockDrop and -(M.look.lockDrop - t) * 7 or 0
+        local dx = lock.breakAt and ((frame - lock.breakAt) % 2 == 0 and 1.5 or -1.5) or 0
+        sprite.Color = Color(1, 1, 1, 1)
+        sprite:SetFrame("Lock", 0)
+        sprite:Render(Isaac.WorldToScreen(at + Vector(dx, dy)))
+        return
+    end
+    local age = frame - lock.breakAt - M.look.lockShake
+    if age >= M.look.lockBreak then
+        look.lock = nil
+        return
+    end
+    sprite.Color = Color(1, 1, 1, 1 - age / M.look.lockBreak)
+    sprite:SetFrame("LockLeft", 0)
+    sprite:Render(Isaac.WorldToScreen(at + Vector(-age * 1.2, age * age * 0.12)))
+    sprite:SetFrame("LockRight", 0)
+    sprite:Render(Isaac.WorldToScreen(at + Vector(age * 1.2, age * age * 0.14)))
+end
+
+-- What the look borrowed goes back if this mod unloads mid-fight.
+if ModCallbacks and ModCallbacks.MC_PRE_MOD_UNLOAD then
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
+        if mod == ConchBlessing or mod == ConchBlessing.originalMod then dropLook() end
+    end)
+end
+
+-- A pickup one of the fight's enemies spawns (Greed's coins) never appears:
+-- it becomes an empty effect, removed as it starts. Nothing is looked at
+-- outside a fight and the updates after it.
+function M.onEntitySpawn(_, entityType, _, _, _, _, spawner, seed)
+    if guard <= 0 or entityType ~= EntityType.ENTITY_PICKUP or not isFightEnemy(spawner) then return nil end
+    stopped[seed] = true
+    return { EntityType.ENTITY_EFFECT, 0, 0, seed }
+end
+
+function M.onEffectInit(_, effect)
+    if effect.Variant ~= 0 or not next(stopped) then return end
+    if stopped[effect.InitSeed] then
+        stopped[effect.InitSeed] = nil
+        effect:Remove()
+    end
+end
+
+-- ------------------------------------------------------------------ EID
+
+-- The line a pickup's description gets when its reader holds Plunder and
+-- touching it would start a fight.
+function M.eidLine(pickup, player)
+    if not holds(player) then return nil end
+    local plan = M.planForPickup(pickup, player)
+    if not plan then return nil end
+    local Locale = ConchBlessing.Locale
+    if not Locale then return nil end
+    if plan.kind == "greed" then return Locale.text("ui.plunder.greed", tostring(plan.times)) end
+    return Locale.text("ui.plunder.fallen", tostring(plan.count), tostring(plan.times))
+end
+
+local function reader(entity)
+    if type(EID.ClosestPlayerTo) == "function" then
+        local ok, player = pcall(EID.ClosestPlayerTo, EID, entity)
+        if ok and player then return player end
+    end
+    return Isaac.GetPlayer(0)
+end
+
+function M.describe(descObj)
+    local pickup = descObj.Entity and descObj.Entity:ToPickup()
+    if pickup then
+        local ok, line = pcall(M.eidLine, pickup, reader(pickup))
+        if ok and type(line) == "string" then descObj.Description = (descObj.Description or "") .. "#" .. line end
+    end
+    return descObj
+end
+
+local function anyHolder()
+    for index = 0, Game():GetNumPlayers() - 1 do
+        if holds(Isaac.GetPlayer(index)) then return true end
+    end
+    return false
+end
+
+if type(EID) == "table" and type(EID.addDescriptionModifier) == "function" and ITEM_ID > 0 then
+    EID:addDescriptionModifier("ConchBlessing_PlunderFight", function(descObj)
+        local entity = descObj.Entity
+        local pickup = entity and entity.ToPickup and entity:ToPickup()
+        return pickup ~= nil and pickup.Price ~= 0 and pickup.Price ~= FREE and anyHolder()
+    end, M.describe)
+end
+
+M._test = {
+    fight = function() return fight end,
+    look = function() return look end,
+    marks = function() return marksSprite() end,
+    flagged = function() return flagged end,
+    guard = function() return guard end,
+    start = start,
+    handOver = handOver,
+}
+
+return M

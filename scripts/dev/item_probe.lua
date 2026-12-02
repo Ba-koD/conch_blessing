@@ -12,7 +12,7 @@ end
 local CycleCompare = require("scripts.dev.item_test_cycle_compare")
 local BirthrightParity = require("scripts.dev.item_test_birthright_parity")
 local contracts = {}
-for _, module in ipairs({ "stats", "combat", "special", "rat", "conch_pearl", "tiger", "ox", "kids_menu", "hermit_crab", "wrong_answer_note", "rabbit", "jangseung", "conch_certificate", "seonnyeo", "jeon_woochi", "conch_debris", "landmine", "underdog", "jobs_blessing", "aging_curve", "cereal", "rainmakers_rose", "giveaway", "patch_notes" }) do
+for _, module in ipairs({ "stats", "combat", "special", "rat", "conch_pearl", "tiger", "ox", "kids_menu", "hermit_crab", "wrong_answer_note", "rabbit", "jangseung", "conch_certificate", "seonnyeo", "jeon_woochi", "conch_debris", "landmine", "underdog", "jobs_blessing", "aging_curve", "cereal", "rainmakers_rose", "giveaway", "patch_notes", "plunder" }) do
     for key, contract in pairs(require("scripts.dev.item_test_" .. module)) do
         assert(not contracts[key], "duplicate item contract: " .. key)
         contracts[key] = contract
@@ -286,6 +286,12 @@ ConchBlessing:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, para
         local command = "cb test player_reset" .. (case == "hourglass" and " hourglass" or "")
         if (case and case ~= "hourglass") or not TestBench.get(command) then out("Usage: cb test player_reset [hourglass]"); return end
         TestBench.start(command, true); return
+    end
+    if action == "deal_price" then
+        -- A measurement of unaffordable shop items and deals (deal_price_probe.lua).
+        if case or not TestBench.get("cb test deal_price") then out("Usage: cb test deal_price"); return end
+        if not singleRun() then out("Start a single-player test run first."); return end
+        TestBench.start("cb test deal_price", true); return
     end
     if action == "shop_price" then
         -- A measurement of how the engine prices shop items and deals (shop_price_probe.lua).

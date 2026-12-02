@@ -804,6 +804,16 @@ return {
                 "#{{ConchPatchBugFix}} 버그 수정(1.5%) : 저주 없애기",
             },
         },
+        PLUNDER = {
+            name = "약탈",
+            description = "거대한 차 도둑!",
+            eid = {
+                "돈이 모자란 물건을 집으면 가진 동전을 모두 내고 그리드와 싸웁니다",
+                "#그리드 체력은 모자란 돈 1원마다 내 공격력의 2배입니다",
+                "#체력 거래는 체력을 내지 않고 폴른과 싸웁니다(체력은 내 공격력의 20배)",
+                "#{{Warning}} REPENTOGON 권장",
+            },
+        },
 
         -- Familiars
         TIME_MONEY = {
@@ -1125,6 +1135,7 @@ return {
                 bug_fix = "버그 수정: 저주 없애기",
             },
         },
+        plunder = { greed = "{{Warning}} 약탈 : 그리드 (체력 공격력 %s배)", fallen = "{{Warning}} 약탈 : 폴른 %s마리 (체력 공격력 %s배)" },
         gebo = {
             options = "#{{Card%s}} %s 중 하나로 바뀝니다",
             none = "#{{Card%s}} 바꿀 수 없습니다",
