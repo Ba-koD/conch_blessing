@@ -915,17 +915,29 @@ def build(samples: int, seed: int) -> str:
         sys.exit("ERROR: constant 'satanSalt' not found in " + SRC["plunder"])
     ssalt = int(pl_salt[0][1], 16)
     satan, satan_cite = const("plunder", "satanChance")
+    pl_free = [(i + 1, m.group(1)) for i, ln in enumerate(pl)
+               if (m := re.match(r"^\s*freeSalt\s*=\s*(0x[0-9a-fA-F]+)\s*,", ln))]
+    if not pl_free:
+        sys.exit("ERROR: constant 'freeSalt' not found in " + SRC["plunder"])
+    fsalt = int(pl_free[0][1], 16)
+    free, free_cite = const("plunder", "freeChance")
 
-    def satan_roll(seed: int) -> float:
-        h = (seed ^ ssalt) & 0xFFFFFFFF
+    def salted_roll(seed: int, salt: int) -> float:
+        h = (seed ^ salt) & 0xFFFFFFFF
         h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF
         h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF
         h ^= h >> 16
         return h / 4294967296
 
+    def satan_roll(seed: int) -> float:
+        return salted_roll(seed, ssalt)
+
+    def free_roll(seed: int) -> float:
+        return salted_roll(seed, fsalt)
+
     w("## 19. Plunder")
     w("")
-    w("A heart deal that would kill the holder brings Satan instead of the Fallen when the deal's own seed rolls under")
+    w("A heart deal taken by force brings Satan instead of the Fallen when the deal's own seed rolls under")
     w(f"satanChance = {satan:g} ({satan_cite}), the roll being the same 32-bit finaliser as Giveaway's, salted with")
     w(f"satanSalt = {pl_salt[0][1]} (`{SRC['plunder']}:{pl_salt[0][0]}`), so a deal's guard never changes and its")
     w("description can name it.")
@@ -936,6 +948,18 @@ def build(samples: int, seed: int) -> str:
     w("\n".join(table(["Guard", "Exact P", "Measured, random seeds", "Measured, seeds 1.."],
                      [["Satan", f"**{satan:.0%}**", f"{hits / samples:.3%}", f"{low / samples:.3%}"],
                       ["the Fallen", f"**{1 - satan:.0%}**", f"{1 - hits / samples:.3%}", f"{1 - low / samples:.3%}"]])))
+    w("")
+    w(f"Any deal that would start a fight (Greed's or a heart deal's) is instead taken for free when its seed rolls under")
+    w(f"freeChance = {free:g} ({free_cite}) with freeSalt = {pl_free[0][1]} (`{SRC['plunder']}:{pl_free[0][0]}`), an")
+    w("independent roll; nothing shows it beforehand (user request 2026-12-03), so the deal's description still names")
+    w("its enemy.")
+    w("")
+    fhits = sum(1 for x in seeds if free_roll(x) < free)
+    flow = sum(1 for x in range(1, samples + 1) if free_roll(x) < free)
+    both = sum(1 for x in seeds if free_roll(x) < free and satan_roll(x) < satan)
+    w("\n".join(table(["Outcome", "Exact P", "Measured, random seeds", "Measured, seeds 1.."],
+                     [["taken for free", f"**{free:.0%}**", f"{fhits / samples:.3%}", f"{flow / samples:.3%}"],
+                      ["free and a Satan seed", f"**{free * satan:.0%}**", f"{both / samples:.3%}", "-"]])))
     w("")
 
     return "\n".join(md) + "\n"

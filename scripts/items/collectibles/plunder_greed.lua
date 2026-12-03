@@ -311,28 +311,49 @@ end
 
 -- What he does next: a single pattern or a combo, never the last one again;
 -- in a rage the combos weigh twice.
+-- Every pattern is used once before any comes again (user request
+-- 2026-12-03: "같은 패턴은 최대한 같이 쓰지말고"): a bag of the ones not used since
+-- it was last filled, refilled when empty, and never the last one first.
+local function fromBag(run, list)
+    run.used = run.used or {}
+    local left, seen = {}, {}
+    for _, name in ipairs(list) do
+        if not run.used[name] and not seen[name] then
+            seen[name] = true
+            left[#left + 1] = name
+        end
+    end
+    if #left == 0 then
+        run.used = {}
+        for _, name in ipairs(list) do
+            if name ~= run.last and not seen[name] then
+                seen[name] = true
+                left[#left + 1] = name
+            end
+        end
+        if #left == 0 then left = { list[1] } end
+    end
+    local name = left[run.rng:RandomInt(#left) + 1]
+    run.used[name] = true
+    return name
+end
+
 local function choose(run)
     if run.forced then
         local name = run.forced
         run.forced = nil
+        if run.used then run.used[name] = true end
         return name
     end
     local list = {}
     for _, name in ipairs(G.data.patterns) do list[#list + 1] = name end
-    for _, name in ipairs(G.data.comboOrder) do
-        list[#list + 1] = name
-        if run.rage then list[#list + 1] = name end
-    end
-    local i = run.rng:RandomInt(#list) + 1
-    for _ = 1, #list do
-        if list[i] ~= run.last then break end
-        i = i % #list + 1
-    end
-    return list[i]
+    for _, name in ipairs(G.data.comboOrder) do list[#list + 1] = name end
+    return fromBag(run, list)
 end
 
 local function begin(npc, run, name)
     run.pattern, run.t, run.count = name, 0, run.count + 1
+    run.patternRage = run.rage == true
     run.angle = run.rng:RandomFloat() * 360
     run.dir = run.rng:RandomInt(2) == 0 and 1 or -1
     run.rush = nil
@@ -415,7 +436,12 @@ function G.onPreNpcUpdate(_, npc)
     end
     run.t = run.t + 1
     current = run.pattern
+    -- a pattern keeps the rage it began with; a rage reached mid-pattern
+    -- counts from the next one (as the Fallen and Satan do, 2026-12-03)
+    local rage = run.rage
+    if run.patternRage ~= nil then run.rage = run.patternRage end
     local done = PATTERNS[run.pattern](npc, run, run.t)
+    run.rage = rage
     current = nil
     if done then finish(npc, run, frame) end
     return true

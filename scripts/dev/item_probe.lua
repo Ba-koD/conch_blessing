@@ -11,6 +11,7 @@ for _, module in ipairs({"synergies","conditions","damage","kronos_synergies","k
 end
 local CycleCompare = require("scripts.dev.item_test_cycle_compare")
 local BirthrightParity = require("scripts.dev.item_test_birthright_parity")
+local PlunderPlay = require("scripts.dev.plunder_play") -- cb test plunder play: Plunder's fights by hand
 local contracts = {}
 for _, module in ipairs({ "stats", "combat", "special", "rat", "conch_pearl", "tiger", "ox", "kids_menu", "hermit_crab", "wrong_answer_note", "rabbit", "jangseung", "conch_certificate", "seonnyeo", "jeon_woochi", "conch_debris", "landmine", "underdog", "jobs_blessing", "aging_curve", "cereal", "rainmakers_rose", "giveaway", "patch_notes", "plunder" }) do
     for key, contract in pairs(require("scripts.dev.item_test_" .. module)) do
@@ -332,6 +333,12 @@ ConchBlessing:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, para
         local started,err=pcall(TestBench.startSuite,"cb test latest",list)
         if not started then out("FAIL latest setup: "..tostring(err)) end
         return
+    end
+    if action == "plunder" and case == "play" then
+        -- Plunder's fights set up for the user to play by hand (plunder_play.lua)
+        if TestBench.isRunning() then out("A test is already running; use cb test stop first."); return end
+        if #words > 3 then out("Usage: cb test plunder play [stop]"); return end
+        PlunderPlay.command(words, Isaac.GetPlayer(0)); return
     end
     local aliases = { appraisal="appraisal_certificate", liveeye="live_eye", belt="utility_belt", realeyes="real_eyes", ar="ar_glasses", neglect="hemispatial_neglect" }
     action = aliases[action] or action

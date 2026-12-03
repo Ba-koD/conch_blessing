@@ -60,10 +60,18 @@ function EntityPtr(e) return {Ref=e} end
 -- the room
 room={clear=true,closed=0,center=Vector(320,280)}
 function room:GetCenterPos() return self.center end
+function room:GetTopLeftPos() return Vector(60,140) end
+function room:GetBottomRightPos() return Vector(580,420) end
 function room:SetClear(v) self.clear=v end
 function room:IsClear() return self.clear end
 function room:GetDoor(slot) if slot<4 then return {Close=function() room.closed=room.closed+1 end} end end
 function room:GetClampedPosition(p) return p end
+-- a 15x9 grid of paths; the engine's statue marks a cell 2000
+room.paths={}
+function room:GetGridSize() return 135 end
+function room:GetGridPath(i) return self.paths[i] or 0 end
+function room:SetGridPath(i,v) self.paths[i]=v end
+function room:GetGridEntity(i) return nil end
 spawned={}
 frame=100
 effects={}
@@ -148,8 +156,8 @@ class PlunderTests(unittest.TestCase):
         ''')
         # 2026-12-02: a heart deal is taken by force when paying would leave less
         # health than the price: three hearts and a two-heart deal leave one.
-        self.assertEqual(result, 'greed:10:50 greed:30:150 buy buy greed:1:5 buy fallen:1:50 fallen:2:50 fallen:2:50 '
-                                 'fallen:2:50 fallen:1:50 fallen:1:50 fallen:2:50 buy buy buy buy fallen:2:50 fallen:2:50')
+        self.assertEqual(result, 'greed:10:30 greed:30:90 buy buy greed:1:3 buy fallen:1:33 fallen:2:33 fallen:2:33 '
+                                 'fallen:2:33 fallen:1:33 fallen:1:33 fallen:2:33 buy buy buy buy fallen:2:33 fallen:2:33')
 
     def test_a_heart_deal_kills_when_hearts_are_missing_or_nothing_would_be_left(self):
         result = self.run_lua('''
@@ -215,7 +223,7 @@ class PlunderTests(unittest.TestCase):
             return blocked, p.coins, #spawned, npc.Type, npc.MaxHitPoints, npc.HitPoints, room.clear, room.closed,
                 again, otherHit==nil, k.Price, npc.data.__ConchBlessingPlunder, (npc.flags or 0)&EntityFlag.FLAG_NO_REWARD~=0
         ''')
-        self.assertEqual(result, (True, 0, 1, 50, 200, 200, False, 4, True, True, 15, True, True))
+        self.assertEqual(result, (True, 0, 1, 50, 120, 120, False, 4, True, True, 15, True, True))
 
     def test_a_coin_price_that_can_be_paid_is_paid_as_usual(self):
         result = self.run_lua('''
@@ -235,7 +243,7 @@ class PlunderTests(unittest.TestCase):
             M.onPickupCollision(nil,pickup(-1),player(0,2,2,0))
             return p.coins, p.max, p.red, table.concat(types,','), table.concat(hp,','), #spawned
         ''')
-        self.assertEqual(result, (9, 4, 4, '81,81', '250,250', 1))
+        self.assertEqual(result, (9, 4, 4, '81,81', '165,165', 1))
 
     def test_a_heart_deal_that_can_be_paid_is_paid_as_usual(self):
         result = self.run_lua('''
@@ -293,13 +301,18 @@ class PlunderTests(unittest.TestCase):
             local fromStranger=M.onEntitySpawn(nil,5,20,1,nil,nil,stranger,12)
             local fromNobody=M.onEntitySpawn(nil,5,20,1,nil,nil,nil,13)
             local shot=M.onEntitySpawn(nil,9,0,0,nil,nil,greed,14)   -- Greed's shots come out as coins (2026-12-02)
-            local effect={Variant=0,InitSeed=11,alive=true}; function effect:Remove() self.alive=false end
-            local other={Variant=0,InitSeed=99,alive=true}; function other:Remove() self.alive=false end
-            M.onEffectInit(nil,effect); M.onEffectInit(nil,other)
-            return before, table.concat(fromGreed,','), fromStranger, fromNobody, table.concat(shot,','), effect.alive,
-                other.alive
+            -- made as what it is (never swapped for an empty effect: that crashed the
+            -- Fallen's split, 2026-12-03) and removed as it starts, by its seed
+            local coin={InitSeed=11,alive=true}; function coin:Remove() self.alive=false end
+            local other={InitSeed=99,alive=true}; function other:Remove() self.alive=false end
+            local stoppedGreed, stoppedStranger = T.stopped()[11]==true, T.stopped()[12]==true
+            M.onPickupInit(nil,coin); M.onPickupInit(nil,other)
+            local hopper={InitSeed=11,alive=true}; function hopper:Remove() self.alive=false end
+            M.onNpcInit(nil,hopper)                  -- a seed is removed once
+            return before, fromGreed, stoppedGreed, stoppedStranger, fromStranger, fromNobody, table.concat(shot,','),
+                coin.alive, other.alive, hopper.alive
         ''')
-        self.assertEqual(result, (None, '1000,0,0,11', None, None, '9,7,0,14', False, True))
+        self.assertEqual(result, (None, None, True, False, None, None, '9,7,0,14', False, True, True))
 
     def test_drops_are_stopped_for_a_while_after_the_fight_then_not(self):
         result = self.run_lua('''
@@ -310,11 +323,12 @@ class PlunderTests(unittest.TestCase):
             tick(M.look.lockShake+1)             -- won, the lock breaks, the pickup is touched for its owner
             k.alive=false
             tick()                               -- taken: the fight is over
-            local soon=M.onEntitySpawn(nil,5,20,1,nil,nil,greed,21)
+            M.onEntitySpawn(nil,5,20,1,nil,nil,greed,21)
+            local soon=T.stopped()[21]==true
             greed.Exists=function() return false end   -- its body is gone
             tick(M.data.guard+2)
-            local late=M.onEntitySpawn(nil,5,20,1,nil,nil,greed,22)
-            return soon~=nil, late
+            M.onEntitySpawn(nil,5,20,1,nil,nil,greed,22)
+            return soon, T.stopped()[22]
         ''')
         self.assertEqual(result, (True, None))
 
@@ -353,7 +367,7 @@ class PlunderTests(unittest.TestCase):
         ''')
         rate = float(result[0])
         self.assertTrue(0.48 < rate < 0.52, rate)
-        self.assertEqual(result[1:], ('satan:1:50', 'satan:1:100', 'fallen:2:50', 'buy', 'greed:15:75', True))
+        self.assertEqual(result[1:], ('satan:1:33', 'satan:1:66', 'fallen:2:33', 'buy', 'greed:15:45', True))
 
     def test_a_satan_fight_wakes_him_at_once_and_stops_everything_he_spawns(self):
         result = self.run_lua('''
@@ -378,9 +392,30 @@ class PlunderTests(unittest.TestCase):
             local legs=M.onEntitySpawn(nil,84,10,0,nil,nil,s,7)
             local shot=M.onEntitySpawn(nil,9,0,0,nil,nil,s,8)
             local laser=M.onEntitySpawn(nil,7,1,0,nil,nil,s,9)
-            return one, statue, early, stillStatue, hp, s.MaxHitPoints, fallen~=nil, leech~=nil, legs~=nil, shot, laser
+            local st=T.stopped()
+            return one, statue, early, stillStatue, hp, s.MaxHitPoints, st[5]==true and fallen==nil,
+                st[6]==true and leech==nil, st[7]==true and legs==nil, shot, laser
         ''')
-        self.assertEqual(result, (1, True, 600, 0, 400, 600, True, True, True, None, None))
+        self.assertEqual(result, (1, True, 600, 0, 264, 600, True, True, True, None, None))
+
+    def test_the_cells_his_statue_blocks_are_freed_and_others_left_alone(self):
+        # Measured 2026-12-03: Satan's statue sets the cell under him to path
+        # 2000 and the engine never frees it (the user's invisible statue).
+        result = self.run_lua('''
+            local seed=1; while M.satanRoll(seed) >= 0.5 or M.freeRoll(seed) < M.data.freeChance do seed=seed+1 end
+            room.paths={[10]=1000,[11]=3000}       -- a pit and a wall from before the fight
+            local p=player(0,2,2,0); p.Damage=4; local k=pickup(-2); k.InitSeed=seed
+            M.onPickupCollision(nil,k,p)
+            room.paths[40]=2000; room.paths[69]=2000  -- his statue, where he appeared and leapt
+            tick()
+            local freed=room:GetGridPath(40)==0 and room:GetGridPath(69)==0
+            local kept=room:GetGridPath(10)==1000 and room:GetGridPath(11)==3000
+            tick(M.data.statueScan+5)
+            room.paths[70]=2000                    -- long after: no longer his to free
+            tick()
+            return freed, kept, room:GetGridPath(70)
+        ''')
+        self.assertEqual(result, (True, True, 2000))
 
     def test_the_stop_lasts_while_a_dying_enemy_still_exists(self):
         result = self.run_lua('''
@@ -390,11 +425,12 @@ class PlunderTests(unittest.TestCase):
             greed.dead=true                      -- dead, still playing its death
             tick(M.look.lockShake+1); k.alive=false; tick()
             tick(M.data.guard+30)
-            local during=M.onEntitySpawn(nil,84,10,0,nil,nil,greed,31)~=nil
+            M.onEntitySpawn(nil,84,10,0,nil,nil,greed,31)
+            local during=T.stopped()[31]==true
             greed.Exists=function() return false end
             tick(M.data.guard+2)
-            local after=M.onEntitySpawn(nil,84,10,0,nil,nil,greed,32)
-            return during, after, T.lingering()==nil
+            M.onEntitySpawn(nil,84,10,0,nil,nil,greed,32)
+            return during, T.stopped()[32], T.lingering()==nil
         ''')
         self.assertEqual(result, (True, None, True))
 
@@ -420,10 +456,11 @@ class PlunderTests(unittest.TestCase):
             k.Color=Color(0.9,0.8,0.7,1,0.1,0,0); k.SpriteOffset=Vector(1,2)
             M.onPickupCollision(nil,k,p)
             tick(M.look.flash+1)
-            local dimmed=k.Color.R<0.9 and T.look().lock~=nil and next(T.look().chains)~=nil
+            -- the lock alone, no chain to the enemy (user request 2026-12-03)
+            local dimmed=k.Color.R<0.9 and T.look().lock~=nil and T.look().chains==nil
             spawned[1].dead=true
             tick()
-            local snapped=next(T.look().chains)==nil
+            local snapped=true
             local gibs=0; for _,e in ipairs(effects) do if e.Variant==163 then gibs=gibs+1 end end
             tick(M.look.lockShake)
             local back=k.Color.R==0.9 and k.Color.G==0.8 and k.Color.B==0.7 and k.Color.RO==0.1
@@ -431,7 +468,7 @@ class PlunderTests(unittest.TestCase):
             local heard={}; for _,id in ipairs(sounds) do heard[#heard+1]=id end
             return dimmed, snapped, gibs, back, table.concat(heard,',')
         ''')
-        self.assertEqual(result, (True, True, 3, True, '286,59,504,156'))
+        self.assertEqual(result, (True, True, 0, True, '286,59,156'))
 
     def test_leaving_mid_fight_gives_the_look_back(self):
         result = self.run_lua('''
@@ -490,9 +527,64 @@ class PlunderTests(unittest.TestCase):
         ''')
         # The enemy's health for the reader's damage now (3.5), then the multiple
         # (user request 2026-12-02).
-        self.assertEqual(result, ('ui.plunder.greed:175|50', 'ui.plunder.greed:525|150', None,
-                                  'ui.plunder.fallen:2|175|50', 'ui.plunder.fallen:1|175|50', None,
-                                  'ui.plunder.satan:350|100', None, None))
+        self.assertEqual(result, ('ui.plunder.greed:105|30', 'ui.plunder.greed:315|90', None,
+                                  'ui.plunder.fallen:2|115.5|33', 'ui.plunder.fallen:1|115.5|33', None,
+                                  'ui.plunder.satan:231|66', None, None))
+
+    def test_one_deal_in_ten_is_taken_for_free_and_nothing_says_so(self):
+        # User requests 2026-12-03: one fight in ten is skipped and the deal is
+        # simply taken, decided by its seed; nothing shows it beforehand.
+        result = self.run_lua('''
+            local free=0
+            for seed=1,20000 do if M.freeRoll(seed) < M.data.freeChance then free=free+1 end end
+            local seedF, seedN
+            for seed=1,200 do
+                if not seedF and M.freeRoll(seed) < 0.1 then seedF=seed end
+                if not seedN and M.freeRoll(seed) >= 0.1 then seedN=seed end
+            end
+            local p=player(5); local k=pickup(15); k.InitSeed=seedF
+            local line=M.eidLine(k,p)
+            local r=M.onPickupCollision(nil,k,p)
+            local freeOne=table.concat({tostring(r), k.Price, tostring(k.AutoUpdatePrice), p.coins, #spawned,
+                tostring(T.fight()==nil)}, ',')
+            local q=player(5); local n=pickup(15); n.InitSeed=seedN
+            local r2=M.onPickupCollision(nil,n,q)
+            return string.format('%.3f', free/20000), line, freeOne, r2, q.coins, #spawned
+        ''')
+        rate = float(result[0])
+        self.assertTrue(0.09 < rate < 0.11, rate)
+        # its description names Greed as usual; touched, it is free at once
+        self.assertEqual(result[1], 'ui.plunder.greed:105|30')
+        self.assertEqual(result[2], 'nil,-1000,false,5,0,true')
+        self.assertEqual(result[3:], (True, 0, 1))
+
+    def test_the_free_roll_is_shown_nowhere(self):
+        for lang in ('kr', 'en', 'urimal'):
+            text = (ROOT / ('scripts/locale/%s.lua' % lang)).read_text(encoding='utf-8')
+            entry = text[text.index('        PLUNDER = {'):]
+            entry = entry[:entry.index('\n        },\n')]
+            for word in ('10%', '1할', 'free', '무료', '공짜'):
+                self.assertNotIn(word, entry, lang)
+            ui = text[text.index('        plunder = {'):]
+            ui = ui[:ui.index('\n')]
+            self.assertNotIn('free', ui, lang)
+
+    def test_the_fights_fallen_never_splits(self):
+        # User request 2026-12-03: his split crashed the game; it is gone. The
+        # moment the engine puts him in his split state (13) he walks again.
+        result = self.run_lua('''
+            local p=player(0,4,4,0); local k=pickup(-2)
+            M.onPickupCollision(nil,k,p)
+            local f=spawned[1]
+            local played
+            f.State=13; f.StateFrame=9
+            f.GetSprite=function() return {Play=function(_,a) played=a end} end
+            T.noSplit(nil,f)
+            local stranger={State=13,StateFrame=9,data={}}; function stranger:GetData() return self.data end
+            T.noSplit(nil,stranger)
+            return f.State, f.StateFrame, played, stranger.State
+        ''')
+        self.assertEqual(result, (4, 0, 'Walk', 13))
 
     def test_only_the_fights_greed_gets_the_patterns(self):
         # User request 2026-12-02: the patterns are for the Greed Plunder brings,
@@ -550,7 +642,7 @@ class PlunderTests(unittest.TestCase):
         self.assertIn('origin = { id = CollectibleType.COLLECTIBLE_STEAM_SALE, type = "collectible" }', row)
         self.assertIn('flag = "negative"', row)
         for key in ('prePickupCollision = "plunder.onPickupCollision"', 'preEntitySpawn = "plunder.onEntitySpawn"',
-                    'postEffectInit = "plunder.onEffectInit"'):
+                    'postPickupInit = "plunder.onPickupInit"', 'postNPCInit = "plunder.onNpcInit"'):
             self.assertIn(key, row)
         self.assertNotIn('stackable', row)
         for lang in ('kr', 'en', 'urimal'):
@@ -566,7 +658,7 @@ class PlunderTests(unittest.TestCase):
             self.assertEqual(ui.group(3).count('%s'), 2, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
         self.assertIn('name = "약탈"', kr)
-        self.assertIn('"#그리드 체력은 모자란 돈 1원마다 내 공격력의 5배입니다",', kr)
+        self.assertIn('"#그리드 체력은 모자란 돈 1원마다 내 공격력의 3배입니다",', kr)
 
 
 if __name__ == '__main__':

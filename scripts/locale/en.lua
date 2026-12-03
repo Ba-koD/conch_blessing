@@ -823,8 +823,8 @@ return {
             description = "Grand Theft Auto!",
             eid = {
                 "Touching an item you can't afford makes you pay all your coins and fight Greed",
-                "#Greed has 5x your damage in health for every coin short",
-                "#A heart deal that would leave you less health than its price costs no health and brings The Fallen instead (with 50x your damage in health)",
+                "#Greed has 3x your damage in health for every coin short",
+                "#A heart deal that would leave you less health than its price costs no health and brings The Fallen instead (with 33x your damage in health)",
                 "#50% chance Satan comes instead of The Fallen",
                 "#{{Warning}} REPENTOGON recommended",
             },

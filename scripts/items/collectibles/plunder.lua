@@ -64,12 +64,12 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --
 -- The fight is marked on the item (user request 2026-12-02: both previewed
 -- ideas, docs/previews/plunder/reveal_preview.py, together): the enemies leap
--- out of the item in red smoke, the item flashes red and stays dimmed, a lock
--- drops onto it, and a red chain (the vanilla Anima Sola chain) runs from it to
--- each enemy and snaps into chain gibs when that enemy dies; when the fight is
+-- out of the item in red smoke, the item flashes red and stays dimmed and a
+-- lock drops onto it (the red chains to each enemy were dropped at the user's
+-- request of 2026-12-03, "사슬 그냥 표시하지말고 자물쇠만"); when the fight is
 -- won the lock shakes and breaks in two, the item gets its own colour back and
 -- only then is it handed over. All of it is cosmetic: standalone sprites drawn
--- in MC_POST_RENDER, vanilla poof and gib effects, and the item's Color and
+-- in MC_POST_RENDER, the vanilla poof, and the item's Color and
 -- SpriteOffset borrowed by value and put back when the fight is won, the room
 -- changes, the game exits or this mod unloads.
 --
@@ -82,20 +82,35 @@ local M = ConchBlessing.plunder
 local Sound = require("scripts.lib.sound_volume")
 local GreedAI = require("scripts.items.collectibles.plunder_greed")
 M.greed = GreedAI
+local Devils = require("scripts.items.collectibles.plunder_devils")
+M.devils = Devils
 
 local ITEM_ID = Isaac.GetItemIdByName("Plunder")
 local FREE = PickupPrice and PickupPrice.PRICE_FREE or -1000
 local DATA_KEY = "__ConchBlessingPlunder"
 
 M.data = {
-    greedPerCoin = 5,    -- Greed's health: the player's damage this many times per coin short
-    fallenTimes = 50,    -- each Fallen's health: the player's damage this many times (20 until the user raised it)
+    -- the enemies' health in multiples of the player's damage: all lowered to
+    -- 0.6 of what they were (user request 2026-12-03, "체력이 너무 높아서 3배로",
+    -- "전부 같은비율"): Greed 5 -> 3 per coin short, each Fallen 50 -> 30
+    greedPerCoin = 3,    -- Greed's health: the player's damage this many times per coin short
+    -- each Fallen's health: the player's damage this many times (Satan: this per
+    -- Fallen), so a two-heart deal's guards have 66 times in all (user decision
+    -- 2026-12-03, "체력 거래는 내 데미지 66배로", the whole deal; it was 30)
+    fallenTimes = 33,
+    -- a deal that would start a fight is, one time in ten, simply taken for
+    -- free instead (user requests 2026-12-03): decided by the deal's own seed,
+    -- and never shown anywhere ("표시하지말고 모르게"): its description names the
+    -- enemy as usual
+    freeChance = 0.1,
+    freeSalt = 0x5bd1e995,
     greed = { type = EntityType.ENTITY_GREED or 50, variant = 0 },
     fallen = { type = EntityType.ENTITY_FALLEN or 81, variant = 0 },
     satan = { type = EntityType.ENTITY_SATAN or 84, variant = 0 },
     satanChance = 0.5,   -- a heart deal taken by force brings Satan instead of the Fallen
     satanSalt = 0x2545f491,
     satanWake = 125,     -- the statue's StateFrame at spawn: it wakes at about 130
+    statueScan = 240,    -- updates of a Satan fight in which his statue's cells are freed
     -- Greed's own shots come out as coins, and the summon the engine picks for
     -- him runs one of plunder_greed.lua's patterns instead (user requests
     -- 2026-12-02).
@@ -183,15 +198,21 @@ function M.tooDear(price, health)
     return left == nil or left < M.priceOf(price)
 end
 
--- A pickup's own roll in [0, 1) for Satan, from its seed (the murmur3
--- finaliser, salted): no gameplay RNG, and the same deal always rolls alike.
-function M.satanRoll(seed)
-    local h = (math.floor(tonumber(seed) or 0) ~ M.data.satanSalt) & 0xffffffff
+-- A pickup's own roll in [0, 1) from its seed (the murmur3 finaliser,
+-- salted): no gameplay RNG, and the same deal always rolls alike.
+local function roll(seed, salt)
+    local h = (math.floor(tonumber(seed) or 0) ~ salt) & 0xffffffff
     h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
     h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
     h = h ~ (h >> 16)
     return h / 4294967296
 end
+
+-- Satan or the Fallen for a heart deal.
+function M.satanRoll(seed) return roll(seed, M.data.satanSalt) end
+
+-- Taken for free instead of a fight.
+function M.freeRoll(seed) return roll(seed, M.data.freeSalt) end
 
 -- What touching a pickup of this price with these coins and this health
 -- starts, or nil when it is bought as usual (or has no price): { kind =
@@ -243,7 +264,7 @@ local flagged = nil
 -- of the drops turned into empty effects that are still to be removed.
 local guard = 0
 local stopped = {}
-local evidence = { shots = 0 }
+local evidence = { shots = 0, free = 0, splits = 0 }
 -- The last fight's enemies while any of them still exists (a dead Satan plays
 -- his death for about 120 updates before his legs would come): the stop on
 -- what they spawn lasts until they are all gone.
@@ -269,25 +290,19 @@ M.look = {
     lockShake = 6,     -- updates the lock shakes once the fight is won
     lockBreak = 14,    -- updates its halves take to fall away
     lockAt = -8,       -- the lock's foot above the pickup's position
-    chainFrom = -22,   -- where the chains leave the item, above its position
-    chainTo = -16,     -- where they reach an enemy, above its position
-    chainStep = 11,    -- the distance between two drawn links
-    sag = 10,          -- how far a chain sags
-    gibs = 3,          -- chain gibs when one snaps
     volume = 0.8,
 }
 local SFX = SoundEffect or {}
 local SOUNDS = {
     summon = SFX.SOUND_SUMMON_POOF or 286,
     lockDown = SFX.SOUND_KEY_DROP0 or 59,
-    chainBreak = SFX.SOUND_CHAIN_BREAK or 504,
     unlock = SFX.SOUND_UNLOCK00 or 156,
 }
 
 -- item: { ptr, hash, color, offset, start } the plundered pickup's borrowed look;
 -- lock: { pos, start, breakAt }; leaps: npc hash -> { ptr, from, to, start,
--- collision, grid, offset }; chains: npc hash -> { ptr, last }.
-local look = { item = nil, lock = nil, leaps = {}, chains = {} }
+-- collision, grid, offset }.
+local look = { item = nil, lock = nil, leaps = {} }
 local marks = nil
 
 local function play(id)
@@ -347,7 +362,6 @@ local function startLeap(npc, from, to, frame)
         collision = npc.EntityCollisionClass, grid = npc.GridCollisionClass, offset = { o.X, o.Y } }
     npc.EntityCollisionClass = EntityCollisionClass and EntityCollisionClass.ENTCOLL_NONE or 0
     npc.GridCollisionClass = EntityGridCollisionClass and EntityGridCollisionClass.GRIDCOLL_NONE or 0
-    look.chains[GetPtrHash(npc)] = { ptr = EntityPtr(npc), last = from }
 end
 
 local function endLeap(hash, leap, npc)
@@ -374,39 +388,9 @@ local function updateLeaps(frame)
     end
 end
 
--- A point on a chain from a to b, k along it, sagging.
-local function chainPoint(a, b, k)
-    return a + (b - a) * k + Vector(0, math.sin(math.pi * k) * M.look.sag)
-end
-
--- A chain whose enemy died snaps into vanilla chain gibs.
-local function updateChains()
-    local anchor = look.lock and look.lock.pos
-    for hash, chain in pairs(look.chains) do
-        local npc = live(chain.ptr)
-        if npc and not npc:IsDead() then
-            chain.last = npc.Position
-        else
-            look.chains[hash] = nil
-            if anchor then
-                local a = anchor + Vector(0, M.look.chainFrom)
-                local b = chain.last + Vector(0, M.look.chainTo)
-                for i = 1, M.look.gibs do
-                    local k = i / (M.look.gibs + 1)
-                    local gib = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant and EffectVariant.CHAIN_GIB or 163, 0,
-                        chainPoint(a, b, k), Vector((i - (M.look.gibs + 1) / 2) * 1.5, -2), nil)
-                    if gib then gib.Color = Color(1, 0.4, 0.4, 1, 0.3, 0, 0) end
-                end
-                play(SOUNDS.chainBreak)
-            end
-        end
-    end
-end
-
 local function updateLook(frame)
     updateLeaps(frame)
     updateItem(frame)
-    updateChains()
     local lock = look.lock
     if lock and not lock.landed and frame - lock.start >= M.look.lockDrop then
         lock.landed = true
@@ -423,7 +407,7 @@ end
 local function dropLook()
     restoreItem()
     for hash, leap in pairs(look.leaps) do endLeap(hash, leap, live(leap.ptr)) end
-    look = { item = nil, lock = nil, leaps = {}, chains = {} }
+    look = { item = nil, lock = nil, leaps = {} }
 end
 
 local function roomDesc(index)
@@ -447,6 +431,7 @@ function M.reset()
     fight = nil
     guard, stopped, lingering = 0, {}, nil
     GreedAI.clear()
+    Devils.clear()
 end
 
 local function shutDoors(room)
@@ -499,8 +484,33 @@ local function flagRoom()
     flagged = { index = index }
 end
 
+-- Satan's statue makes the cell under him solid (grid path 2000, measured
+-- 2026-12-03: a lone statue blocked one cell, still blocked after he was
+-- removed) and the engine never frees it: a Satan who leapt out of the item
+-- left a row of invisible walls behind him (the user's "안보이는 석상"). The
+-- cells blocked when the fight begins are noted, and every other cell that is
+-- solid with no grid entity on it is freed again while he is a statue.
+local function blockedCells(room)
+    if type(room.GetGridSize) ~= "function" or type(room.GetGridPath) ~= "function" then return nil end
+    local cells = {}
+    for i = 0, room:GetGridSize() - 1 do
+        if room:GetGridPath(i) >= 1000 then cells[i] = true end
+    end
+    return cells
+end
+
+local function freeStatueCells(room, before)
+    if type(room.SetGridPath) ~= "function" then return end
+    for i = 0, room:GetGridSize() - 1 do
+        if not before[i] and room:GetGridPath(i) >= 2000 and room:GetGridEntity(i) == nil then
+            room:SetGridPath(i, 0)
+        end
+    end
+end
+
 local function start(pickup, player, plan)
     local room = Game():GetRoom()
+    local blocked = plan.kind == "satan" and blockedCells(room) or nil
     local frame = Game():GetFrameCount()
     local seed = math.max(1, pickup.InitSeed or 1)
     local health = M.healthFor(plan.times, player.Damage)
@@ -510,7 +520,10 @@ local function start(pickup, player, plan)
     local count = plan.kind == "fallen" and plan.count or 1
     if plan.kind == "greed" then player:AddCoins(-player:GetNumCoins()) end
     for i = 1, count do
-        local spot = spawnSpot(room, player, i, count)
+        -- Satan leaps out of the item straight to his place, the top middle (user
+        -- requests 2026-12-03: "소환되자마자 맨위 중앙으로", then flying, not a
+        -- teleport)
+        local spot = plan.kind == "satan" and Devils.home() or spawnSpot(room, player, i, count)
         local npc = spawnEnemy(which, from, seed + i - 1, health)
         if npc and plan.kind == "satan" then
             -- the statue wakes at once; his health is set when he stands up
@@ -539,7 +552,8 @@ local function start(pickup, player, plan)
     flagRoom()
     shutDoors(room)
     guard = M.data.guard
-    fight = { target = EntityPtr(pickup), hash = GetPtrHash(pickup), owner = EntityPtr(player),
+    fight = { blocked = blocked, statueUntil = frame + M.data.statueScan, begun = frame,
+        target = EntityPtr(pickup), hash = GetPtrHash(pickup), owner = EntityPtr(player),
         ownerHash = GetPtrHash(player), kind = plan.kind, enemies = enemies, won = false, handOver = 0 }
     ConchBlessing.printDebug("[Plunder] %s fight for %d.%d (price %d, health %.1f each)", plan.kind, pickup.Variant,
         pickup.SubType, pickup.Price, health)
@@ -598,9 +612,58 @@ GreedAI.bind({
         if npc then npc:AddEntityFlags(NO_REWARD_NPC) end
     end,
 })
+-- The Fallen and Satan a fight brings fight with Brimstone (plunder_devils.lua):
+-- the Fallen from the update after he lands, Satan once he stands up.
+Devils.bind({
+    isOurs = function(npc)
+        return fight ~= nil and npc:GetData()[DATA_KEY] == true
+    end,
+    fallens = function()
+        local list = {}
+        if not fight then return list end
+        for _, ptr in ipairs(fight.enemies) do
+            local npc = live(ptr)
+            if npc and npc.Type == M.data.fallen.type and not npc:IsDead() then list[#list + 1] = npc:ToNPC() or npc end
+        end
+        return list
+    end,
+})
 if ModCallbacks and ModCallbacks.MC_PRE_NPC_UPDATE then
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_NPC_UPDATE, GreedAI.onPreNpcUpdate,
         EntityType.ENTITY_GREED or 50)
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_NPC_UPDATE, Devils.onPreNpcUpdate,
+        EntityType.ENTITY_FALLEN or 81)
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_NPC_UPDATE, Devils.onPreNpcUpdate,
+        EntityType.ENTITY_SATAN or 84)
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_NPC_UPDATE, function(_, npc) return M.noSplit(_, npc) end,
+        EntityType.ENTITY_FALLEN or 81)
+end
+-- the engine's own laser sound for the guards' beams (REPENTOGON; without it
+-- that sound stays)
+-- A fight's appearance sounds once (user report 2026-12-03, "등장음도
+-- 두번"): the engine's summoning sound (265) on the fight's first updates gives
+-- way to this mod's poof, and Satan's blast (239), which his statue and his
+-- standing up each played, is heard once a fight.
+function M.onPreSfx(_, id)
+    if not fight then return nil end
+    if id == 265 and Game():GetFrameCount() - (fight.begun or 0) <= 3 then return false end
+    if id == 239 and fight.kind == "satan" then
+        if fight.blasted then return false end
+        fight.blasted = true
+    end
+    return nil
+end
+
+if ModCallbacks and ModCallbacks.MC_PRE_SFX_PLAY then
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_SFX_PLAY, function(_, id, ...)
+        local muted = Devils.onPreSfx(_, id, ...)
+        if muted ~= nil then return muted end
+        return M.onPreSfx(_, id)
+    end)
+end
+if ModCallbacks and ModCallbacks.MC_NPC_UPDATE then
+    ConchBlessing:AddCallback(ModCallbacks.MC_NPC_UPDATE, function(_, npc) M.noSplit(_, npc) end,
+        EntityType.ENTITY_FALLEN or 81)
 end
 
 -- ------------------------------------------------------------------ callbacks
@@ -618,6 +681,15 @@ function M.onPickupCollision(_, pickup, collider)
     if upgrade and type(upgrade.isAnimatingPickup) == "function" and upgrade.isAnimatingPickup(pickup) then return nil end
     local plan = M.planForPickup(pickup, player)
     if not plan then return nil end
+    if M.freeRoll(pickup.InitSeed) < M.data.freeChance then
+        -- the hidden one in ten: taken at once, nothing paid, no fight; the
+        -- engine hands it over on this touch
+        pickup.AutoUpdatePrice = false
+        pickup.Price = FREE
+        evidence.free = evidence.free + 1
+        ConchBlessing.printDebug("[Plunder] taken for free")
+        return nil
+    end
     if start(pickup, player, plan) then return true end
     return nil
 end
@@ -626,6 +698,7 @@ function M.onUpdate()
     local frame = Game():GetFrameCount()
     updateLook(frame)
     GreedAI.update(frame)
+    Devils.update(frame)
     if lingering then
         local any = false
         for _, ptr in ipairs(lingering) do
@@ -637,12 +710,14 @@ function M.onUpdate()
     if flagged and not fight and Game():GetRoom():IsClear() then unflag() end
     if not fight then return end
     if fight.kind == "satan" then
+        if fight.blocked and frame <= fight.statueUntil then freeStatueCells(Game():GetRoom(), fight.blocked) end
         -- He appears at 600, turns into the statue's 0 on his first update and
         -- gets 600 again when he stands up (measured 2026-12-02): his health is
         -- set once the statue has been seen. The engine also gives him, on that
         -- first update, a place he is held at for good (TargetPosition: 80
         -- below where he appeared, the item), so after leaping out he jumped
-        -- back beside the item; he is held where he landed instead.
+        -- back beside the item; he is held where he landed until he stands up,
+        -- and then plunder_devils.lua walks him (his AI is skipped from then on).
         for _, ptr in ipairs(fight.enemies) do
             local npc = live(ptr)
             local data = npc and npc:GetData()
@@ -668,6 +743,7 @@ function M.onUpdate()
         lingering = fight.enemies
         if look.lock then look.lock.breakAt = frame end
         GreedAI.clear()
+        Devils.clear()
         ConchBlessing.printDebug("[Plunder] won")
     end
     -- the lock breaks before the item goes
@@ -675,36 +751,13 @@ function M.onUpdate()
     handOver()
 end
 
--- The marks: the chains from the item to each enemy and the lock on the item.
-local function drawChain(sprite, a, b)
-    local length = (b - a):Length()
-    if length < 4 then return end
-    local n = math.max(2, math.ceil(length / M.look.chainStep))
-    for i = 0, n - 1 do
-        local p0, p1 = chainPoint(a, b, i / n), chainPoint(a, b, (i + 1) / n)
-        sprite.Rotation = math.deg(math.atan(p1.Y - p0.Y, p1.X - p0.X)) - 90
-        sprite:Render(Isaac.WorldToScreen((p0 + p1) * 0.5))
-    end
-end
-
 function M.onRender()
+    Devils.onRender()
     local lock = look.lock
     if not lock then return end
     local sprite = marksSprite()
     if not sprite then return end
     local frame = Game():GetFrameCount()
-    local anchor = lock.pos + Vector(0, M.look.chainFrom)
-    sprite:SetFrame("Chain", 0)
-    sprite.Color = Color(1, 0.35, 0.35, 1, 0.3, 0, 0)
-    for _, chain in pairs(look.chains) do
-        local npc = live(chain.ptr)
-        if npc and not npc:IsDead() then
-            local leap = look.leaps[GetPtrHash(npc)]
-            local lift = leap and Vector(0, -math.sin(math.pi * math.min(1, (frame - leap.start) / M.look.leap)) * M.look.arc)
-                or Vector.Zero
-            drawChain(sprite, anchor, npc.Position + Vector(0, M.look.chainTo) + lift)
-        end
-    end
     sprite.Rotation = 0
     local t = frame - lock.start
     local at = lock.pos + Vector(0, M.look.lockAt)
@@ -731,14 +784,21 @@ end
 -- What the look borrowed goes back if this mod unloads mid-fight.
 if ModCallbacks and ModCallbacks.MC_PRE_MOD_UNLOAD then
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
-        if mod == ConchBlessing or mod == ConchBlessing.originalMod then dropLook() end
+        if mod ~= ConchBlessing and mod ~= ConchBlessing.originalMod then return end
+        Devils.stopBrimstoneSounds()
+        dropLook()
     end)
 end
 
 -- A pickup or a monster one of the fight's enemies spawns (Greed's coins,
--- Satan's Fallen, leeches and legs) never appears: it becomes an empty effect,
--- removed as it starts. Their shots, lasers and effects are left alone, and
--- nothing is looked at outside a fight and the updates after it.
+-- Satan's Fallen, leeches and legs, the Fallen's split halves) never appears:
+-- it is made as what it is and removed as it starts (MC_POST_PICKUP_INIT /
+-- MC_POST_NPC_INIT, by its seed). It used to be swapped for an empty effect
+-- (1000.0) in the spawn callback, which crashed the game when the Fallen split
+-- (2026-12-03: "config for entity 1000.0 is missing", then a native crash: the
+-- engine goes on using what it spawned as a monster). Their shots, lasers and
+-- effects are left alone, and nothing is looked at outside a fight and the
+-- updates after it.
 local function stoppedKind(entityType)
     return entityType == EntityType.ENTITY_PICKUP or (entityType >= 10 and entityType < 1000)
 end
@@ -756,15 +816,31 @@ function M.onEntitySpawn(_, entityType, variant, subType, _, _, spawner, seed)
     if guard <= 0 or not isFightEnemy(spawner) then return nil end
     if not stoppedKind(entityType) then return coinShot(entityType, variant, subType, spawner, seed) end
     stopped[seed] = true
-    return { EntityType.ENTITY_EFFECT, 0, 0, seed }
+    return nil
 end
 
-function M.onEffectInit(_, effect)
-    if effect.Variant ~= 0 or not next(stopped) then return end
-    if stopped[effect.InitSeed] then
-        stopped[effect.InitSeed] = nil
-        effect:Remove()
-    end
+local function removeStopped(entity)
+    if not next(stopped) or not stopped[entity.InitSeed] then return end
+    stopped[entity.InitSeed] = nil
+    entity:Remove()
+end
+
+function M.onPickupInit(_, pickup) removeStopped(pickup) end
+function M.onNpcInit(_, npc) removeStopped(npc) end
+
+-- The Fallen a fight brings never splits (user request 2026-12-03: splitting
+-- crashed, "분열 아예 없앴으면"): the moment the engine puts him in his split
+-- state (13, measured 2026-12-03: Split, then two smaller Fallen), he is put
+-- back to walking, before and after his AI runs.
+local SPLIT = NpcState and NpcState.STATE_SUMMON or 13
+local WALK = NpcState and NpcState.STATE_MOVE or 4
+function M.noSplit(_, npc)
+    if npc.State ~= SPLIT or not isFightEnemy(npc) then return nil end
+    npc.State = WALK
+    npc.StateFrame = 0
+    npc:GetSprite():Play("Walk", true)
+    evidence.splits = evidence.splits + 1
+    return nil
 end
 
 -- ------------------------------------------------------------------ EID
@@ -831,6 +907,8 @@ M._test = {
     marks = function() return marksSprite() end,
     flagged = function() return flagged end,
     guard = function() return guard end,
+    stopped = function() return stopped end,
+    noSplit = M.noSplit,
     lingering = function() return lingering end,
     start = start,
     handOver = handOver,

@@ -569,13 +569,23 @@ measured 33.45%, 33.29%, 33.36%, 33.44%, 33.26%, 33.20%.
 
 ## 19. Plunder
 
-A heart deal that would kill the holder brings Satan instead of the Fallen when the deal's own seed rolls under
-satanChance = 0.5 (`scripts/items/collectibles/plunder.lua:91`), the roll being the same 32-bit finaliser as Giveaway's, salted with
-satanSalt = 0x2545f491 (`scripts/items/collectibles/plunder.lua:92`), so a deal's guard never changes and its
+A heart deal taken by force brings Satan instead of the Fallen when the deal's own seed rolls under
+satanChance = 0.5 (`scripts/items/collectibles/plunder.lua:105`), the roll being the same 32-bit finaliser as Giveaway's, salted with
+satanSalt = 0x2545f491 (`scripts/items/collectibles/plunder.lua:106`), so a deal's guard never changes and its
 description can name it.
 
 | Guard | Exact P | Measured, random seeds | Measured, seeds 1.. |
 |---|---|---|---|
 | Satan | **50%** | 50.098% | 49.903% |
 | the Fallen | **50%** | 49.902% | 50.097% |
+
+Any deal that would start a fight (Greed's or a heart deal's) is instead taken for free when its seed rolls under
+freeChance = 0.1 (`scripts/items/collectibles/plunder.lua:100`) with freeSalt = 0x5bd1e995 (`scripts/items/collectibles/plunder.lua:101`), an
+independent roll; nothing shows it beforehand (user request 2026-12-03), so the deal's description still names
+its enemy.
+
+| Outcome | Exact P | Measured, random seeds | Measured, seeds 1.. |
+|---|---|---|---|
+| taken for free | **10%** | 10.011% | 10.021% |
+| free and a Satan seed | **5%** | 5.043% | - |
 

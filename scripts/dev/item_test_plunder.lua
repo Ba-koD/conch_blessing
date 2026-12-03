@@ -2,9 +2,9 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- 약탈 (Plunder): the lifecycle contract and its cases. The expected numbers
 -- are the user's design (2026-12-02), written out here: a coin price the holder
 -- can pay is paid as usual; one they cannot pay takes every coin and brings
--- Greed with health five times their damage per coin short; a heart deal that
+-- Greed with health three times their damage per coin short; a heart deal that
 -- would leave them less health than its price is not paid and brings the
--- Fallen, one for at most one heart and two above, each with fifty times their
+-- Fallen, one for at most one heart and two above, each with 33 times their
 -- damage in health (or, half the time, Satan alone), while one that leaves
 -- enough is paid as usual; Greed's summon turns into two rings of coin shots;
 -- winning hands the pickup over at
@@ -15,12 +15,13 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- meanwhile so their coins and health show only what the deal cost.
 local S = require("scripts.dev.item_scenarios")
 local H = require("scripts.dev.item_test_support")
+local Sound = require("scripts.lib.sound_volume")
 local C = {}
 
 local function P() return ConchBlessing.plunder end
 local GREED, FALLEN, SATAN = EntityType.ENTITY_GREED or 50, EntityType.ENTITY_FALLEN or 81, EntityType.ENTITY_SATAN or 84
 local LEECH = EntityType.ENTITY_LEECH or 55
-local GREED_PER_COIN, FALLEN_TIMES = 5, 50
+local GREED_PER_COIN, FALLEN_TIMES = 3, 33 -- 0.6 of 5; 33 a Fallen so a two-heart deal is 66 (2026-12-03)
 
 local function give(player, id, copies)
     while player:GetCollectibleNum(id) < copies do player:AddCollectible(id, 0, false) end
@@ -35,11 +36,21 @@ end
 
 local function park() return Game():GetRoom():GetCenterPos() + Vector(110, 100) end
 
--- A seed whose deal is guarded by Satan ("satan") or the Fallen ("fallen").
+-- A seed whose deal is guarded by Satan ("satan") or the Fallen ("fallen"),
+-- or that is taken for free ("free"); every other seed rolls a fight, so no
+-- case meets the hidden one-in-ten free plunder by chance.
 local function seedFor(guard)
     local seed = 1
-    while (P().satanRoll(seed) < P().data.satanChance) ~= (guard == "satan") do seed = seed + 1 end
-    return seed
+    while true do
+        local free = P().freeRoll(seed) < P().data.freeChance
+        local satan = P().satanRoll(seed) < P().data.satanChance
+        if guard == "free" then
+            if free then return seed end
+        elseif not free and (guard == nil or satan == (guard == "satan")) then
+            return seed
+        end
+        seed = seed + 1
+    end
 end
 
 -- A shop pedestal or a devil deal the engine prices itself (fixed = a price
@@ -47,13 +58,8 @@ end
 local function spawnPedestal(item, shopItemId, fixed, guard)
     local room = Game():GetRoom()
     local position = room:GetCenterPos() + Vector(110, 0)
-    local entity
-    if guard then
-        entity = Game():Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, position, Vector.Zero, nil, item,
-            seedFor(guard))
-    else
-        entity = Isaac.Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, item, position, Vector.Zero, nil)
-    end
+    local entity = Game():Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, position, Vector.Zero, nil,
+        item, seedFor(guard))
     local pickup = entity:ToPickup()
     pickup.ShopItemId = shopItemId
     if fixed then
@@ -189,7 +195,7 @@ C.PLUNDER = { stage = function(plan, id, n)
 end }
 
 -- A 15-coin item with 5 coins: the 5 are paid and Greed comes out at five times
--- the damage per coin short (10 short: 50 times), the doors shut and the item is
+-- the damage per coin short (10 short: 30 times), the doors shut and the item is
 -- locked; a coin the player drops meanwhile stays; killing Greed hands the
 -- item over and nothing else appears.
 S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
@@ -201,8 +207,9 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
         return ctx.price == 15 and player:GetNumCoins() == 5, string.format("price %d coins %d", ctx.price,
             player:GetNumCoins())
     end)
-    plan.check("its description names Greed at 50 times the damage", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.greed", P().formatHealth(ctx.damage * 50), "50")
+    plan.check("its description names Greed at 30 times the damage", function(player, ctx)
+        local times = 10 * GREED_PER_COIN
+        local want = ConchBlessing.Locale.text("ui.plunder.greed", P().formatHealth(ctx.damage * times), tostring(times))
         local got = P().eidLine(ctx.target, player)
         return got == want, tostring(got)
     end)
@@ -221,19 +228,17 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
     end)
     plan.act(function(player) player.Position = park() end)
     plan.wait(12)
-    plan.check("it lands with its own collision; the item is dimmed, locked and chained to it", function(_, ctx)
+    plan.check("it lands with its own collision; the item is dimmed and locked, with no chain", function(_, ctx)
         local g = enemies(GREED, true)[1]
         local look = P()._test.look()
-        local chains = 0
-        for _ in pairs(look.chains) do chains = chains + 1 end
         local sprite = P()._test.marks()
         local ok = g and g.EntityCollisionClass ~= 0 and g.Position:Distance(ctx.target.Position) > 60
-            and ctx.target.Color.R < ctx.color0 and look.lock ~= nil and chains == 1 and sprite and sprite:IsLoaded()
-        return ok, string.format("Greed %.1f from the item, collision %s, item red %.2f (was %.2f), lock %s, chains %d, marks %s",
+            and ctx.target.Color.R < ctx.color0 and look.lock ~= nil and look.chains == nil and sprite and sprite:IsLoaded()
+        return ok, string.format("Greed %.1f from the item, collision %s, item red %.2f (was %.2f), lock %s, marks %s",
             g and g.Position:Distance(ctx.target.Position) or -1, g and tostring(g.EntityCollisionClass) or "-",
-            ctx.target.Color.R, ctx.color0, tostring(look.lock ~= nil), chains, tostring(sprite and sprite:IsLoaded()))
+            ctx.target.Color.R, ctx.color0, tostring(look.lock ~= nil), tostring(sprite and sprite:IsLoaded()))
     end)
-    plan.check("every coin is paid, one Greed at 50 times the damage, the item still there and the doors shut",
+    plan.check("every coin is paid, one Greed at 30 times the damage, the item still there and the doors shut",
         function(player, ctx)
             local greeds = enemies(GREED, true)
             local want = ctx.damage * 10 * GREED_PER_COIN
@@ -260,21 +265,21 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
         return ctx.ownCoin and ctx.ownCoin:Exists(), "coin " .. tostring(ctx.ownCoin and ctx.ownCoin:Exists())
     end)
     win(plan, "Greed killed", GREED)
-    plan.check("the lock and the chain are gone", function()
+    plan.check("the lock is gone", function()
         local look = P()._test.look()
-        return look.lock == nil and next(look.chains) == nil and next(look.leaps) == nil and look.item == nil,
+        return look.lock == nil and next(look.leaps) == nil and look.item == nil,
             string.format("lock %s", tostring(look.lock ~= nil))
     end)
 end)
 
--- A 30-coin item with none: Greed at 150 times the damage.
+-- A 30-coin item with none: Greed at 90 times the damage.
 S.add("PLUNDER", "greed_scale", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         player:AddCoins(-player:GetNumCoins())
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1, 30)
     end)
     touch(plan, "30-coin item with 0 coins")
-    plan.check("Greed comes out at 150 times the damage", function(_, ctx)
+    plan.check("Greed comes out at 90 times the damage", function(_, ctx)
         local greeds = enemies(GREED, true)
         local want = ctx.damage * 30 * GREED_PER_COIN
         return #greeds == 1 and healthOk(greeds[1], want), string.format("%d Greed, health %.1f (want %.1f)", #greeds,
@@ -464,20 +469,47 @@ S.add("PLUNDER", "greed_patterns", { conditions = true }, function(plan, id)
     end)
 end)
 
+-- One deal in ten that would start a fight is simply taken (user requests
+-- 2026-12-03), decided by its seed and shown nowhere: its description still
+-- names Greed, and a touch takes it with every coin kept and no fight.
+S.add("PLUNDER", "free", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        player:AddCoins(5 - player:GetNumCoins())
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1, nil, "free")
+    end)
+    plan.check("its description still names Greed", function(player, ctx)
+        local times = 10 * GREED_PER_COIN
+        local want = ConchBlessing.Locale.text("ui.plunder.greed", P().formatHealth(ctx.damage * times), tostring(times))
+        local got = P().eidLine(ctx.target, player)
+        return got == want, tostring(got)
+    end)
+    touch(plan, "15-coin item with 5 coins, a free seed")
+    plan.waitUntil(function(player, ctx)
+        return player:GetCollectibleNum(ctx.item) > ctx.held0 and not (player.QueuedItem and player.QueuedItem.Item),
+            string.format("held %d", player:GetCollectibleNum(ctx.item))
+    end, 120, "the item is taken")
+    plan.check("taken at once: every coin kept, no fight, no Greed", function(player, ctx)
+        return player:GetNumCoins() == ctx.coins0 and P()._test.fight() == nil and #enemies(GREED) == 0,
+            string.format("coins %d -> %d, fight %s, %d Greed", ctx.coins0, player:GetNumCoins(),
+                tostring(P()._test.fight() ~= nil), #enemies(GREED))
+    end)
+end)
+
 -- A one-heart deal with one heart container and nothing else would kill: not
--- paid, one Fallen at 50 times the damage.
+-- paid, one Fallen at 33 times the damage.
 S.add("PLUNDER", "fallen_one", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         setHealth(player, 2, 2, 0)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2, nil, "fallen")
     end)
-    plan.check("a one-heart deal, and its description names one Fallen at 50 times", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "1", P().formatHealth(ctx.damage * 50), "50")
+    plan.check("a one-heart deal, and its description names one Fallen at 33 times", function(player, ctx)
+        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "1", P().formatHealth(ctx.damage * FALLEN_TIMES),
+            tostring(FALLEN_TIMES))
         return ctx.price == PickupPrice.PRICE_ONE_HEART and P().eidLine(ctx.target, player) == want,
             string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
     end)
     touch(plan, "1-heart deal with 1 container")
-    plan.check("one Fallen at 50 times the damage, no health paid", function(player, ctx)
+    plan.check("one Fallen at 33 times the damage, no health paid", function(player, ctx)
         local fallen = enemies(FALLEN, true)
         local want = ctx.damage * FALLEN_TIMES
         return #fallen == 1 and healthOk(fallen[1], want) and player:GetMaxHearts() == ctx.max0
@@ -491,6 +523,31 @@ S.add("PLUNDER", "fallen_one", { conditions = true }, function(plan, id)
     end)
 end)
 
+-- The fight's Fallen never splits (user request 2026-12-03: his split crashed
+-- the game): at under half health he stays one, nothing crashes and the fight
+-- goes on until he is killed.
+S.add("PLUNDER", "no_split", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 2, 2, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2, nil, "fallen")
+    end)
+    touch(plan, "1-heart deal with 1 container")
+    plan.wait(30)
+    plan.act(function(_, ctx)
+        local f = enemies(FALLEN, true)[1]
+        ctx.splits0 = P()._test.evidence.splits
+        if f then f.HitPoints = f.MaxHitPoints * 0.3 end
+    end)
+    plan.wait(120)
+    plan.check("under half health he stays one Fallen and the fight goes on", function(_, ctx)
+        local n = #enemies(FALLEN)
+        return n == 1 and P()._test.fight() ~= nil,
+            string.format("%d Fallen, fight %s, split turned back %d times", n, tostring(P()._test.fight() ~= nil),
+                P()._test.evidence.splits - ctx.splits0)
+    end)
+    win(plan, "the Fallen killed", FALLEN)
+end)
+
 -- A two-heart deal with two containers would kill: two Fallen.
 S.add("PLUNDER", "fallen_two", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
@@ -498,7 +555,7 @@ S.add("PLUNDER", "fallen_two", { conditions = true }, function(plan, id)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "fallen")
     end)
     touch(plan, "2-heart deal with 2 containers")
-    plan.check("two Fallen, each at 50 times the damage", function(_, ctx)
+    plan.check("two Fallen, each at 33 times the damage", function(_, ctx)
         local fallen = enemies(FALLEN, true)
         local want = ctx.damage * FALLEN_TIMES
         return #fallen == 2 and healthOk(fallen[1], want) and healthOk(fallen[2], want),
@@ -539,13 +596,14 @@ S.add("PLUNDER", "fallen_short", { conditions = true }, function(plan, id)
         setHealth(player, 6, 6, 0)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "fallen")
     end)
-    plan.check("a two-heart deal, and its description names two Fallen at 50 times", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "2", P().formatHealth(ctx.damage * 50), "50")
+    plan.check("a two-heart deal, and its description names two Fallen at 33 times", function(player, ctx)
+        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "2", P().formatHealth(ctx.damage * FALLEN_TIMES),
+            tostring(FALLEN_TIMES))
         return ctx.price == PickupPrice.PRICE_TWO_HEARTS and P().eidLine(ctx.target, player) == want,
             string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
     end)
     touch(plan, "2-heart deal with 3 containers")
-    plan.check("two Fallen, each at 50 times the damage", function(_, ctx)
+    plan.check("two Fallen, each at 33 times the damage", function(_, ctx)
         local fallen = enemies(FALLEN, true)
         local want = ctx.damage * FALLEN_TIMES
         return #fallen == 2 and healthOk(fallen[1], want) and healthOk(fallen[2], want),
@@ -579,15 +637,16 @@ S.add("PLUNDER", "deal_even", { conditions = true }, function(plan, id)
 end)
 
 -- Half the deals taken by force bring Satan: his body alone, standing up at once with
--- a hundred times the damage for a two-heart deal, sending no Fallen, leeches or
+-- 66 times the damage for a two-heart deal, sending no Fallen, leeches or
 -- legs, and handing the item over when he dies.
 S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         setHealth(player, 4, 4, 0)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "satan")
     end)
-    plan.check("a deadly two-heart deal, and its description names Satan at 100 times", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.satan", P().formatHealth(ctx.damage * 100), "100")
+    plan.check("a deadly two-heart deal, and its description names Satan at 66 times", function(player, ctx)
+        local times = 2 * FALLEN_TIMES
+        local want = ConchBlessing.Locale.text("ui.plunder.satan", P().formatHealth(ctx.damage * times), tostring(times))
         return ctx.price == PickupPrice.PRICE_TWO_HEARTS and P().eidLine(ctx.target, player) == want,
             string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
     end)
@@ -607,15 +666,22 @@ S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
             s and string.format("%s, health %.1f", s:GetSprite():GetAnimation(), s.MaxHitPoints) or "no Satan"
     end, 150, "Satan stands up")
     plan.wait(2)
-    plan.check("he stays where he landed, away from the item (user request 2026-12-02)", function(_, ctx)
+    plan.check("he does not jump back to the item and no invisible wall is left (2026-12-02, 2026-12-03)",
+        function(_, ctx)
         local s = enemies(SATAN, true)[1]
         local item = ctx.target and ctx.target:Exists() and ctx.target.Position or ctx.pedestalAt
         local moved = s and ctx.landed and s.Position:Distance(ctx.landed) or -1
         local fromItem = s and item and s.Position:Distance(item) or -1
-        return s ~= nil and ctx.landed ~= nil and moved < 2 and fromItem > 60,
-            string.format("moved %.1f since landing, %.1f from the item", moved, fromItem)
+        local room = Game():GetRoom()
+        local walls = {}
+        for i = 0, room:GetGridSize() - 1 do
+            if room:GetGridPath(i) >= 2000 and not room:GetGridEntity(i) then walls[#walls + 1] = tostring(i) end
+        end
+        return s ~= nil and ctx.landed ~= nil and moved < 10 and fromItem > 60 and #walls == 0,
+            string.format("moved %.1f since landing, %.1f from the item, %d invisible walls %s", moved, fromItem,
+                #walls, table.concat(walls, " "))
     end)
-    plan.check("he stands up at 100 times the damage, alone", function(_, ctx)
+    plan.check("he stands up at 66 times the damage, alone", function(_, ctx)
         local s = enemies(SATAN, true)[1]
         local want = ctx.damage * FALLEN_TIMES * 2
         return s and healthOk(s, want) and #enemies(FALLEN) == 0 and #enemies(LEECH) == 0,
@@ -636,6 +702,327 @@ S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
         return player:GetMaxHearts() == ctx.max0 and player:GetHearts() == ctx.red0,
             string.format("containers %d red %d", player:GetMaxHearts(), player:GetHearts())
     end)
+end)
+
+-- Plunder's Fallen and Satan fight with Brimstone (user design 2026-12-03):
+-- each pattern forced in turn fires exactly its beams, each told first by a
+-- line on the screen and a sound; nothing else is summoned and the Fallen never
+-- splits. Their health is raised first, and the bench holds them to forced
+-- patterns.
+local function DV() return P().devils end
+local function dev() return DV().evidence end
+local function guardRun(ptr)
+    local e = ptr and ptr.Ref
+    return e and DV()._test.runs()[GetPtrHash(e)]
+end
+local function idleRun(run) return run ~= nil and run.pattern == nil and run.linkTo == nil and run.waitFor == nil end
+local function beamsOf(name) return dev().byPattern[name] or 0 end
+local function startedOf(name) return dev().started[name] or 0 end
+
+-- Force `name` on the guard in ctx[key] and wait for it to end; check its beams.
+local function forced(plan, key, name, want, label)
+    plan.act(function(_, ctx)
+        ctx.b0, ctx.s0, ctx.t0, ctx.snd0 = beamsOf(name), startedOf(name), dev().tells, dev().sounds
+        DV()._test.force(ctx[key].Ref:ToNPC(), name)
+    end)
+    plan.waitUntil(function(_, ctx)
+        local run = guardRun(ctx[key])
+        return startedOf(name) > ctx.s0 and idleRun(run), string.format("%s running", name)
+    end, 600, (label or name) .. " runs and ends")
+    plan.check((label or name) .. ": " .. want .. " beams, told first, with sound", function(_, ctx)
+        local fired = beamsOf(name) - ctx.b0
+        local others = 0
+        for _, e in ipairs(Isaac.GetRoomEntities()) do
+            if e:IsActiveEnemy(false) and e.Type ~= FALLEN and e.Type ~= SATAN then others = others + 1 end
+        end
+        return fired == want and dev().tells > ctx.t0 and dev().sounds > ctx.snd0 and others == 0,
+            string.format("%d beams (want %d), %d lines, %d sounds, %d other enemies", fired, want,
+                dev().tells - ctx.t0, dev().sounds - ctx.snd0, others)
+    end)
+end
+
+-- Scissors (the user's corrections of 2026-12-03): the engine's own beams are
+-- read when they should be closed, so 1 has to stop one Isaac above 2 and 4
+-- one below 3 in game, each turned the right way (a speed against the angle's
+-- sign once sent half of them the wrong way, round and round); then they open
+-- again.
+local function scissorsClose(plan, label)
+    plan.act(function(_, ctx)
+        ctx.b0, ctx.s0, ctx.firedAt, ctx.closedAt = beamsOf("scissors"), startedOf("scissors"), nil, nil
+        local audio = DV().data.satan.megaBlast
+        ctx.blastStart = Isaac.GetSoundIdByName(audio.start)
+        ctx.blastLoop = Isaac.GetSoundIdByName(audio.loop)
+        ctx.blastEnd = Isaac.GetSoundIdByName(audio.finish)
+        DV()._test.force(ctx.satan.Ref:ToNPC(), "scissors")
+    end)
+    plan.waitUntil(function(_, ctx)
+        if beamsOf("scissors") >= ctx.b0 + 8 then ctx.firedAt = ctx.firedAt or Game():GetFrameCount() end
+        return ctx.firedAt ~= nil and Game():GetFrameCount() > ctx.firedAt, "telling"
+    end, 200, label .. " fires")
+    plan.check(label .. ": both Mega Blast firing sounds start", function(_, ctx)
+        if Sound.volume(1) == 0 then return nil, "Sound Effects is muted" end
+        if ctx.blastStart <= 0 or ctx.blastLoop <= 0 or ctx.blastEnd <= 0 then
+            return false, "Mega Blast sounds are unregistered. Restart the game to load sounds.xml"
+        end
+        local sfx = SFXManager()
+        local start, loop = sfx:IsPlaying(ctx.blastStart), sfx:IsPlaying(ctx.blastLoop)
+        return start and loop, string.format("start %s, loop %s", tostring(start), tostring(loop))
+    end)
+    plan.waitUntil(function(_, ctx)
+        local run = guardRun(ctx.satan)
+        local p = DV().data.satan.scissors
+        local close = DV()._test.scissorsLegs(run and run.rage)[1].span
+        return Game():GetFrameCount() - ctx.firedAt >= close + 3, "closing"
+    end, 300, label .. " closes")
+    plan.check(label .. ": Mega Blast's loop is still playing as the beams close", function(_, ctx)
+        if Sound.volume(1) == 0 then return nil, "Sound Effects is muted" end
+        if ctx.blastLoop <= 0 then return false, "loop is unregistered" end
+        return SFXManager():IsPlaying(ctx.blastLoop), (Game():GetFrameCount() - ctx.firedAt) .. " updates after firing"
+    end)
+    plan.check(label .. ": he flew to the middle of the room (user requests 2026-12-03)", function(_, ctx)
+        local d = ctx.satan.Ref.Position:Distance(Game():GetRoom():GetCenterPos())
+        return d < 12, string.format("%.0f from the middle", d)
+    end)
+    plan.check(label .. ": in game 1 and 4 stop one Isaac short of 2 and 3", function(_, ctx)
+        local p = DV().data.satan.scissors
+        local seen, ok = {}, true
+        for _, st in ipairs(DV()._test.beams()) do
+            local laser = st.ptr and st.ptr.Ref
+            laser = laser and laser:Exists() and laser:ToLaser()
+            if laser and st.turns and st.turns[1] then
+                local want = st.start + st.turns[1].delta
+                local off = DV()._test.turn(laser.AngleDegrees, want)
+                -- it must have closed to `gap` beyond a still beam
+                local line = math.abs(DV()._test.turn(want, 0)) < 90 and 0 or 180
+                local fromLine = math.abs(DV()._test.turn(line, want))
+                ok = ok and math.abs(off) < 2 and math.abs(fromLine - p.still - p.gap) < 0.5
+                seen[#seen + 1] = string.format("%.1f->%.1f", st.start % 360, laser.AngleDegrees % 360)
+            end
+        end
+        return ok and #seen == 4, string.format("%d moving beams: %s", #seen, table.concat(seen, " "))
+    end)
+    plan.waitUntil(function(_, ctx)
+        if not idleRun(guardRun(ctx.satan)) then return false, "scissors running" end
+        for _, laser in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
+            if laser:Exists() and laser.SpawnerType == SATAN then return false, "scissors beams still present" end
+        end
+        return true
+    end, 600, label .. " ends")
+    plan.check(label .. ": the loop gives way to Mega Blast's ending sound", function(_, ctx)
+        if Sound.volume(1) == 0 then return nil, "Sound Effects is muted" end
+        if ctx.blastLoop <= 0 or ctx.blastEnd <= 0 then return false, "Mega Blast sounds are unregistered" end
+        local sfx = SFXManager()
+        local loop, ending = sfx:IsPlaying(ctx.blastLoop), sfx:IsPlaying(ctx.blastEnd)
+        return not loop and ending, string.format("loop %s, end %s", tostring(loop), tostring(ending))
+    end)
+    plan.check(label .. ": 8 beams and, as they close, two straight up and down (user requests 2026-12-03)",
+        function(_, ctx)
+        local fired = beamsOf("scissors") - ctx.b0
+        return fired == 10, fired .. " beams (want 10)"
+    end)
+end
+
+S.add("PLUNDER", "fallen_patterns", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 2, 2, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2, nil, "fallen")
+    end)
+    touch(plan, "1-heart deal with 1 container")
+    plan.wait(20)
+    plan.act(function(_, ctx)
+        local f = enemies(FALLEN, true)[1]
+        ctx.fallen = f and EntityPtr(f)
+        if f then
+            f.MaxHitPoints, f.HitPoints = 10000, 10000
+            DV()._test.hold(f:ToNPC(), true)
+        end
+    end)
+    plan.require("the fight's Fallen is there", function(_, ctx)
+        return (ctx.fallen and ctx.fallen.Ref) and true or nil, "no Fallen"
+    end)
+    plan.waitUntil(function(_, ctx) return idleRun(guardRun(ctx.fallen)), "busy" end, 300, "he is idle")
+    forced(plan, "fallen", "fan", 3)
+    forced(plan, "fallen", "cross", 4)
+    forced(plan, "fallen", "charge", 4)
+    forced(plan, "fallen", "dash", 1)
+    plan.act(function(_, ctx) ctx.fallen.Ref.HitPoints = 4000 end)
+    plan.waitUntil(function(_, ctx)
+        local run = guardRun(ctx.fallen)
+        return run ~= nil and run.rage == true, "no rage"
+    end, 30, "he rages under half health")
+    forced(plan, "fallen", "double_aim", 2)
+    forced(plan, "fallen", "dive", 4)
+    forced(plan, "fallen", "cross_combo", 12)
+    plan.check("still one Fallen: he never split", function()
+        local n = #enemies(FALLEN)
+        return n == 1, n .. " Fallen"
+    end)
+    win(plan, "the Fallen killed", FALLEN)
+    plan.check("his lines and beams went with him", function()
+        return #DV()._test.tells() == 0 and #DV()._test.beams() == 0,
+            string.format("%d lines, %d steered beams", #DV()._test.tells(), #DV()._test.beams())
+    end)
+end)
+
+-- Two Fallen (user request 2026-12-03): a cross fired together, + by one and x
+-- by the other; a fan fired by one and then the other, the second starting only
+-- after the first is done; in a rage, the pincer from the two top corners.
+S.add("PLUNDER", "fallen_duo", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 4, 4, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "fallen")
+    end)
+    touch(plan, "2-heart deal with 2 containers")
+    plan.wait(20)
+    plan.act(function(_, ctx)
+        local list = DV()._test.bound().fallens()
+        ctx.lead, ctx.partner = list[1] and EntityPtr(list[1]), list[2] and EntityPtr(list[2])
+        for _, f in ipairs(list) do
+            f.MaxHitPoints, f.HitPoints = 10000, 10000
+            DV()._test.hold(f, true)
+        end
+    end)
+    plan.require("two Fallen", function(_, ctx)
+        return (ctx.lead and ctx.partner and ctx.lead.Ref and ctx.partner.Ref) and true or nil, "not two"
+    end)
+    plan.waitUntil(function(_, ctx)
+        return idleRun(guardRun(ctx.lead)) and idleRun(guardRun(ctx.partner)), "busy"
+    end, 300, "both idle")
+    plan.act(function(_, ctx)
+        ctx.b0, ctx.s0 = beamsOf("cross"), startedOf("cross")
+        DV()._test.force(ctx.lead.Ref:ToNPC(), "cross")
+    end)
+    plan.waitUntil(function(_, ctx)
+        return startedOf("cross") >= ctx.s0 + 2 and idleRun(guardRun(ctx.lead)) and idleRun(guardRun(ctx.partner)),
+            "crossing"
+    end, 300, "the joint cross ends")
+    plan.check("a joint cross: eight beams, + by one and x by the other", function(_, ctx)
+        local fired = beamsOf("cross") - ctx.b0
+        return fired == 8, fired .. " beams"
+    end)
+    plan.act(function(_, ctx)
+        ctx.b0, ctx.s0 = beamsOf("fan"), startedOf("fan")
+        ctx.leadDone, ctx.partnerStart = nil, nil
+        DV()._test.force(ctx.lead.Ref:ToNPC(), "fan")
+    end)
+    plan.waitUntil(function(_, ctx)
+        local lr, pr = guardRun(ctx.lead), guardRun(ctx.partner)
+        local frame = Game():GetFrameCount()
+        if not ctx.leadDone and startedOf("fan") > ctx.s0 and lr and lr.pattern == nil and lr.last == "fan" then
+            ctx.leadDone = frame
+        end
+        if not ctx.partnerStart and pr and pr.pattern == "fan" then ctx.partnerStart = frame end
+        return startedOf("fan") >= ctx.s0 + 2 and idleRun(lr) and idleRun(pr), "fanning"
+    end, 600, "both fans end")
+    plan.check("the second fan starts only after the first is done", function(_, ctx)
+        local gap = (ctx.partnerStart or 0) - (ctx.leadDone or 0)
+        return beamsOf("fan") - ctx.b0 == 6 and ctx.leadDone ~= nil and gap >= DV().data.fallen.partnerGap,
+            string.format("%d beams, the second started %d updates after the first was done",
+                beamsOf("fan") - ctx.b0, gap)
+    end)
+    plan.act(function(_, ctx)
+        ctx.lead.Ref.HitPoints, ctx.partner.Ref.HitPoints = 4000, 4000
+        ctx.b0, ctx.s0 = beamsOf("pincer"), startedOf("pincer")
+    end)
+    plan.wait(3)
+    plan.act(function(_, ctx) DV()._test.force(ctx.lead.Ref:ToNPC(), "pincer") end)
+    plan.waitUntil(function(_, ctx)
+        return startedOf("pincer") >= ctx.s0 + 2 and idleRun(guardRun(ctx.lead)) and idleRun(guardRun(ctx.partner)),
+            "pincer"
+    end, 400, "the pincer ends")
+    plan.check("a raging pincer: one beam from each top corner", function(_, ctx)
+        return beamsOf("pincer") - ctx.b0 == 2, (beamsOf("pincer") - ctx.b0) .. " beams"
+    end)
+    plan.check("both pincer beams were aimed through the player (user request 2026-12-03)", function(_, ctx)
+        local offs, ok = {}, true
+        for _, ptr in ipairs({ ctx.lead, ctx.partner }) do
+            local run = guardRun(ptr)
+            local a = run and run.aimed
+            if not a then
+                ok = false
+                offs[#offs + 1] = "none"
+            else
+                local d = Vector.FromAngle(a.angle)
+                local q = a.at - a.from
+                local off = math.abs(q.X * d.Y - q.Y * d.X)
+                ok = ok and off < 20
+                offs[#offs + 1] = string.format("%.1f", off)
+            end
+        end
+        return ok, "the player stood " .. table.concat(offs, " and ") .. " off the two lines"
+    end)
+    plan.check("still two Fallen", function() return #enemies(FALLEN) == 2, #enemies(FALLEN) .. " Fallen" end)
+    win(plan, "both Fallen killed", FALLEN)
+end)
+
+-- Satan (user design 2026-12-03): his statue and standing up stay the engine's,
+-- then rain, scissors, slam and spin (the cage and the box were dropped). Between
+-- patterns he walks at the player.
+S.add("PLUNDER", "satan_patterns", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 4, 4, 0)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "satan")
+    end)
+    touch(plan, "2-heart deal with 2 containers, a Satan seed")
+    plan.act(function(_, ctx)
+        local s = enemies(SATAN, true)[1]
+        ctx.satan = s and EntityPtr(s)
+        if s then DV()._test.hold(s:ToNPC(), true) end
+    end)
+    plan.waitUntil(function(_, ctx)
+        local run = guardRun(ctx.satan)
+        return run ~= nil and run.awake == true, "statue"
+    end, 300, "Satan stands up and is ours")
+    plan.act(function(_, ctx)
+        ctx.satan.Ref.MaxHitPoints, ctx.satan.Ref.HitPoints = 10000, 10000
+    end)
+    plan.wait(150)
+    plan.check("between patterns he stands at the top middle of the room (user request 2026-12-03)", function(_, ctx)
+        local room = Game():GetRoom()
+        local home = Vector(room:GetCenterPos().X, room:GetTopLeftPos().Y + DV().data.satan.home.top)
+        local d = ctx.satan.Ref.Position:Distance(home)
+        return d < 12, string.format("%.0f from the top middle", d)
+    end)
+    forced(plan, "satan", "rain", 8)
+    scissorsClose(plan, "scissors")
+    forced(plan, "satan", "slam", 6)
+    forced(plan, "satan", "spin", 6)
+    plan.act(function(_, ctx)
+        ctx.started0, ctx.links0 = startedOf("slam_scissors"), dev().links
+        DV()._test.force(ctx.satan.Ref:ToNPC(), "slam_scissors")
+    end)
+    plan.waitUntil(function(_, ctx)
+        return startedOf("slam_scissors") > ctx.started0 and idleRun(guardRun(ctx.satan)), "combo"
+    end, 900, "slam then scissors")
+    plan.check("a combo: slam then scissors with one pause", function(_, ctx)
+        return dev().links - ctx.links0 == 1, (dev().links - ctx.links0) .. " pauses"
+    end)
+    plan.act(function(_, ctx) ctx.satan.Ref.HitPoints = 4000 end)
+    plan.waitUntil(function(_, ctx)
+        local run = guardRun(ctx.satan)
+        return run ~= nil and run.rage == true, "no rage"
+    end, 30, "he rages under half health")
+    plan.wait(4)
+    plan.check("in a rage his body stays drawn: his walk, no Flap (2026-12-03)", function(_, ctx)
+        local sprite = ctx.satan.Ref:GetSprite()
+        local anim, overlay = sprite:GetAnimation(), sprite:GetOverlayAnimation()
+        return anim == "Walk" and overlay ~= "Flap", anim .. " + " .. tostring(overlay)
+    end)
+    scissorsClose(plan, "raging scissors")
+    forced(plan, "satan", "slam", 18, "raging slam")
+    plan.check("raging walls come from all four sides in turn (user requests 2026-12-03)", function(_, ctx)
+        local run = guardRun(ctx.satan)
+        local seen = {}
+        for i, w in ipairs(run and run.walls or {}) do seen[i] = w.side end
+        local got = table.concat(seen, " ")
+        return got == "top left bottom top right bottom top left bottom", got
+    end)
+    forced(plan, "satan", "spin", 6, "raging spin")
+    plan.check("no Fallen, leech or legs came", function()
+        return #enemies(FALLEN) == 0 and #enemies(LEECH) == 0, string.format("%d Fallen, %d leeches",
+            #enemies(FALLEN), #enemies(LEECH))
+    end)
+    win(plan, "Satan killed", SATAN)
 end)
 
 -- A heart deal the player can pay and live is paid as usual.

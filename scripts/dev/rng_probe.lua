@@ -513,18 +513,24 @@ end
 -- --------------------------------------------------------------- plunder
 -- The shipped Satan roll over engine seeds (rng_report.py section 19).
 function probe.plunder(samples)
-    header("Plunder (a deadly heart deal brings Satan instead of the Fallen)")
+    header("Plunder (Satan instead of the Fallen; a deal taken for free instead of a fight)")
     local module = ConchBlessing.plunder
     if not module or not module.satanRoll then out("SKIPPED (module not loaded)") return end
     local rng = RNG()
     local seed = Random()
     if seed == 0 then seed = 1 end
     rng:SetSeed(seed, 35)
-    local hits = 0
+    local hits, free = 0, 0
     for _ = 1, samples do
-        if module.satanRoll(rng:Next()) < module.data.satanChance then hits = hits + 1 end
+        local seed = rng:Next()
+        if module.satanRoll(seed) < module.data.satanChance then hits = hits + 1 end
+        if module.freeRoll and module.freeRoll(seed) < module.data.freeChance then free = free + 1 end
     end
     out(string.format("  Satan: configured=%6.2f%%  measured=%7.3f%%", module.data.satanChance * 100, hits / samples * 100))
+    if module.freeRoll then
+        out(string.format("  taken for free: configured=%6.2f%%  measured=%7.3f%%", module.data.freeChance * 100,
+            free / samples * 100))
+    end
 end
 
 -- --------------------------------------------------------------- patch notes

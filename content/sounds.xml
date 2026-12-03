@@ -35,4 +35,19 @@
 		<sample weight="1" path="conch_dragon_twister_1.wav" />
 		<sample weight="1" path="conch_dragon_twister_2.wav" />
 	</sound>
+	<!-- Separate sound IDs for the game's Mega Blast samples. The paths are
+	     written in lower case on purpose: the same file under vanilla's exact
+	     path ("V2/Blood Laser Long Loop.wav") is the sample the engine keeps
+	     silent outside its own Mega Blast, and a sound naming that path played
+	     only a click (recorded from the speakers 2026-12-03); the lower-case
+	     path loads its own copy, which plays and loops in full. -->
+	<sound name="Conch Plunder Mega Blast Start">
+		<sample weight="1" path="v2/blood laser long start.wav" />
+	</sound>
+	<sound name="Conch Plunder Mega Blast Loop">
+		<sample weight="1" path="v2/blood laser long loop.wav" />
+	</sound>
+	<sound name="Conch Plunder Mega Blast End">
+		<sample weight="1" path="v2/blood laser long end.wav" />
+	</sound>
 </sounds>
