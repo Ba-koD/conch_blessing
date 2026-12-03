@@ -1,7 +1,7 @@
 """약탈 (Plunder) through its shipped Lua: the user's design (2026-12-02) is
 Steam Sale's negative answer. Shops stay as they are. A coin price the holder
-cannot pay takes every coin they have and brings Greed with health five times
-their damage per coin short; a heart deal that would kill them is not paid and brings
+cannot pay takes every coin they have and brings Greed with health the coins
+short times their DPS times the item's quality, at least 1 (2026-12-03); a heart deal that would kill them is not paid and brings
 the Fallen (one for at most one heart, two above), each with twenty times their
 damage in health; winning hands the pickup over at once, and nothing the fight's enemies
 spawn as a pickup ever appears. Covers the rules, the fight's start, lock, win
@@ -98,12 +98,16 @@ function Game() return {GetRoom=function() return room end, GetLevel=function() 
     GetNumPlayers=function() return #players end} end
 Isaac={Spawn=function(t,v,s,pos) local e={Type=t,Variant=v,Position=pos}; effects[#effects+1]=e; return e end,
     GetItemIdByName=function(n) return n=='Plunder' and PLUNDER or -1 end,
-    GetFreeNearPosition=function(p) return p end, GetPlayer=function(i) return players[i+1] end}
+    GetFreeNearPosition=function(p) return p end, GetPlayer=function(i) return players[i+1] end,
+    GetItemConfig=function() return {GetCollectible=function(_,id)
+        return qualities[id] and {Quality=qualities[id]} or nil end} end}
+-- item qualities: Sad Onion 1, Breakfast 0, Brimstone 4
+qualities={[1]=1,[25]=0,[118]=4}
 players={}
 touched={}
 function player(coins,max,red,soul,copies)
     local p={coins=coins or 0,max=max or 6,red=red or 6,soul=soul or 0,bone=0,copies=copies or 1,dead=false,
-        Position=Vector(100,280),Damage=3.5}
+        Position=Vector(100,280),Damage=3.5,MaxFireDelay=14}
     function p:ToPlayer() return self end
     function p:ForceCollide(other) touched[#touched+1]=other end
     function p:Exists() return true end
@@ -156,7 +160,7 @@ class PlunderTests(unittest.TestCase):
         ''')
         # 2026-12-02: a heart deal is taken by force when paying would leave less
         # health than the price: three hearts and a two-heart deal leave one.
-        self.assertEqual(result, 'greed:10:30 greed:30:90 buy buy greed:1:3 buy fallen:1:33 fallen:2:33 fallen:2:33 '
+        self.assertEqual(result, 'greed:10:10 greed:30:30 buy buy greed:1:1 buy fallen:1:33 fallen:2:33 fallen:2:33 '
                                  'fallen:2:33 fallen:1:33 fallen:1:33 fallen:2:33 buy buy buy buy fallen:2:33 fallen:2:33')
 
     def test_a_heart_deal_kills_when_hearts_are_missing_or_nothing_would_be_left(self):
@@ -215,7 +219,7 @@ class PlunderTests(unittest.TestCase):
 
     def test_a_coin_fight_pays_every_coin_shuts_the_doors_and_locks_the_pickup(self):
         result = self.run_lua('''
-            local p=player(5); p.Damage=4; local k=pickup(15); local other=pickup(3)
+            local p=player(5); p.Damage=4; local k=pickup(15,100,118); local other=pickup(3)
             local blocked=M.onPickupCollision(nil,k,p)
             local npc=spawned[1]
             local again=M.onPickupCollision(nil,k,p)
@@ -223,7 +227,8 @@ class PlunderTests(unittest.TestCase):
             return blocked, p.coins, #spawned, npc.Type, npc.MaxHitPoints, npc.HitPoints, room.clear, room.closed,
                 again, otherHit==nil, k.Price, npc.data.__ConchBlessingPlunder, (npc.flags or 0)&EntityFlag.FLAG_NO_REWARD~=0
         ''')
-        self.assertEqual(result, (True, 0, 1, 50, 120, 120, False, 4, True, True, 15, True, True))
+        # Brimstone (quality 4), 10 coins short, DPS 8 (tears 2 x damage 4): 320
+        self.assertEqual(result, (True, 0, 1, 50, 320, 320, False, 4, True, True, 15, True, True))
 
     def test_a_coin_price_that_can_be_paid_is_paid_as_usual(self):
         result = self.run_lua('''
@@ -367,7 +372,7 @@ class PlunderTests(unittest.TestCase):
         ''')
         rate = float(result[0])
         self.assertTrue(0.48 < rate < 0.52, rate)
-        self.assertEqual(result[1:], ('satan:1:33', 'satan:1:66', 'fallen:2:33', 'buy', 'greed:15:45', True))
+        self.assertEqual(result[1:], ('satan:1:33', 'satan:1:66', 'fallen:2:33', 'buy', 'greed:15:15', True))
 
     def test_the_fights_greed_is_not_hurt_by_his_own_bomb_coins(self):
         # Measured 2026-12-03: one bomb coin's blast took 40 off a Greed under
@@ -548,11 +553,30 @@ class PlunderTests(unittest.TestCase):
                     local k=pickup(-2); k.InitSeed=seed; return M.eidLine(k,player(0,4,4,0)) end)(),
                 M.eidLine(pickup(15),player(0,6,6,0,0)), M.eidLine(pickup(-1000),player(0))
         ''')
-        # The enemy's health for the reader's damage now (3.5), then the multiple
-        # (user request 2026-12-02).
-        self.assertEqual(result, ('ui.plunder.greed:105|30', 'ui.plunder.greed:315|90', None,
+        # The enemy's health for the reader's DPS (7) or damage (3.5) now, then
+        # how it was worked out (user requests 2026-12-02 and 2026-12-03).
+        self.assertEqual(result, ('ui.plunder.greed:70|7|1|10', 'ui.plunder.greed:210|7|1|30', None,
                                   'ui.plunder.fallen:2|115.5|33', 'ui.plunder.fallen:1|115.5|33', None,
                                   'ui.plunder.satan:231|66', None, None))
+
+    def test_greed_follows_the_coins_short_the_dps_and_the_quality(self):
+        # User decision 2026-12-03: "내 DPS(연사 X 공격력) X 아이템 퀄리티(최소 1)",
+        # keeping the coins short; the Fallen and Satan stay on the damage.
+        result = self.run_lua('''
+            local function hp(coins, sub, delay, damage)
+                spawned={}; M.reset()
+                local p=player(coins); p.MaxFireDelay=delay; p.Damage=damage
+                M.onPickupCollision(nil,pickup(15,100,sub),p)
+                return spawned[1] and spawned[1].MaxHitPoints
+            end
+            local fast=player(5); fast.MaxFireDelay=4
+            return hp(5,1,14,3.5), hp(5,118,14,3.5), hp(5,25,14,3.5), hp(0,118,14,3.5), hp(5,118,4,3.5),
+                hp(5,118,14,7), M.eidLine(pickup(15,100,118),fast), M.eidLine(pickup(15,100,25),player(5)),
+                M.eidLine(pickup(-2),player(0,4,4,0)), M.dpsOf(fast)
+        ''')
+        # quality 1, 4, 0 (counted as 1); 15 short; tears 6; damage 7
+        self.assertEqual(result, (70.0, 280.0, 70.0, 420.0, 840.0, 560.0, 'ui.plunder.greed:840|21|4|10',
+                                  'ui.plunder.greed:70|7|1|10', 'ui.plunder.fallen:2|115.5|33', 21.0))
 
     def test_one_deal_in_ten_is_taken_for_free_and_nothing_says_so(self):
         # User requests 2026-12-03: one fight in ten is skipped and the deal is
@@ -577,7 +601,7 @@ class PlunderTests(unittest.TestCase):
         rate = float(result[0])
         self.assertTrue(0.09 < rate < 0.11, rate)
         # its description names Greed as usual; touched, it is free at once
-        self.assertEqual(result[1], 'ui.plunder.greed:105|30')
+        self.assertEqual(result[1], 'ui.plunder.greed:70|7|1|10')
         self.assertEqual(result[2], 'nil,-1000,false,5,0,true')
         self.assertEqual(result[3:], (True, 0, 1))
 
@@ -675,13 +699,14 @@ class PlunderTests(unittest.TestCase):
             self.assertIn('REPENTOGON', entry, lang)  # the hand-over uses ForceCollide: recommended
             ui = re.search(r'        plunder = \{ greed = "([^"]*)", fallen = "([^"]*)", satan = "([^"]*)" \}', text)
             self.assertIsNotNone(ui, lang)
-            # health, multiple (and the Fallen's count first)
-            self.assertEqual(ui.group(1).count('%s'), 2, lang)
+            # Greed: health, DPS, quality, coins short; the others: health and
+            # multiple (and the Fallen's count first)
+            self.assertEqual(ui.group(1).count('%s'), 4, lang)
             self.assertEqual(ui.group(2).count('%s'), 3, lang)
             self.assertEqual(ui.group(3).count('%s'), 2, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
         self.assertIn('name = "약탈"', kr)
-        self.assertIn('"#특수 그리드 체력은 모자란 돈 1원마다 내 공격력의 3배입니다",', kr)
+        self.assertIn('"#특수 그리드 체력은 모자란 동전 x 내 DPS x 아이템 퀄리티(최소 1)입니다",', kr)
         # the guards are called special in every language (user request 2026-12-03)
         for lang, word in (('kr', '특수'), ('urimal', '특수'), ('en', 'Special')):
             text = (ROOT / f'scripts/locale/{lang}.lua').read_text(encoding='utf-8')

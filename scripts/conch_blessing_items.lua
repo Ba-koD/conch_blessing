@@ -1302,7 +1302,7 @@ ConchBlessing.ItemData = {
     PLUNDER = {
         -- 약탈 (user design 2026-12-02): Steam Sale's negative answer. Shops
         -- stay as they are. A coin price the holder cannot pay takes every coin
-        -- and brings Greed (health five times their damage per coin short); a heart
+        -- and brings Greed (health: coins short x their DPS x the item's quality); a heart
         -- deal that would leave them less health than its price is not paid and
         -- brings the Fallen (one for at most one heart, two above, each fifty
         -- times their damage) or, half the time, Satan alone. Winning hands the

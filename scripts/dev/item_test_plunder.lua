@@ -21,7 +21,24 @@ local C = {}
 local function P() return ConchBlessing.plunder end
 local GREED, FALLEN, SATAN = EntityType.ENTITY_GREED or 50, EntityType.ENTITY_FALLEN or 81, EntityType.ENTITY_SATAN or 84
 local LEECH = EntityType.ENTITY_LEECH or 55
-local GREED_PER_COIN, FALLEN_TIMES = 3, 33 -- 0.6 of 5; 33 a Fallen so a two-heart deal is 66 (2026-12-03)
+local FALLEN_TIMES = 33 -- 33 a Fallen so a two-heart deal is 66 (2026-12-03)
+
+-- Greed's health (user decision 2026-12-03): the coins short times the
+-- player's DPS (tears a second, 30 / (MaxFireDelay + 1), times damage) times
+-- the item's quality, at least 1.
+local function quality(item)
+    local config = Isaac.GetItemConfig():GetCollectible(item)
+    return math.max(1, config and config.Quality or 0)
+end
+
+local function greedWant(ctx, short)
+    return short * ctx.dps * quality(ctx.item)
+end
+
+local function greedLine(ctx, short)
+    return ConchBlessing.Locale.text("ui.plunder.greed", P().formatHealth(greedWant(ctx, short)),
+        P().formatHealth(ctx.dps), tostring(quality(ctx.item)), tostring(short))
+end
 
 local function give(player, id, copies)
     while player:GetCollectibleNum(id) < copies do player:AddCollectible(id, 0, false) end
@@ -123,6 +140,7 @@ local function setup(plan, id, fn)
     plan.act(function(player, ctx)
         ctx.price = ctx.target.Price
         ctx.damage = player.Damage
+        ctx.dps = 30 / (player.MaxFireDelay + 1) * player.Damage
         ctx.coins0, ctx.max0, ctx.red0, ctx.soul0 = player:GetNumCoins(), player:GetMaxHearts(), player:GetHearts(),
             player:GetSoulHearts()
         ctx.held0 = player:GetCollectibleNum(ctx.item)
@@ -207,9 +225,8 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
         return ctx.price == 15 and player:GetNumCoins() == 5, string.format("price %d coins %d", ctx.price,
             player:GetNumCoins())
     end)
-    plan.check("its description names Greed at 30 times the damage", function(player, ctx)
-        local times = 10 * GREED_PER_COIN
-        local want = ConchBlessing.Locale.text("ui.plunder.greed", P().formatHealth(ctx.damage * times), tostring(times))
+    plan.check("its description names Greed at 10 coins short x the DPS x the quality", function(player, ctx)
+        local want = greedLine(ctx, 10)
         local got = P().eidLine(ctx.target, player)
         return got == want, tostring(got)
     end)
@@ -238,15 +255,15 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
             g and g.Position:Distance(ctx.target.Position) or -1, g and tostring(g.EntityCollisionClass) or "-",
             ctx.target.Color.R, ctx.color0, tostring(look.lock ~= nil), tostring(sprite and sprite:IsLoaded()))
     end)
-    plan.check("every coin is paid, one Greed at 30 times the damage, the item still there and the doors shut",
+    plan.check("every coin is paid, one Greed at 10 x the DPS x the quality, the item still there and the doors shut",
         function(player, ctx)
             local greeds = enemies(GREED, true)
-            local want = ctx.damage * 10 * GREED_PER_COIN
+            local want = greedWant(ctx, 10)
             local ok = player:GetNumCoins() == 0 and #greeds == 1 and healthOk(greeds[1], want) and ctx.target:Exists()
                 and ctx.target.SubType == ctx.item and not Game():GetRoom():IsClear()
                 and player:GetCollectibleNum(ctx.item) == ctx.held0
-            return ok, string.format("coins %d, %d Greed, health %.1f (want %.1f = damage %.2f x 50), clear %s",
-                player:GetNumCoins(), #greeds, greeds[1] and greeds[1].MaxHitPoints or -1, want, ctx.damage,
+            return ok, string.format("coins %d, %d Greed, health %.1f (want %.1f = 10 x DPS %.2f x quality %d), clear %s",
+                player:GetNumCoins(), #greeds, greeds[1] and greeds[1].MaxHitPoints or -1, want, ctx.dps, quality(ctx.item),
                 tostring(Game():GetRoom():IsClear()))
         end)
     plan.act(function(player, ctx) player.Position = ctx.target.Position end)
@@ -272,20 +289,20 @@ S.add("PLUNDER", "greed", { conditions = true }, function(plan, id)
     end)
 end)
 
--- A 30-coin item with none: Greed at 90 times the damage.
+-- A 30-coin quality 4 item with none: Greed at 30 x the DPS x 4.
 S.add("PLUNDER", "greed_scale", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         player:AddCoins(-player:GetNumCoins())
-        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1, 30)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -1, 30)
     end)
     touch(plan, "30-coin item with 0 coins")
-    plan.check("Greed comes out at 90 times the damage", function(_, ctx)
+    plan.check("Greed comes out at 30 x the DPS x the quality", function(player, ctx)
         local greeds = enemies(GREED, true)
-        local want = ctx.damage * 30 * GREED_PER_COIN
+        local want = greedWant(ctx, 30)
         return #greeds == 1 and healthOk(greeds[1], want), string.format("%d Greed, health %.1f (want %.1f)", #greeds,
             greeds[1] and greeds[1].MaxHitPoints or -1, want)
     end)
-    win(plan, "Greed x150 killed", GREED)
+    win(plan, "the quality 4 Greed killed", GREED)
 end)
 
 -- A rotating pedestal (user report 2026-12-03: an item plundered from one was
@@ -527,8 +544,7 @@ S.add("PLUNDER", "free", { conditions = true }, function(plan, id)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1, nil, "free")
     end)
     plan.check("its description still names Greed", function(player, ctx)
-        local times = 10 * GREED_PER_COIN
-        local want = ConchBlessing.Locale.text("ui.plunder.greed", P().formatHealth(ctx.damage * times), tostring(times))
+        local want = greedLine(ctx, 10)
         local got = P().eidLine(ctx.target, player)
         return got == want, tostring(got)
     end)

@@ -5,11 +5,11 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- While the player holds it:
 --
 --   coins   a price they can pay is paid as usual; one they cannot pay takes
---           every coin they have and brings Greed, with health five times
---           their damage for every coin short (10 short: 50 times their
---           damage, 15 short: 75 times; it was twice until the user raised it
---           the same day), so coins keep their worth and saving them makes the
---           fight shorter (user decisions 2026-12-02);
+--           every coin they have and brings Greed, with health the coins
+--           short times their DPS (tears a second times damage) times the
+--           item's quality, at least 1 (user decision 2026-12-03; it was their
+--           damage a few times per coin short), so coins keep their worth and
+--           saving them makes the fight shorter (user decisions 2026-12-02);
 --   hearts  a deal that leaves them at least as much health as its price is
 --           paid as usual; one that would leave less (the hearts of its price
 --           are missing, paying kills, or what is left is less than the price:
@@ -90,10 +90,11 @@ local FREE = PickupPrice and PickupPrice.PRICE_FREE or -1000
 local DATA_KEY = "__ConchBlessingPlunder"
 
 M.data = {
-    -- the enemies' health in multiples of the player's damage: all lowered to
-    -- 0.6 of what they were (user request 2026-12-03, "체력이 너무 높아서 3배로",
-    -- "전부 같은비율"): Greed 5 -> 3 per coin short, each Fallen 50 -> 30
-    greedPerCoin = 3,    -- Greed's health: the player's damage this many times per coin short
+    -- Greed's health is the coins short times the player's DPS (tears a second
+    -- times damage) times the item's quality, at least 1 (user decision
+    -- 2026-12-03, "내 DPS(연사 X 공격력) X 아이템 퀄리티(최소 1)", keeping the
+    -- coins short; it was the player's damage three times per coin short)
+    greedQualityMin = 1,
     -- each Fallen's health: the player's damage this many times (Satan: this per
     -- Fallen), so a two-heart deal's guards have 66 times in all (user decision
     -- 2026-12-03, "체력 거래는 내 데미지 66배로", the whole deal; it was 30)
@@ -216,15 +217,18 @@ function M.freeRoll(seed) return roll(seed, M.data.freeSalt) end
 
 -- What touching a pickup of this price with these coins and this health
 -- starts, or nil when it is bought as usual (or has no price): { kind =
--- "greed", short, times }, { kind = "fallen", count, times } or { kind =
--- "satan", count = 1, times }, `times` being each enemy's health in multiples
--- of the player's damage; `seed` (the pickup's) picks Satan or the Fallen.
-function M.planFor(price, coins, health, seed)
+-- "greed", short, quality, times }, { kind = "fallen", count, times } or {
+-- kind = "satan", count = 1, times }, `times` being each enemy's health in
+-- multiples of the player's DPS for Greed and of their damage for the others
+-- (M.baseFor); `seed` (the pickup's) picks Satan or the Fallen, `quality` is
+-- the item's (a pickup that is no item counts as the least).
+function M.planFor(price, coins, health, seed, quality)
     price = tonumber(price) or 0
     if price > 0 then
         local short = price - math.max(0, tonumber(coins) or 0)
         if short <= 0 then return nil end
-        return { kind = "greed", short = short, times = short * M.data.greedPerCoin }
+        local q = math.max(M.data.greedQualityMin, math.floor(tonumber(quality) or 0))
+        return { kind = "greed", short = short, quality = q, times = short * q }
     end
     local count = M.HEART_PRICES[price]
     if not (count and M.tooDear(price, health)) then return nil end
@@ -245,12 +249,32 @@ function M.planForPickup(pickup, player)
     local price = pickup.Price
     if price == 0 or price == FREE then return nil end
     if pickup.Variant == PickupVariant.PICKUP_COLLECTIBLE and pickup.SubType == 0 then return nil end
-    return M.planFor(price, player:GetNumCoins(), healthOf(player), pickup.InitSeed)
+    return M.planFor(price, player:GetNumCoins(), healthOf(player), pickup.InitSeed, M.qualityOf(pickup))
 end
 
--- An enemy's health for a plan's multiple of this player's damage.
-function M.healthFor(times, damage)
-    return math.max(1, (tonumber(times) or 0) * math.max(0, tonumber(damage) or 0))
+-- An item pickup's quality (nil for any other pickup).
+function M.qualityOf(pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE or pickup.SubType <= 0 then return nil end
+    local ok, config = pcall(function() return Isaac.GetItemConfig():GetCollectible(pickup.SubType) end)
+    return ok and config and tonumber(config.Quality) or nil
+end
+
+-- The player's DPS: tears a second (30 / (MaxFireDelay + 1)) times damage.
+function M.dpsOf(player)
+    local delay = (tonumber(player.MaxFireDelay) or 10) + 1
+    if delay <= 0 then delay = 0.25 end
+    return 30 / delay * math.max(0, tonumber(player.Damage) or 0)
+end
+
+-- What a plan's `times` multiplies: the DPS for Greed, the damage otherwise.
+function M.baseFor(plan, player)
+    if plan.kind == "greed" then return M.dpsOf(player) end
+    return tonumber(player.Damage) or 0
+end
+
+-- An enemy's health for a plan's multiple of this player's DPS or damage.
+function M.healthFor(times, base)
+    return math.max(1, (tonumber(times) or 0) * math.max(0, tonumber(base) or 0))
 end
 
 -- ------------------------------------------------------------------ the fight
@@ -563,7 +587,7 @@ local function start(pickup, player, plan)
     local blocked = plan.kind == "satan" and blockedCells(room) or nil
     local frame = Game():GetFrameCount()
     local seed = math.max(1, pickup.InitSeed or 1)
-    local health = M.healthFor(plan.times, player.Damage)
+    local health = M.healthFor(plan.times, M.baseFor(plan, player))
     local from = pickup.Position
     local enemies, spawned = {}, {}
     local which = M.data[plan.kind]
@@ -949,8 +973,12 @@ function M.eidLine(pickup, player)
     if not plan then return nil end
     local Locale = ConchBlessing.Locale
     if not Locale then return nil end
-    local health = M.formatHealth(M.healthFor(plan.times, player.Damage))
-    if plan.kind == "greed" then return Locale.text("ui.plunder.greed", health, tostring(plan.times)) end
+    local health = M.formatHealth(M.healthFor(plan.times, M.baseFor(plan, player)))
+    if plan.kind == "greed" then
+        -- the DPS as a number alone (user request 2026-12-03, "내 DPS(수치)")
+        return Locale.text("ui.plunder.greed", health, M.formatHealth(M.dpsOf(player)), tostring(plan.quality),
+            tostring(plan.short))
+    end
     if plan.kind == "satan" then return Locale.text("ui.plunder.satan", health, tostring(plan.times)) end
     return Locale.text("ui.plunder.fallen", tostring(plan.count), health, tostring(plan.times))
 end
