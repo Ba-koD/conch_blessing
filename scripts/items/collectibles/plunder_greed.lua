@@ -21,8 +21,9 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   rain       marks at the player and ahead of them; a second later Ultra
 --              Greedier's own falling bomb coins (293.2, measured: what his
 --              Tantrum drops) land on them, three waves
---   rush       three dashes at the player, each re-aimed, leaving hovering
---              coins that split sideways a moment later
+--   rush       two dashes at the player (four in a rage; user request
+--              2026-12-03, "돌진패턴 기본 두번에 분노때는 4번"), each re-aimed,
+--              leaving hovering coins that split sideways a moment later
 --   combos     fixed chains of two of them (ring then boomerang, rush then
 --              spiral, rain then ring), a short pause with its own sound
 --              between the two
@@ -85,7 +86,7 @@ G.data = {
         rage = { coins = 16, speed = 11, backSpeed = 10.5 } },
     rain = { first = 6, waves = 3, gap = 24, marks = 2, warn = 30, lead = 20, spread = 60, length = 26,
         rage = { waves = 4, marks = 3 } },
-    rush = { dashes = 3, windup = 14, speed = 14, longest = 22, drop = 3, split = 14, splitSpeed = 6,
+    rush = { dashes = 2, windup = 14, speed = 14, longest = 22, drop = 3, split = 14, splitSpeed = 6,
         rage = { dashes = 4, speed = 16 } },
     -- the sounds (vanilla; volumes at 100% of the mod's sound setting)
     sounds = {

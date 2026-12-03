@@ -272,12 +272,23 @@ class PlunderGreedTests(unittest.TestCase):
             local left=0; for _,r in ipairs(T.shots()) do if r.kind=='trail' then left=left+1 end end
             local sides=0; for _,e in ipairs(spawned) do if e.Type==9 and e.Velocity:Length()>0 then sides=sides+1 end end
             return string.format('%.0f',dashing), n, 1+d.dashes*(d.windup+d.longest), trail, d.dashes*(d.longest//d.drop),
-                left, sides==trail*2, played(430), played(427)>0
+                left, sides==trail*2, played(430), played(427)>0, d.dashes
         ''')
         self.assertEqual(result[0], '14')
         self.assertEqual(result[1], result[2])
         self.assertEqual(result[3], result[4])
-        self.assertEqual(result[5:], (0, True, 3, True))
+        # two dashes, each with its windup's turn-gold sound
+        # (user request 2026-12-03: "돌진패턴 기본 두번에 분노때는 4번")
+        self.assertEqual(result[5:], (0, True, 2, True, 2))
+
+    def test_a_raging_rush_dashes_four_times(self):
+        result = self.run_lua('''
+            local g=greed(40,100); ours[g]=true; g.State=13; T.force(g,'rush')
+            local n=0
+            repeat step(g); n=n+1 until not busy(g) or n>600
+            return played(430), g.HitPoints<g.MaxHitPoints*G.data.rageAt, n<=600
+        ''')
+        self.assertEqual(result, (4, True, True))
 
     def test_he_rests_after_a_pattern_and_a_summon_meanwhile_is_turned_to_walking(self):
         result = self.run_lua('''
