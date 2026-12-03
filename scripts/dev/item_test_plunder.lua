@@ -288,6 +288,55 @@ S.add("PLUNDER", "greed_scale", { conditions = true }, function(plan, id)
     win(plan, "Greed x150 killed", GREED)
 end)
 
+-- A rotating pedestal (user report 2026-12-03: an item plundered from one was
+-- never handed over; "터치 당시에 있던 아이템 기준으로 멈춘채로 보여주고 깨면
+-- 획득하게해줘"): the touch freezes it on the choice then on show, it does not
+-- turn during the fight, and the win hands that choice over and nothing else.
+S.add("PLUNDER", "cycle", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        player:AddCoins(5 - player:GetNumCoins())
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1, 15)
+        ctx.target:AddCollectibleCycle(CollectibleType.COLLECTIBLE_INNER_EYE)
+        ctx.target:AddCollectibleCycle(CollectibleType.COLLECTIBLE_SPOON_BENDER)
+        ctx.circle = { CollectibleType.COLLECTIBLE_SAD_ONION, CollectibleType.COLLECTIBLE_INNER_EYE,
+            CollectibleType.COLLECTIBLE_SPOON_BENDER }
+    end)
+    plan.require("REPENTOGON's collectible cycle", function(_, ctx)
+        local ok, cycle = pcall(ctx.target.GetCollectibleCycle, ctx.target)
+        return ok and type(cycle) == "table" and #cycle == 2, "cycle " .. tostring(ok and cycle and #cycle)
+    end)
+    plan.wait(40)
+    plan.act(function(player, ctx)
+        ctx.counts = {}
+        for _, item in ipairs(ctx.circle) do ctx.counts[item] = player:GetCollectibleNum(item) end
+    end)
+    touch(plan, "a rotating 15-coin item with 5 coins")
+    plan.act(function(player, ctx)
+        ctx.shown = ctx.target:Exists() and ctx.target.SubType or 0
+        ctx.item, ctx.held0 = ctx.shown, player:GetCollectibleNum(ctx.shown)
+    end)
+    plan.check("the touch froze it on the choice then on show", function(_, ctx)
+        local ok, cycle = pcall(ctx.target.GetCollectibleCycle, ctx.target)
+        return P()._test.fight() ~= nil and ctx.shown > 0 and ok and #cycle == 0,
+            string.format("shown %d, queue %s", ctx.shown, tostring(ok and #cycle))
+    end)
+    plan.wait(75)
+    plan.check("it does not turn during the fight", function(_, ctx)
+        return ctx.target:Exists() and ctx.target.SubType == ctx.shown,
+            string.format("shows %d, touched %d", ctx.target:Exists() and ctx.target.SubType or -1, ctx.shown)
+    end)
+    win(plan, "Greed killed", GREED)
+    plan.check("the touched choice was handed over, and no other", function(player, ctx)
+        local ok, got = true, {}
+        for _, item in ipairs(ctx.circle) do
+            local gained = player:GetCollectibleNum(item) - ctx.counts[item]
+            ok = ok and gained == (item == ctx.shown and 1 or 0)
+            got[#got + 1] = item .. "+" .. gained
+        end
+        return ok, table.concat(got, " ")
+    end)
+end)
+
 -- With enough coins the item is simply bought.
 S.add("PLUNDER", "affordable", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)

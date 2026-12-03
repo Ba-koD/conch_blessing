@@ -425,7 +425,57 @@ local function unflag()
     flagged = nil
 end
 
+-- A rotating pedestal (user report 2026-12-03: an item plundered from one was
+-- never handed over; "터치 당시에 있던 아이템 기준으로 멈춘채로 보여주고 깨면
+-- 획득하게해줘"): the touch takes the queue off the pedestal (REPENTOGON's
+-- RemoveCollectibleCycle) so it stays on the choice then on show, the fight is
+-- for that item and the win hands it over. What another mod appends meanwhile
+-- joins the held queue; a fight left unfinished (a new room, game exit,
+-- unload) puts the queue back behind the choice before the room is saved.
+local function cycleQueue(pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE
+        or type(pickup.GetCollectibleCycle) ~= "function" then
+        return nil
+    end
+    local ok, cycle = pcall(pickup.GetCollectibleCycle, pickup)
+    if not ok or type(cycle) ~= "table" then return nil end
+    local queue = {}
+    for i, item in ipairs(cycle) do queue[i] = item end
+    return queue
+end
+
+-- Takes the queue off the pedestal; returns what it held, or nil.
+local function holdCycle(pickup)
+    local queue = cycleQueue(pickup)
+    if not queue or #queue == 0 or type(pickup.RemoveCollectibleCycle) ~= "function" then return nil end
+    local ok = pcall(pickup.RemoveCollectibleCycle, pickup)
+    local after = cycleQueue(pickup)
+    if ok and after and #after == 0 then return queue end
+    ConchBlessing.printError("[Plunder] a rotating pedestal could not be held: " .. tostring(after and #after))
+    return nil
+end
+
+-- Keeps the fight's pedestal still: anything appended goes into the held queue.
+local function keepHeld()
+    if not (fight and fight.cycle) then return end
+    local more = holdCycle(live(fight.target))
+    for _, item in ipairs(more or {}) do fight.cycle[#fight.cycle + 1] = item end
+end
+
+-- Puts the held queue back behind the choice of a fight left unfinished.
+local function giveCycleBack()
+    local held = fight and not fight.won and fight.cycle
+    if not held then return end
+    fight.cycle = nil
+    local pickup = live(fight.target)
+    pickup = pickup and pickup:ToPickup()
+    if not pickup or pickup.SubType == 0 or type(pickup.AddCollectibleCycle) ~= "function" then return end
+    for _, item in ipairs(held) do pcall(pickup.AddCollectibleCycle, pickup, item) end
+end
+M.giveCycleBack = giveCycleBack
+
 function M.reset()
+    giveCycleBack()
     dropLook()
     unflag()
     fight = nil
@@ -541,6 +591,8 @@ local function start(pickup, player, plan)
         ConchBlessing.printError("[Plunder] no enemy could be spawned")
         return false
     end
+    -- a rotating pedestal stays on the choice touched
+    local cycle = holdCycle(pickup)
     dropLook()
     for _, s in ipairs(spawned) do startLeap(s.npc, from, s.spot, frame) end
     borrowItem(pickup, frame)
@@ -554,7 +606,8 @@ local function start(pickup, player, plan)
     guard = M.data.guard
     fight = { blocked = blocked, statueUntil = frame + M.data.statueScan, begun = frame,
         target = EntityPtr(pickup), hash = GetPtrHash(pickup), owner = EntityPtr(player),
-        ownerHash = GetPtrHash(player), kind = plan.kind, enemies = enemies, won = false, handOver = 0 }
+        ownerHash = GetPtrHash(player), kind = plan.kind, enemies = enemies, won = false, handOver = 0,
+        cycle = cycle }
     ConchBlessing.printDebug("[Plunder] %s fight for %d.%d (price %d, health %.1f each)", plan.kind, pickup.Variant,
         pickup.SubType, pickup.Price, health)
     return true
@@ -733,6 +786,7 @@ function M.onUpdate()
     if guard > 0 and not fight then guard = guard - 1 end
     if flagged and not fight and Game():GetRoom():IsClear() then unflag() end
     if not fight then return end
+    keepHeld()
     if fight.kind == "satan" then
         if fight.blocked and frame <= fight.statueUntil then freeStatueCells(Game():GetRoom(), fight.blocked) end
         -- He appears at 600, turns into the statue's 0 on his first update and
@@ -805,11 +859,19 @@ function M.onRender()
     sprite:Render(Isaac.WorldToScreen(at + Vector(age * 1.2, age * age * 0.14)))
 end
 
+-- A fight left for another room gives a rotating pedestal its queue back
+-- before the engine saves the room (REPENTOGON; without it there is no queue
+-- to hold either).
+if ModCallbacks and ModCallbacks.MC_PRE_CHANGE_ROOM then
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_CHANGE_ROOM, function() giveCycleBack() end)
+end
+
 -- What the look borrowed goes back if this mod unloads mid-fight.
 if ModCallbacks and ModCallbacks.MC_PRE_MOD_UNLOAD then
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
         if mod ~= ConchBlessing and mod ~= ConchBlessing.originalMod then return end
         Devils.stopBrimstoneSounds()
+        giveCycleBack()
         dropLook()
     end)
 end
