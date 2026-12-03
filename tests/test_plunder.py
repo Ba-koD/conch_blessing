@@ -1,9 +1,9 @@
 """약탈 (Plunder) through its shipped Lua: the user's design (2026-12-02) is
 Steam Sale's negative answer. Shops stay as they are. A coin price the holder
 cannot pay takes every coin they have and brings Greed with health the coins
-short times their DPS times the item's quality, at least 1 (2026-12-03); a heart deal that would kill them is not paid and brings
-the Fallen (one for at most one heart, two above), each with twenty times their
-damage in health; winning hands the pickup over at once, and nothing the fight's enemies
+short times their DPS times the item's quality, at least 1 (2026-12-03); a heart deal that would leave them less health than its price is not paid and
+brings the Fallen (one for at most one heart, two above) or Satan, 66 times their
+DPS in health for a two-heart deal; winning hands the pickup over at once, and nothing the fight's enemies
 spawn as a pickup ever appears. Covers the rules, the fight's start, lock, win
 and hand-over, the stopped drops, the room flag, the EID line and the registry
 and text. These are Lua regressions with doubles, not proof of engine
@@ -248,7 +248,8 @@ class PlunderTests(unittest.TestCase):
             M.onPickupCollision(nil,pickup(-1),player(0,2,2,0))
             return p.coins, p.max, p.red, table.concat(types,','), table.concat(hp,','), #spawned
         ''')
-        self.assertEqual(result, (9, 4, 4, '81,81', '165,165', 1))
+        # 33 times the DPS each (tears 2 x damage 5), 66 for the deal (2026-12-03)
+        self.assertEqual(result, (9, 4, 4, '81,81', '330.0,330.0', 1))
 
     def test_a_heart_deal_that_can_be_paid_is_paid_as_usual(self):
         result = self.run_lua('''
@@ -424,7 +425,7 @@ class PlunderTests(unittest.TestCase):
             return one, statue, early, stillStatue, hp, s.MaxHitPoints, st[5]==true and fallen==nil,
                 st[6]==true and leech==nil, st[7]==true and legs==nil, shot, laser
         ''')
-        self.assertEqual(result, (1, True, 600, 0, 264, 600, True, True, True, None, None))
+        self.assertEqual(result, (1, True, 600, 0, 528.0, 600, True, True, True, None, None))
 
     def test_the_cells_his_statue_blocks_are_freed_and_others_left_alone(self):
         # Measured 2026-12-03: Satan's statue sets the cell under him to path
@@ -556,8 +557,8 @@ class PlunderTests(unittest.TestCase):
         # The enemy's health for the reader's DPS (7) or damage (3.5) now, then
         # how it was worked out (user requests 2026-12-02 and 2026-12-03).
         self.assertEqual(result, ('ui.plunder.greed:70|7|1|10', 'ui.plunder.greed:210|7|1|30', None,
-                                  'ui.plunder.fallen:2|115.5|33', 'ui.plunder.fallen:1|115.5|33', None,
-                                  'ui.plunder.satan:231|66', None, None))
+                                  'ui.plunder.fallen:2|231|7|33', 'ui.plunder.fallen:1|231|7|33', None,
+                                  'ui.plunder.satan:462|7|66', None, None))
 
     def test_greed_follows_the_coins_short_the_dps_and_the_quality(self):
         # User decision 2026-12-03: "내 DPS(연사 X 공격력) X 아이템 퀄리티(최소 1)",
@@ -576,7 +577,7 @@ class PlunderTests(unittest.TestCase):
         ''')
         # quality 1, 4, 0 (counted as 1); 15 short; tears 6; damage 7
         self.assertEqual(result, (70.0, 280.0, 70.0, 420.0, 840.0, 560.0, 'ui.plunder.greed:840|21|4|10',
-                                  'ui.plunder.greed:70|7|1|10', 'ui.plunder.fallen:2|115.5|33', 21.0))
+                                  'ui.plunder.greed:70|7|1|10', 'ui.plunder.fallen:2|231|7|33', 21.0))
 
     def test_one_deal_in_ten_is_taken_for_free_and_nothing_says_so(self):
         # User requests 2026-12-03: one fight in ten is skipped and the deal is
@@ -699,11 +700,11 @@ class PlunderTests(unittest.TestCase):
             self.assertIn('REPENTOGON', entry, lang)  # the hand-over uses ForceCollide: recommended
             ui = re.search(r'        plunder = \{ greed = "([^"]*)", fallen = "([^"]*)", satan = "([^"]*)" \}', text)
             self.assertIsNotNone(ui, lang)
-            # Greed: health, DPS, quality, coins short; the others: health and
-            # multiple (and the Fallen's count first)
+            # Greed: health, DPS, quality, coins short; the others: health, DPS
+            # and multiple (and the Fallen's count first)
             self.assertEqual(ui.group(1).count('%s'), 4, lang)
-            self.assertEqual(ui.group(2).count('%s'), 3, lang)
-            self.assertEqual(ui.group(3).count('%s'), 2, lang)
+            self.assertEqual(ui.group(2).count('%s'), 4, lang)
+            self.assertEqual(ui.group(3).count('%s'), 3, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
         self.assertIn('name = "약탈"', kr)
         self.assertIn('"#특수 그리드 체력은 모자란 동전 x 내 DPS x 아이템 퀄리티(최소 1)입니다",', kr)

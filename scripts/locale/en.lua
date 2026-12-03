@@ -824,7 +824,7 @@ return {
             eid = {
                 "Touching an item you can't afford makes you pay all your coins and fight Special Greed",
                 "#Special Greed's health is the coins short x your DPS x the item's quality (at least 1)",
-                "#A heart deal that would leave you less health than its price costs no health and brings the Special Fallen instead (with 33x your damage in health)",
+                "#A heart deal that would leave you less health than its price costs no health and brings the Special Fallen instead (with 33x your DPS in health each)",
                 "#50% chance Special Satan comes instead of the Special Fallen",
                 "#{{Warning}} REPENTOGON recommended",
             },
@@ -1093,7 +1093,7 @@ return {
                 bug_fix = "Bug Fix: curses removed",
             },
         },
-        plunder = { greed = "{{Warning}} Plunder: Special Greed (%s health = your DPS(%s) x quality %s x %s coins short)", fallen = "{{Warning}} Plunder: Special Fallen x%s (%s health each, %sx your damage)", satan = "{{Warning}} Plunder: Special Satan (%s health, %sx your damage)" },
+        plunder = { greed = "{{Warning}} Plunder: Special Greed (%s health = your DPS(%s) x quality %s x %s coins short)", fallen = "{{Warning}} Plunder: Special Fallen x%s (%s health each = your DPS(%s) x %s)", satan = "{{Warning}} Plunder: Special Satan (%s health = your DPS(%s) x %s)" },
         gebo = {
             options = "#{{Card%s}} Turns into one of %s",
             none = "#{{Card%s}} Cannot change",

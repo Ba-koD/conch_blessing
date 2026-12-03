@@ -2,10 +2,10 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- 약탈 (Plunder): the lifecycle contract and its cases. The expected numbers
 -- are the user's design (2026-12-02), written out here: a coin price the holder
 -- can pay is paid as usual; one they cannot pay takes every coin and brings
--- Greed with health three times their damage per coin short; a heart deal that
--- would leave them less health than its price is not paid and brings the
--- Fallen, one for at most one heart and two above, each with 33 times their
--- damage in health (or, half the time, Satan alone), while one that leaves
+-- Greed with health the coins short times their DPS times the item's quality;
+-- a heart deal that would leave them less health than its price is not paid
+-- and brings the Fallen, one for at most one heart and two above, each with 33
+-- times their DPS in health (or, half the time, Satan alone), while one that leaves
 -- enough is paid as usual; Greed's summon turns into two rings of coin shots;
 -- winning hands the pickup over at
 -- once and nothing else appears (no drop from the fight's enemies, no clear
@@ -21,7 +21,7 @@ local C = {}
 local function P() return ConchBlessing.plunder end
 local GREED, FALLEN, SATAN = EntityType.ENTITY_GREED or 50, EntityType.ENTITY_FALLEN or 81, EntityType.ENTITY_SATAN or 84
 local LEECH = EntityType.ENTITY_LEECH or 55
-local FALLEN_TIMES = 33 -- 33 a Fallen so a two-heart deal is 66 (2026-12-03)
+local FALLEN_TIMES = 33 -- the DPS 33 times a Fallen, so a two-heart deal is 66 (2026-12-03)
 
 -- Greed's health (user decision 2026-12-03): the coins short times the
 -- player's DPS (tears a second, 30 / (MaxFireDelay + 1), times damage) times
@@ -561,22 +561,22 @@ S.add("PLUNDER", "free", { conditions = true }, function(plan, id)
 end)
 
 -- A one-heart deal with one heart container and nothing else would kill: not
--- paid, one Fallen at 33 times the damage.
+-- paid, one Fallen at 33 times the DPS.
 S.add("PLUNDER", "fallen_one", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         setHealth(player, 2, 2, 0)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2, nil, "fallen")
     end)
     plan.check("a one-heart deal, and its description names one Fallen at 33 times", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "1", P().formatHealth(ctx.damage * FALLEN_TIMES),
-            tostring(FALLEN_TIMES))
+        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "1", P().formatHealth(ctx.dps * FALLEN_TIMES),
+            P().formatHealth(ctx.dps), tostring(FALLEN_TIMES))
         return ctx.price == PickupPrice.PRICE_ONE_HEART and P().eidLine(ctx.target, player) == want,
             string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
     end)
     touch(plan, "1-heart deal with 1 container")
-    plan.check("one Fallen at 33 times the damage, no health paid", function(player, ctx)
+    plan.check("one Fallen at 33 times the DPS, no health paid", function(player, ctx)
         local fallen = enemies(FALLEN, true)
-        local want = ctx.damage * FALLEN_TIMES
+        local want = ctx.dps * FALLEN_TIMES
         return #fallen == 1 and healthOk(fallen[1], want) and player:GetMaxHearts() == ctx.max0
             and player:GetSoulHearts() == ctx.soul0, string.format("%d Fallen, health %.1f (want %.1f), containers %d",
                 #fallen, fallen[1] and fallen[1].MaxHitPoints or -1, want, player:GetMaxHearts())
@@ -620,9 +620,9 @@ S.add("PLUNDER", "fallen_two", { conditions = true }, function(plan, id)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "fallen")
     end)
     touch(plan, "2-heart deal with 2 containers")
-    plan.check("two Fallen, each at 33 times the damage", function(_, ctx)
+    plan.check("two Fallen, each at 33 times the DPS", function(_, ctx)
         local fallen = enemies(FALLEN, true)
-        local want = ctx.damage * FALLEN_TIMES
+        local want = ctx.dps * FALLEN_TIMES
         return #fallen == 2 and healthOk(fallen[1], want) and healthOk(fallen[2], want),
             string.format("%d Fallen (want health %.1f)", #fallen, want)
     end)
@@ -662,15 +662,15 @@ S.add("PLUNDER", "fallen_short", { conditions = true }, function(plan, id)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "fallen")
     end)
     plan.check("a two-heart deal, and its description names two Fallen at 33 times", function(player, ctx)
-        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "2", P().formatHealth(ctx.damage * FALLEN_TIMES),
-            tostring(FALLEN_TIMES))
+        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "2", P().formatHealth(ctx.dps * FALLEN_TIMES),
+            P().formatHealth(ctx.dps), tostring(FALLEN_TIMES))
         return ctx.price == PickupPrice.PRICE_TWO_HEARTS and P().eidLine(ctx.target, player) == want,
             string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
     end)
     touch(plan, "2-heart deal with 3 containers")
-    plan.check("two Fallen, each at 33 times the damage", function(_, ctx)
+    plan.check("two Fallen, each at 33 times the DPS", function(_, ctx)
         local fallen = enemies(FALLEN, true)
-        local want = ctx.damage * FALLEN_TIMES
+        local want = ctx.dps * FALLEN_TIMES
         return #fallen == 2 and healthOk(fallen[1], want) and healthOk(fallen[2], want),
             string.format("%d Fallen (want health %.1f)", #fallen, want)
     end)
@@ -702,7 +702,7 @@ S.add("PLUNDER", "deal_even", { conditions = true }, function(plan, id)
 end)
 
 -- Half the deals taken by force bring Satan: his body alone, standing up at once with
--- 66 times the damage for a two-heart deal, sending no Fallen, leeches or
+-- 66 times the DPS for a two-heart deal, sending no Fallen, leeches or
 -- legs, and handing the item over when he dies.
 S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
@@ -711,7 +711,8 @@ S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
     end)
     plan.check("a deadly two-heart deal, and its description names Satan at 66 times", function(player, ctx)
         local times = 2 * FALLEN_TIMES
-        local want = ConchBlessing.Locale.text("ui.plunder.satan", P().formatHealth(ctx.damage * times), tostring(times))
+        local want = ConchBlessing.Locale.text("ui.plunder.satan", P().formatHealth(ctx.dps * times),
+            P().formatHealth(ctx.dps), tostring(times))
         return ctx.price == PickupPrice.PRICE_TWO_HEARTS and P().eidLine(ctx.target, player) == want,
             string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
     end)
@@ -746,9 +747,9 @@ S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
             string.format("moved %.1f since landing, %.1f from the item, %d invisible walls %s", moved, fromItem,
                 #walls, table.concat(walls, " "))
     end)
-    plan.check("he stands up at 66 times the damage, alone", function(_, ctx)
+    plan.check("he stands up at 66 times the DPS, alone", function(_, ctx)
         local s = enemies(SATAN, true)[1]
-        local want = ctx.damage * FALLEN_TIMES * 2
+        local want = ctx.dps * FALLEN_TIMES * 2
         return s and healthOk(s, want) and #enemies(FALLEN) == 0 and #enemies(LEECH) == 0,
             string.format("health %.1f (want %.1f), %d Fallen, %d leeches", s and s.MaxHitPoints or -1, want,
                 #enemies(FALLEN), #enemies(LEECH))

@@ -18,8 +18,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --           instead, one for a
 --           deal of at most one heart's worth and two for a dearer one (one
 --           heart, one or two soul hearts: 1; two hearts, three soul hearts,
---           one heart with soul hearts: 2), each with health fifty times their
---           damage (user decision 2026-12-02, after a version where a heart
+--           one heart with soul hearts: 2), each with health 33 times their
+--           DPS, 66 for a two-heart deal in all (user decision 2026-12-02, after a version where a heart
 --           price was never paid: the engine sells a deal even when paying
 --           kills, so this is where a fight saves the player). Half of these
 --           deals bring Satan instead (user request the same day), one Satan
@@ -32,10 +32,9 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --           health is set the moment he stands up. Which one guards a deal
 --           comes from the deal's own seed, so its description can say.
 --
--- The enemies' health follows the player's damage so a fight takes about as
--- many hits however strong the build is (Greed's own health is 80 on the first
--- floor and The Fallen's 105, growing every floor; Isaac's 3.5 damage needs
--- about 23 hits for that Greed). The price is the one the engine shows, which
+-- The enemies' health follows the player's DPS (tears a second times damage)
+-- so a fight takes about as long however strong the build is (Greed's own
+-- health is 80 on the first floor and The Fallen's 105, growing every floor). The price is the one the engine shows, which
 -- follows the player's health (measured 2026-12-02 with cb test deal_price: a
 -- one-heart item shows one heart with any heart container and three soul
 -- hearts with none, so for a player with no containers two Fallen guard it;
@@ -95,9 +94,10 @@ M.data = {
     -- 2026-12-03, "내 DPS(연사 X 공격력) X 아이템 퀄리티(최소 1)", keeping the
     -- coins short; it was the player's damage three times per coin short)
     greedQualityMin = 1,
-    -- each Fallen's health: the player's damage this many times (Satan: this per
-    -- Fallen), so a two-heart deal's guards have 66 times in all (user decision
-    -- 2026-12-03, "체력 거래는 내 데미지 66배로", the whole deal; it was 30)
+    -- each Fallen's health: the player's DPS this many times (Satan: this per
+    -- Fallen he replaces), so a two-heart deal's guards have 66 times the DPS in
+    -- all (user decisions 2026-12-03, "체력 거래는 내 데미지 66배로", the whole
+    -- deal, then "dps 66배로": the DPS in place of the damage)
     fallenTimes = 33,
     -- a deal that would start a fight is, one time in ten, simply taken for
     -- free instead (user requests 2026-12-03): decided by the deal's own seed,
@@ -219,8 +219,7 @@ function M.freeRoll(seed) return roll(seed, M.data.freeSalt) end
 -- starts, or nil when it is bought as usual (or has no price): { kind =
 -- "greed", short, quality, times }, { kind = "fallen", count, times } or {
 -- kind = "satan", count = 1, times }, `times` being each enemy's health in
--- multiples of the player's DPS for Greed and of their damage for the others
--- (M.baseFor); `seed` (the pickup's) picks Satan or the Fallen, `quality` is
+-- multiples of the player's DPS (M.dpsOf); `seed` (the pickup's) picks Satan or the Fallen, `quality` is
 -- the item's (a pickup that is no item counts as the least).
 function M.planFor(price, coins, health, seed, quality)
     price = tonumber(price) or 0
@@ -266,13 +265,7 @@ function M.dpsOf(player)
     return 30 / delay * math.max(0, tonumber(player.Damage) or 0)
 end
 
--- What a plan's `times` multiplies: the DPS for Greed, the damage otherwise.
-function M.baseFor(plan, player)
-    if plan.kind == "greed" then return M.dpsOf(player) end
-    return tonumber(player.Damage) or 0
-end
-
--- An enemy's health for a plan's multiple of this player's DPS or damage.
+-- An enemy's health for a plan's multiple of this player's DPS.
 function M.healthFor(times, base)
     return math.max(1, (tonumber(times) or 0) * math.max(0, tonumber(base) or 0))
 end
@@ -587,7 +580,7 @@ local function start(pickup, player, plan)
     local blocked = plan.kind == "satan" and blockedCells(room) or nil
     local frame = Game():GetFrameCount()
     local seed = math.max(1, pickup.InitSeed or 1)
-    local health = M.healthFor(plan.times, M.baseFor(plan, player))
+    local health = M.healthFor(plan.times, M.dpsOf(player))
     local from = pickup.Position
     local enemies, spawned = {}, {}
     local which = M.data[plan.kind]
@@ -973,14 +966,14 @@ function M.eidLine(pickup, player)
     if not plan then return nil end
     local Locale = ConchBlessing.Locale
     if not Locale then return nil end
-    local health = M.formatHealth(M.healthFor(plan.times, M.baseFor(plan, player)))
+    local health = M.formatHealth(M.healthFor(plan.times, M.dpsOf(player)))
+    -- the DPS as a number alone (user request 2026-12-03, "내 DPS(수치)")
+    local dps = M.formatHealth(M.dpsOf(player))
     if plan.kind == "greed" then
-        -- the DPS as a number alone (user request 2026-12-03, "내 DPS(수치)")
-        return Locale.text("ui.plunder.greed", health, M.formatHealth(M.dpsOf(player)), tostring(plan.quality),
-            tostring(plan.short))
+        return Locale.text("ui.plunder.greed", health, dps, tostring(plan.quality), tostring(plan.short))
     end
-    if plan.kind == "satan" then return Locale.text("ui.plunder.satan", health, tostring(plan.times)) end
-    return Locale.text("ui.plunder.fallen", tostring(plan.count), health, tostring(plan.times))
+    if plan.kind == "satan" then return Locale.text("ui.plunder.satan", health, dps, tostring(plan.times)) end
+    return Locale.text("ui.plunder.fallen", tostring(plan.count), health, dps, tostring(plan.times))
 end
 
 local function reader(entity)
