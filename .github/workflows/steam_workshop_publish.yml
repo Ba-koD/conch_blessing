@@ -233,6 +233,12 @@ jobs:
 
       - name: Commit resolved release version
         run: |
+          # The runner's workspace can be owned by another user than the job
+          # (2026-12-03: "detected dubious ownership" stopped this push after a
+          # successful upload), so trust it explicitly before any git call.
+          git config --global --get-all safe.directory | grep -qxF "${GITHUB_WORKSPACE}" \
+            || git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+
           if git diff --quiet -- metadata.xml scripts/version.lua; then
             echo "metadata.xml version unchanged."
             exit 0
