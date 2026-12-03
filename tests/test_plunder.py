@@ -369,6 +369,29 @@ class PlunderTests(unittest.TestCase):
         self.assertTrue(0.48 < rate < 0.52, rate)
         self.assertEqual(result[1:], ('satan:1:33', 'satan:1:66', 'fallen:2:33', 'buy', 'greed:15:45', True))
 
+    def test_the_fights_greed_is_not_hurt_by_his_own_bomb_coins(self):
+        # Measured 2026-12-03: one bomb coin's blast took 40 off a Greed under
+        # it (source 293.2). User request: "막아주고".
+        result = self.run_lua('''
+            local function thing(data, spawner)
+                local e={data=data, SpawnerEntity=spawner}
+                function e:GetData() return self.data end
+                return e
+            end
+            local KEY='__ConchBlessingPlunder'
+            local greed=thing({[KEY]=true})
+            local coin=thing({[KEY..'Minion']=true})
+            local blast=thing({}, coin)            -- an explosion the coin left
+            local tear=thing({})                    -- the player's attack
+            local otherGreed=thing({})              -- a Greed of no fight
+            return M.onGreedDamage(nil, greed, 40, 4, {Entity=coin}),
+                M.onGreedDamage(nil, greed, 40, 4, {Entity=blast}),
+                M.onGreedDamage(nil, greed, 3.5, 0, {Entity=tear}),
+                M.onGreedDamage(nil, otherGreed, 40, 4, {Entity=coin}),
+                M.onGreedDamage(nil, greed, 1, 0, nil)
+        ''')
+        self.assertEqual(result, (False, False, None, None, None))
+
     def test_a_satan_fight_wakes_him_at_once_and_stops_everything_he_spawns(self):
         result = self.run_lua('''
             local seed=1; while M.satanRoll(seed) >= 0.5 do seed=seed+1 end

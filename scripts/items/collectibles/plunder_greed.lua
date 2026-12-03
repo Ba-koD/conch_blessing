@@ -45,6 +45,19 @@ local SUMMON = NpcState and NpcState.STATE_SUMMON or 13
 local MOVE = NpcState and NpcState.STATE_MOVE or 4
 local PROJECTILE = EntityType and EntityType.ENTITY_PROJECTILE or 9
 local COIN = ProjectileVariant and ProjectileVariant.PROJECTILE_COIN or 7
+-- His coins fly through rocks and other obstacles (user request 2026-12-03,
+-- "동전 지형관통으로해줘"). Measured that day: a coin shot with the GHOST flag
+-- went through a rock a plain one broke on, and through the room's wall and
+-- out of the room too, while a coin set to collide with walls only still broke
+-- on the rock. So his coins carry GHOST and fly on out of the room (the user's
+-- answer when they broke at the wall: "그니깐 방밖으로 날아가게하라고"); one
+-- far outside, where nobody sees it, is removed.
+-- GHOST also tints a coin grey and half see-through, and the engine paints that
+-- tint again in every update of the coin (measured the same day: a colour set
+-- back held only until the coin's next update); the user wants the coins to
+-- keep their own yellow ("spectral 한다해도 기본 노란색은 유지해줘"), so each
+-- update, after the engine's, gives the coin back the colour it had before.
+local GHOST = ProjectileFlags and ProjectileFlags.GHOST or 16
 local ULTRA_COIN = EntityType and EntityType.ENTITY_ULTRA_COIN or 293
 local BOMB_COIN = 2
 local TARGET = EffectVariant and EffectVariant.TARGET or 30
@@ -63,6 +76,7 @@ G.data = {
     rageRest = 60,         -- in a rage (2 s); then a pattern also starts by itself
     link = 12,             -- the pause between the two parts of a combo
     life = 240,            -- a coin shot of his patterns goes after this many updates
+    outside = 200,         -- or once it is this far outside the room's walls
     ring = { first = 12, coins = 10, waves = 2, gap = 8, speed = 7, length = 26,
         rage = { coins = 14, waves = 3, speed = 8.5 } },
     spiral = { windup = 12, length = 60, every = 3, arms = 3, turn = 11, speed = 6, recover = 12,
@@ -141,17 +155,40 @@ local function flash(npc, r, g, b)
     npc:SetColor(Color(1, 1, 1, 1, r, g, b), 6, 3, true, false)
 end
 
--- A coin shot of his, hovering at shot height until it hits a wall.
+-- Gives the coin GHOST and returns the colour it had, by value, to put back.
+local function passRocks(p)
+    local c = p.Color
+    local own = c and { c.R, c.G, c.B, c.A, c.RO, c.GO, c.BO } or nil
+    if type(p.AddProjectileFlags) == "function" then p:AddProjectileFlags(GHOST) end
+    return own
+end
+
+local function keepColour(p, own)
+    if own then p.Color = Color(own[1], own[2], own[3], own[4], own[5], own[6], own[7]) end
+end
+
+-- Whether a coin has flown far out of the room.
+local function farOut(p)
+    local room = Game():GetRoom()
+    if type(room.GetTopLeftPos) ~= "function" or type(room.GetBottomRightPos) ~= "function" then return false end
+    local tl, br, at, m = room:GetTopLeftPos(), room:GetBottomRightPos(), p.Position, G.data.outside
+    return at.X < tl.X - m or at.X > br.X + m or at.Y < tl.Y - m or at.Y > br.Y + m
+end
+
+-- A coin shot of his, hovering at shot height through rocks and walls.
 local function coin(npc, at, velocity, kind, extra)
     local e = Isaac.Spawn(PROJECTILE, COIN, 0, at, velocity, npc)
     local p = e and e:ToProjectile()
     if not p then return nil end
     p.FallingSpeed = 0
     p.FallingAccel = -0.1
+    p:GetData().__ConchBlessingPlunderCoin = true
+    local own = passRocks(p)
     G.evidence.coins = G.evidence.coins + 1
     if current then G.evidence.byPattern[current] = G.evidence.byPattern[current] + 1 end
     local record = extra or {}
     record.ptr, record.kind, record.born = EntityPtr(p), kind or "plain", Game():GetFrameCount()
+    record.colour = own
     shots[#shots + 1] = record
     return p
 end
@@ -494,6 +531,11 @@ local function steer(record, frame)
         p:Remove()
         return false
     end
+    if farOut(p) then
+        p:Remove()
+        return false
+    end
+    keepColour(p, record.colour)
     if age < 1 then return true end -- a shot flies its first update as fired
     if record.kind == "boomerang" then
         if age < record.back then
@@ -555,7 +597,24 @@ local function dropBomb(drop)
 end
 
 -- Run from Plunder's MC_POST_UPDATE.
+-- His own three-shot attack comes out as coins (plunder.lua); they pass
+-- rocks and walls like the rest.
+local function adoptShots(frame)
+    if next(runs) == nil or type(Isaac.FindByType) ~= "function" then return end
+    for _, e in ipairs(Isaac.FindByType(PROJECTILE, COIN)) do
+        local data = e:GetData()
+        if not data.__ConchBlessingPlunderCoin and e.SpawnerEntity and bound.isOurs(e.SpawnerEntity) then
+            data.__ConchBlessingPlunderCoin = true
+            local p = e:ToProjectile()
+            if p then
+                shots[#shots + 1] = { ptr = EntityPtr(p), kind = "own", born = frame, colour = passRocks(p) }
+            end
+        end
+    end
+end
+
 function G.update(frame)
+    adoptShots(frame)
     if #shots > 0 then
         local keep = {}
         for _, record in ipairs(shots) do

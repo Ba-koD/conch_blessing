@@ -154,6 +154,70 @@ function readyFallen(at)
 end
 '''
 
+DODGE = r'''
+-- A player who stands still while a raging cross is told (the worst case for
+-- an aimed one) and, once its lines stop and flash, walks 4 px an update
+-- straight off the nearest arm; under a dive's mark he walks away from it.
+-- hits counts the updates a live beam came within 26 of him (16 + 10).
+function dodgeUpdate()
+    local p=player.Position
+    local best, bd, bdx, bdy
+    local mark
+    for _,t in ipairs(T.tells()) do
+        local a=math.rad(t.angle); local dx,dy=math.cos(a),math.sin(a)
+        local px,py=p.X-t.from.X,p.Y-t.from.Y
+        if t.lock then
+            local along=px*dx+py*dy
+            local perp=-px*dy+py*dx
+            if along>-26 and (not bd or math.abs(perp)<math.abs(bd)) then bd=perp; bdx=dx; bdy=dy; best=t end
+        elseif (Vector(px,py)):Length()<70 then mark=t.from end
+    end
+    local function clamp(x,y) return math.max(70,math.min(570,x)), math.max(150,math.min(410,y)) end
+    local mx,my=0,0
+    if best and math.abs(bd)<40 then
+        -- of sixteen ways, the one that takes him furthest off the arm once the
+        -- walls have stopped him (on it, either side will do)
+        local function perpOf(x,y) return -(x-best.from.X)*bdy+(y-best.from.Y)*bdx end
+        local keep=bd>=0 and 1 or -1
+        if math.abs(bd)<2 then
+            -- on the arm: the side the walls leave more room on
+            local nx,ny=-bdy,bdx
+            local ax,ay=clamp(p.X+40*nx,p.Y+40*ny)
+            local bx,by=clamp(p.X-40*nx,p.Y-40*ny)
+            keep=math.abs(perpOf(ax,ay))>=math.abs(perpOf(bx,by)) and 1 or -1
+        end
+        local bestGain=-math.huge
+        for k=0,15 do
+            local a=k*math.pi/8
+            local x,y=clamp(p.X+4*math.cos(a),p.Y+4*math.sin(a))
+            local gain=perpOf(x,y)*keep
+            if gain>bestGain then bestGain=gain; mx,my=x-p.X,y-p.Y end
+        end
+    elseif mark then
+        local d=p-mark
+        -- standing on it: toward the middle of the room, not into a corner
+        if d:Length()<1 then d=Vector(320,280)-p end
+        if d:Length()<1 then d=Vector(1,1) end
+        d=d:Resized(4); mx,my=d.X,d.Y
+    end
+    local x=math.max(70,math.min(570,p.X+mx)); local y=math.max(150,math.min(410,p.Y+my))
+    player.Position=Vector(x,y)
+end
+function beamHits()
+    local n=0
+    for _,l in ipairs(lasers) do
+        if l.alive~=false and frame-l.born<=l.Timeout and frame>=l.born then
+            local a=math.rad(l.AngleDegrees); local dx,dy=math.cos(a),math.sin(a)
+            local px,py=player.Position.X-l.Position.X,player.Position.Y-l.Position.Y
+            local along=math.max(0,math.min(l.max or 2000,px*dx+py*dy))
+            local ex,ey=px-along*dx,py-along*dy
+            if math.sqrt(ex*ex+ey*ey)<26 then n=n+1 end
+        end
+    end
+    return n
+end
+'''
+
 VARIETY = r'''
 -- picks 60 patterns on each of 200 seeds; returns what a varied order needs
 function variety(pick, list, combos)
@@ -302,7 +366,9 @@ class PlunderDevilsTests(unittest.TestCase):
             local lines=#T.tells()
             local onMark=T.tells()[1].from.X==200 and T.tells()[1].from.Y==380
             for _=1,p.follow-4 do step(f) end
-            local locked=T.tells()[1].lock==true
+            -- the mark has stopped; the lines turn with the player until
+            -- `aimLock` updates before he lands
+            local locked=T.tells()[1].lock~=true
             for _=1,math.floor(p.lock/2) do step(f) end
             local falling=f.Visible and f.SpriteOffset.Y<0 and f.SpriteOffset.Y>-200
             local before=#lasers
@@ -315,6 +381,132 @@ class PlunderDevilsTests(unittest.TestCase):
                 #T.tells(), shakes>0
         ''')
         self.assertEqual(result, (-200, True, 4, True, True, True, '200,380', 0, True, 4, 0, True))
+
+    def test_a_raging_cross_turns_with_the_player_until_it_flashes(self):
+        # User request 2026-12-03: "분노에서는 십자 x하는거 다 플레이어 유도로해주라".
+        result = self.run_lua('''
+            local f=readyFallen(Vector(320,200)); T.runs()[f].rage=true
+            player.Position=Vector(320,360)
+            T.force(f,'cross')
+            local p=D.data.fallen.cross
+            local follow={}
+            for i=1,p.rage.tell-1 do
+                player.Position=Vector(320+i*3,360)          -- he walks right
+                step(f)
+            end
+            -- an arm is on him when the lines stop
+            local arm=math.huge
+            local want=math.deg(math.atan(player.Position.Y-200,player.Position.X-320))
+            for _,t in ipairs(T.tells()) do arm=math.min(arm, math.abs(((t.angle-want+180)%360)-180)) end
+            step(f)                                            -- the lines stop and flash
+            local locked=T.tells()[1].lock==true
+            local at=T.tells()[1].angle
+            player.Position=Vector(200,300)                    -- he moves away: they stay
+            for _=1,p.rage.lock-1 do step(f) end
+            local still=T.tells()[1] and T.tells()[1].angle==at
+            local before=#lasers
+            step(f)
+            local fired=newLasers(before)
+            local same=false
+            for _,l in ipairs(fired) do if math.abs(((l.AngleDegrees-at+180)%360)-180)<1e-6 then same=true end end
+            return arm<1, locked, still, #fired, same
+        ''')
+        self.assertEqual(result, (True, True, True, 4, True))
+
+    def test_every_raging_cross_is_aimed_and_still_dodged(self):
+        # Standing still until the lines flash, then walking off the arm (4 px
+        # an update), the player is never hit by a raging cross: alone, the
+        # charge's, the dive's and the cross combo's; the dive's arm is on him
+        # when its lines flash.
+        self.lua.execute(DODGE)
+        result = self.run_lua('''
+            local out={}
+            for _,name in ipairs({'cross','charge','dive','cross_combo'}) do
+                for _,start in ipairs({{320,360},{150,300},{500,380},{320,250},{90,170},{550,400},{90,400}}) do
+                    for k=#lasers,1,-1 do lasers[k]=nil end
+                    local f=readyFallen(Vector(320,180)); T.runs()[f].rage=true
+                    player.Position=Vector(start[1],start[2])
+                    T.force(f,name)
+                    local hits, n, aimed = 0, 0, nil
+                    step(f)
+                    while busy(f) and n<400 do
+                        dodgeUpdate(); step(f); n=n+1
+                        hits=hits+beamHits()
+                        if name=='dive' and aimed==nil and T.tells()[1] and T.tells()[1].lock then
+                            local t=T.tells()[1]
+                            local want=math.deg(math.atan(player.Position.Y-t.from.Y,player.Position.X-t.from.X))
+                            local d=math.huge
+                            for _,l in ipairs(T.tells()) do d=math.min(d, math.abs(((l.angle-want+180)%360)-180)) end
+                            aimed=d<=D.data.fallen.aimTurn+1e-6
+                        end
+                    end
+                    out[#out+1]=name..':'..hits..(aimed==false and ':unaimed' or '')
+                    ours[f]=nil; f.alive=false
+                    for k=#fallens,1,-1 do fallens[k]=nil end
+                end
+            end
+            return table.concat(out,' ')
+        ''')
+        for part in result.split():
+            self.assertTrue(part.endswith(':0'), result)
+
+    def test_two_raging_fallen_are_still_dodged(self):
+        # The same player against two raging Fallen: the joint cross (one arm
+        # on him) and the charge, dive and cross combo one after the other.
+        self.lua.execute(DODGE)
+        result = self.run_lua('''
+            local out={}
+            for _,name in ipairs({'cross','charge','dive','cross_combo'}) do
+                for _,start in ipairs({{320,360},{150,300},{500,380},{90,170},{550,400}}) do
+                    for k=#lasers,1,-1 do lasers[k]=nil end
+                    player.Position=Vector(start[1],start[2])
+                    local a=readyFallen(Vector(200,180)); local b=readyFallen(Vector(440,180))
+                    T.runs()[a].rage=true; T.runs()[b].rage=true
+                    T.force(a,name)
+                    local hits, n = 0, 0
+                    step(a,b)
+                    while (busy(a) or busy(b)) and n<600 do
+                        dodgeUpdate(); step(a,b); n=n+1
+                        hits=hits+beamHits()
+                    end
+                    out[#out+1]=name..':'..hits
+                    ours[a]=nil; a.alive=false; ours[b]=nil; b.alive=false
+                    for k=#fallens,1,-1 do fallens[k]=nil end
+                end
+            end
+            return table.concat(out,' ')
+        ''')
+        for part in result.split():
+            self.assertTrue(part.endswith(':0'), result)
+
+    def test_a_raging_joint_cross_keeps_only_one_arm_on_the_player(self):
+        # No two patterns on the player at once: the one fired as + has an arm
+        # on him, the one fired as x keeps him in the middle of a gap; both
+        # turn with him.
+        result = self.run_lua('''
+            local a=readyFallen(Vector(200,200)); local b=readyFallen(Vector(440,200))
+            T.runs()[a].rage=true; T.runs()[b].rage=true
+            player.Position=Vector(300,380)
+            T.force(a,'cross')
+            local p=D.data.fallen.cross
+            local before=#lasers
+            for _=1,p.rage.tell+p.rage.lock+1 do step(a,b) end
+            local function nearest(src)
+                local best=math.huge
+                for _,l in ipairs(newLasers(before)) do
+                    if l.source==src then
+                        local want=math.deg(math.atan(player.Position.Y-l.Position.Y,player.Position.X-l.Position.X))
+                        best=math.min(best, math.abs(((l.AngleDegrees-want+180)%360)-180))
+                    end
+                end
+                return best
+            end
+            local ra, rb = T.runs()[a], T.runs()[b]
+            local plus = ra.role=='plus' and a or b
+            local x = plus==a and b or a
+            return #newLasers(before), nearest(plus)<1, math.abs(nearest(x)-45)<1
+        ''')
+        self.assertEqual(result, (8, True, True))
 
     def test_two_fallen_cross_together_plus_and_x(self):
         result = self.run_lua('''

@@ -666,6 +666,30 @@ if ModCallbacks and ModCallbacks.MC_NPC_UPDATE then
         EntityType.ENTITY_FALLEN or 81)
 end
 
+-- The fight's Greed is never hurt by his own coin rain: one bomb coin's blast
+-- took 40 off a Greed under it (measured 2026-12-03, source 293.2 with the
+-- explosion flag), so his rain cut his own fight short (user request
+-- 2026-12-03, "막아주고"). The player is still hurt by it; it is turned away
+-- first of all, so nothing counts it as a hit on him.
+local function isFightMinion(entity)
+    if not entity then return false end
+    local ok, data = pcall(entity.GetData, entity)
+    return ok and type(data) == "table" and data[DATA_KEY .. "Minion"] == true
+end
+
+function M.onGreedDamage(_, entity, _, _, source)
+    if not isFightEnemy(entity) then return nil end
+    local hit = source and source.Entity
+    if hit and (isFightMinion(hit) or isFightMinion(hit.SpawnerEntity)) then return false end
+    return nil
+end
+
+if ModCallbacks and ModCallbacks.MC_ENTITY_TAKE_DMG then
+    local early = CallbackPriority and CallbackPriority.EARLY or -100
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, early, M.onGreedDamage,
+        EntityType.ENTITY_GREED or 50)
+end
+
 -- ------------------------------------------------------------------ callbacks
 
 function M.onPickupCollision(_, pickup, collider)

@@ -32,6 +32,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --                a cross), cross combo (+, x, + on a beat), pincer (two Fallen
 --                at the two top corners aim at the player, the lines following
 --                him until they flash, and fire an X crossing where he stood)
+-- In a rage every cross (+ or x, the charge's, the dive's and the cross
+-- combo's) turns with the player while it is told, one arm on him.
 -- With two Fallen nobody is caught twice at once: a pattern they share is
 -- either fired together where a way out is left (cross: + and x; pincer) or
 -- by one and then the other, the second starting after the first has fired.
@@ -83,16 +85,23 @@ D.data = {
         rest = 75, rageRest = 60,
         hover = 150, speed = 3,                     -- he keeps about this far from the player
         start = 12,                                 -- updates after he appears before he acts
+        -- in a rage every cross turns with the player while it is told, at most
+        -- this many degrees an update (user request 2026-12-03, below)
+        aimTurn = 6,
         fan = { aim = 36, lock = 12, spread = 25, beams = 3, turn = 4, beam = 14,
             rage = { aim = 24, lock = 9, beams = 5, spread = 22 } },
         cross = { tell = 30, lock = 10, beam = 14, rage = { tell = 22, lock = 8 } },
+        -- a raging cross is aimed at the player, so it flashes long enough to
+        -- step 26 off its arm at 4 px an update (8 or more; it was 6)
         charge = { windup = 14, speed = 13, longest = 28, tell = 12, lock = 6, beam = 14,
-            rage = { speed = 15, tell = 9 } },
+            rage = { speed = 15, tell = 9, lock = 9 } },
         dash = { aim = 30, turn = 4, lock = 12, speed = 14, longest = 30, trail = 14, beam = 16, dashes = 1,
             rage = { aim = 22, lock = 9, speed = 16, dashes = 2 } },
         double_aim = { aim = 24, lock = 8, again = 18, beam = 12 },
-        dive = { rise = 16, follow = 36, lock = 18, beam = 14, height = 200 },
-        cross_combo = { first = 16, next = 12, lock = 6, beam = 10 },
+        -- his cross turns with the player while he falls and stops `aimLock`
+        -- updates before he lands
+        dive = { rise = 16, follow = 36, lock = 18, beam = 14, height = 200, aimLock = 10 },
+        cross_combo = { first = 16, next = 12, lock = 9, beam = 10 },
         -- the two lines follow the player (at most `turn` degrees an update)
         -- until they flash, so the X crosses where he stood (user request
         -- 2026-12-03: "내 위치로 혈사 ... X 고정위치가 아니라")
@@ -576,13 +585,41 @@ local function jointRoles(lr)
     return "plus", "x"
 end
 
--- A cross (+, or x when `diagonal`) told for tellT, flashing for lockT.
+-- In a rage every cross turns with the player while it is told (user request
+-- 2026-12-03: "분노에서는 십자 x하는거 다 플레이어 유도로해주라"): one arm keeps on
+-- him, at most `aimTurn` degrees an update, until the lines stop and flash,
+-- whether it is a + or an x. In a joint cross only one of the two is on him
+-- (no two patterns on the player at once): the one fired as x turns with him
+-- too but keeps him in the middle of a gap.
+local function crossAim(npc, run, center)
+    local a = angleTo(center, targetOf(npc).Position)
+    if run.role == "x" and run.pattern == "cross" then a = a + 45 end
+    return a
+end
+
+-- Turn a cross's angle toward `want` by its nearest arm, at most `most`.
+local function turnCross(base, want, most)
+    local d = turn(base, want)
+    d = ((d + 45) % 90) - 45
+    return base + math.max(-most, math.min(most, d))
+end
+
+-- A cross (+, or x when `diagonal`; aimed at the player in a rage) told for
+-- tellT, flashing for lockT.
 local function crossStep(npc, run, t, tellT, lockT, timeout, diagonal)
     local hash = GetPtrHash(npc)
-    local base = diagonal and 45 or 0
+    local aimed = run.patternRage == true
     if t == 1 then
-        for _, a in ipairs(crossAngles(base)) do tell(hash, npc.Position, a, nil) end
+        run.crossBase = aimed and crossAim(npc, run, npc.Position) or (diagonal and 45 or 0)
+        run.crossLines = {}
+        for _, a in ipairs(crossAngles(run.crossBase)) do
+            run.crossLines[#run.crossLines + 1] = tell(hash, npc.Position, a, nil)
+        end
+    elseif aimed and t < tellT then
+        run.crossBase = turnCross(run.crossBase, crossAim(npc, run, npc.Position), D.data.fallen.aimTurn)
+        for k, line in ipairs(run.crossLines or {}) do line.angle = run.crossBase + (k - 1) * 90 end
     end
+    local base = run.crossBase
     if t == tellT then
         lockTells(hash)
         play("charge")
@@ -788,8 +825,9 @@ function FALLEN_PATTERNS.dive(npc, run, t)
         end
         -- his cross's lines ride on the mark
         run.diag = diagonalFor(npc, run)
+        run.diveBase = run.diag and 45 or 0
         run.lines = {}
-        for _, a in ipairs(crossAngles(run.diag and 45 or 0)) do
+        for _, a in ipairs(crossAngles(run.diveBase)) do
             run.lines[#run.lines + 1] = tell(hash, targetOf(npc).Position, a, nil)
         end
     end
@@ -799,10 +837,15 @@ function FALLEN_PATTERNS.dive(npc, run, t)
         if mark then mark.Position = at end
         for _, line in ipairs(run.lines or {}) do line.from = at end
     end
-    if t == follow then
-        lockTells(hash)
-        play("charge")
+    if t == follow then play("charge") end
+    -- the mark stays, and while he falls his cross turns with the player (a
+    -- dive only comes in a rage; see crossAim), stopping and flashing
+    -- `aimLock` updates before he lands
+    if t > follow and t < lock - p.aimLock and mark then
+        run.diveBase = turnCross(run.diveBase, angleTo(mark.Position, targetOf(npc).Position), D.data.fallen.aimTurn)
+        for k, line in ipairs(run.lines or {}) do line.angle = run.diveBase + (k - 1) * 90 end
     end
+    if t == lock - p.aimLock then lockTells(hash) end
     if t > follow and t < lock then
         -- he falls onto the mark, faster and faster
         local at = mark and mark.Position or npc.Position
@@ -824,7 +867,7 @@ function FALLEN_PATTERNS.dive(npc, run, t)
         npc.EntityCollisionClass = run.collision or 4
         if mark then mark:Remove() end
         dropTells(hash)
-        for _, a in ipairs(crossAngles(run.diag and 45 or 0)) do beam(npc, npc.Position, a, p.beam) end
+        for _, a in ipairs(crossAngles(run.diveBase or 0)) do beam(npc, npc.Position, a, p.beam) end
         play("fire")
         play("rise")
         Game():ShakeScreen(8)

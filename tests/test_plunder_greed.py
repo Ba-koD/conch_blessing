@@ -7,6 +7,7 @@ his summon (state 13) one of five patterns or three combos runs instead, never
 the same twice in a row; every pattern opens with its own tell and sound and a
 windup; after it he rests; under half health he rages: more coins, faster,
 combos weigh twice and a pattern also starts by itself after a shorter rest.
+His coins pass rocks and walls and fly out of the room.
 These offline doubles check the module's own rules; the engine side (his
 states, frames and movement while his AI is skipped) is measured in game.
 """
@@ -29,7 +30,7 @@ function V:Length() return math.sqrt(self.X*self.X+self.Y*self.Y) end
 function V:Resized(n) local l=self:Length(); return Vector(self.X/l*n,self.Y/l*n) end
 function V:GetAngleDegrees() return math.deg(math.atan(self.Y,self.X)) end
 Vector.FromAngle=function(a) local r=math.rad(a); return Vector(math.cos(r),math.sin(r)) end
-function Color(...) return {...} end
+function Color(r,g,b,a,ro,go,bo) return {R=r,G=g,B=b,A=a,RO=ro or 0,GO=go or 0,BO=bo or 0} end
 function EntityPtr(e) return {Ref=e} end
 function GetPtrHash(e) return e end
 EntityType={ENTITY_EFFECT=1000,ENTITY_PROJECTILE=9,ENTITY_ULTRA_COIN=293}
@@ -58,8 +59,11 @@ function RNG()
 end
 spawned={}
 function entity(t,v,pos,vel)
-    local e={Type=t,Variant=v,Position=pos,Velocity=vel or Vector(0,0),alive=true,data={}}
+    local e={Type=t,Variant=v,Position=pos,Velocity=vel or Vector(0,0),alive=true,data={},flags=0,
+        Color=Color(1,1,1,1,0,0,0)}
     function e:Exists() return self.alive end
+    function e:Die() self.alive=false; self.died=true end
+    function e:AddProjectileFlags(f) self.flags=self.flags|f end
     function e:IsDead() return false end
     function e:Remove() self.alive=false end
     function e:GetData() return self.data end
@@ -69,7 +73,11 @@ function entity(t,v,pos,vel)
 end
 player=entity(1,0,Vector(320,400)); player.Velocity=Vector(2,0)
 Isaac={Spawn=function(t,v,s,pos,vel,spawner)
-        local e=entity(t,v,pos,vel); e.spawner=spawner; spawned[#spawned+1]=e; return e end,
+        local e=entity(t,v,pos,vel); e.spawner=spawner; e.SpawnerEntity=spawner; spawned[#spawned+1]=e; return e end,
+    FindByType=function(t,v)
+        local n={}
+        for _,e in ipairs(spawned) do if e.alive and e.Type==t and (v==nil or e.Variant==v) then n[#n+1]=e end end
+        return n end,
     GetPlayer=function() return player end}
 function greed(hp,maxhp)
     local sprite={anim=nil,frame=0,FlipX=false}
@@ -92,7 +100,10 @@ function step(g)
     frame=frame+1
     local skip=G.onPreNpcUpdate(nil,g)
     if g.Velocity then g.Position=g.Position+g.Velocity end
-    for _,e in ipairs(spawned) do if e.Type==9 and e.alive then e.Position=e.Position+e.Velocity end end
+    for _,e in ipairs(spawned) do if e.Type==9 and e.alive then
+        e.Position=e.Position+e.Velocity
+        if e.flags&16==16 then e.Color=Color(0.2,0.2,0.2,0.5,0.69,0.69,0.69) end
+    end end
     G.update(frame)
     return skip
 end
@@ -359,6 +370,70 @@ class PlunderGreedTests(unittest.TestCase):
             return ok, #sounds
         ''')
         self.assertEqual(result, (True, 3))
+
+    def test_his_coins_pass_rocks_and_fly_out_of_the_room(self):
+        # User requests 2026-12-03: "동전 지형관통으로해줘", then, when they broke
+        # at the wall, "그니깐 방밖으로 날아가게하라고". Measured that day: a GHOST
+        # coin passes a rock a plain one breaks on, and the wall too; one far
+        # outside, where nobody sees it, is removed.
+        result = self.run_lua('''
+            function room:GetTopLeftPos() return Vector(60,140) end
+            function room:GetBottomRightPos() return Vector(580,420) end
+            local g=greed(); ours[g]=true; g.State=13; T.force(g,'ring')
+            for _=1,G.data.ring.first do step(g) end
+            local c=coins()
+            local ghost=0
+            for _,e in ipairs(c) do if e.flags&16==16 then ghost=ghost+1 end end
+            -- the coin flying right (angle 0) leaves the room past x 580
+            local right=c[1]
+            local outside=false
+            for _=1,80 do
+                step(g)
+                if right.alive and right.Position.X>600 then outside=true end
+            end
+            local tracked=false
+            for _,r in ipairs(T.shots()) do if r.ptr.Ref==right then tracked=true end end
+            return #c, ghost, outside, right.alive, right.died==true,
+                right.Position.X>580+G.data.outside, tracked
+        ''')
+        self.assertEqual(result, (10, 10, True, False, False, True, False))
+
+    def test_his_coins_keep_their_own_yellow(self):
+        # User request 2026-12-03: "spectral 한다해도 기본 노란색은 유지해줘".
+        # Measured that day: the engine paints a GHOST coin grey and half
+        # see-through (0.2, 0.5 alpha, 0.69 offset) in every update of the
+        # coin; set back after it, the coin renders in its own colour.
+        result = self.run_lua('''
+            local g=greed(); ours[g]=true; g.State=13; T.force(g,'ring')
+            for _=1,G.data.ring.first do step(g) end
+            local c=coins()
+            local own=Isaac.Spawn(9,7,0,Vector(320,220),Vector(0,5),g)
+            own.Color=Color(1,0.9,0.4,1,0,0,0)
+            local bad=0
+            for _=1,10 do
+                step(g)
+                for _,e in ipairs(c) do
+                    if e.alive and (e.Color.R~=1 or e.Color.A~=1 or e.Color.RO~=0) then bad=bad+1 end
+                end
+            end
+            return #c, bad, own.flags, own.Color.R, own.Color.G, own.Color.B, own.Color.A, own.Color.RO
+        ''')
+        self.assertEqual(result, (10, 0, 16, 1, 0.9, 0.4, 1, 0))
+
+    def test_his_own_three_shots_pass_rocks_too(self):
+        # his three-shot attack comes out as coins (plunder.lua); they are
+        # adopted once with the same flag, and nobody else's coin is touched
+        result = self.run_lua('''
+            local g=greed(); ours[g]=true
+            step(g)
+            local own=Isaac.Spawn(9,7,0,Vector(320,220),Vector(0,5),g)
+            local other=Isaac.Spawn(9,7,0,Vector(100,220),Vector(0,5),entity(50,0,Vector(0,0)))
+            step(g); step(g)
+            local n=0
+            for _,r in ipairs(T.shots()) do if r.ptr.Ref==own then n=n+1 end end
+            return own.flags, n, other.flags, #T.shots()
+        ''')
+        self.assertEqual(result, (16, 1, 0, 1))
 
     def test_clear_takes_every_coin_mark_and_bomb_coin(self):
         result = self.run_lua('''
