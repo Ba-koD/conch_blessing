@@ -825,6 +825,7 @@ return {
                 "Touching an item you can't afford makes you pay all your coins and fight Special Greed",
                 "#Special Greed's health is the coins short x your DPS x the item's quality (at least 1)",
                 "#A heart deal that would leave you less health than its price costs no health and brings the Special Fallen instead (with 33x your DPS in health each)",
+                "#{{Heart}} A red heart counts as three {{SoulHeart}} soul hearts in that check",
                 "#50% chance Special Satan comes instead of the Special Fallen",
                 "#{{Warning}} REPENTOGON recommended",
             },

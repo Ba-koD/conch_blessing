@@ -1109,6 +1109,55 @@ S.add("PLUNDER", "deal_affordable", { conditions = true }, function(plan, id)
     end)
 end)
 
+-- One heart container and a soul heart: paying a one-heart deal would leave
+-- the soul heart, less than the heart's worth with a red heart as three soul
+-- hearts (user decision 2026-12-03): not paid, one Fallen.
+S.add("PLUNDER", "soul_short", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 2, 2, 2)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2, nil, "fallen")
+    end)
+    plan.check("a one-heart deal, and its description names one Fallen", function(player, ctx)
+        local want = ConchBlessing.Locale.text("ui.plunder.fallen", "1", P().formatHealth(ctx.dps * FALLEN_TIMES),
+            P().formatHealth(ctx.dps), tostring(FALLEN_TIMES))
+        return ctx.price == PickupPrice.PRICE_ONE_HEART and P().eidLine(ctx.target, player) == want,
+            string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
+    end)
+    touch(plan, "1-heart deal with 1 container and 1 soul heart")
+    plan.check("one Fallen, no health paid", function(player, ctx)
+        local n = #enemies(FALLEN, true)
+        return n == 1 and player:GetMaxHearts() == ctx.max0 and player:GetSoulHearts() == ctx.soul0,
+            string.format("%d Fallen, containers %d, soul %d", n, player:GetMaxHearts(), player:GetSoulHearts())
+    end)
+    win(plan, "the Fallen killed", FALLEN)
+    plan.check("the deal cost no health", function(player, ctx)
+        return player:GetMaxHearts() == ctx.max0 and player:GetHearts() == ctx.red0 and player:GetSoulHearts() == ctx.soul0,
+            string.format("containers %d red %d soul %d", player:GetMaxHearts(), player:GetHearts(), player:GetSoulHearts())
+    end)
+end)
+
+-- One heart container and three soul hearts: the soul hearts left are the
+-- heart's worth, so the one-heart deal is paid as usual.
+S.add("PLUNDER", "soul_enough", { conditions = true }, function(plan, id)
+    setup(plan, id, function(player, ctx)
+        setHealth(player, 2, 2, 6)
+        ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -2)
+    end)
+    plan.check("a one-heart deal, and its description has no plunder line", function(player, ctx)
+        return ctx.price == PickupPrice.PRICE_ONE_HEART and P().eidLine(ctx.target, player) == nil,
+            string.format("price %d line %s", ctx.price, tostring(P().eidLine(ctx.target, player)))
+    end)
+    touch(plan, "1-heart deal with 1 container and 3 soul hearts")
+    plan.wait(30)
+    plan.check("paid with the heart container, the soul hearts kept, no fight", function(player, ctx)
+        return player:GetMaxHearts() == ctx.max0 - 2 and player:GetSoulHearts() == ctx.soul0
+            and player:GetCollectibleNum(ctx.item) == ctx.held0 + 1 and #enemies(FALLEN) == 0 and #enemies(SATAN) == 0
+            and P()._test.fight() == nil, string.format("containers %d -> %d, soul %d -> %d, held %d, %d Fallen",
+                ctx.max0, player:GetMaxHearts(), ctx.soul0, player:GetSoulHearts(), player:GetCollectibleNum(ctx.item),
+                #enemies(FALLEN))
+    end)
+end)
+
 -- Only the fight's own enemies drop nothing: a Greed that is not from a fight,
 -- killed right after one while the fight's drops are still being stopped,
 -- drops as usual. (The engine drops nothing for a Greed killed while another

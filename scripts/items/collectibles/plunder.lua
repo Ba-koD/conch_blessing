@@ -14,7 +14,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --           paid as usual; one that would leave less (the hearts of its price
 --           are missing, paying kills, or what is left is less than the price:
 --           user decision 2026-12-02, replacing "only when paying kills",
---           which almost never happened) is not paid and brings the Fallen
+--           which almost never happened; both weighed with a red heart as
+--           three soul hearts, user decision 2026-12-03) is not paid and brings the Fallen
 --           instead, one for a
 --           deal of at most one heart's worth and two for a dearer one (one
 --           heart, one or two soul hearts: 1; two hearts, three soul hearts,
@@ -99,6 +100,12 @@ M.data = {
     -- all (user decisions 2026-12-03, "체력 거래는 내 데미지 66배로", the whole
     -- deal, then "dps 66배로": the DPS in place of the damage)
     fallenTimes = 33,
+    -- what a red half heart (and a heart container's half of a price) is worth
+    -- in soul half hearts when a heart deal is weighed: one heart is three soul
+    -- hearts, as the engine prices a one-heart deal for a player with no heart
+    -- container (user decision 2026-12-03), so soul hearts no longer stand in
+    -- for heart containers one for one
+    redWorth = 3,
     -- a deal that would start a fight is, one time in ten, simply taken for
     -- free instead (user requests 2026-12-03): decided by the deal's own seed,
     -- and never shown anywhere ("표시하지말고 모르게"): its description names the
@@ -159,12 +166,13 @@ M.HEART_COSTS = {
     [P.PRICE_ONE_HEART_AND_ONE_SOUL_HEART or -9] = { red = 1, soul = 2 },
 }
 
--- The health (half hearts) a player with this health would have left after
--- paying a deal of this price, or nil when the containers or soul hearts of
--- the price are missing. `health` is in half hearts: max = heart containers,
--- red (GetHearts: red in containers and in bone hearts), soul (black hearts
+-- The health a player with this health would have left after paying a deal
+-- of this price, worth counted in soul half hearts (a red half heart is
+-- M.data.redWorth of them), or nil when the containers or soul hearts of the
+-- price are missing. `health` is in half hearts: max = heart containers, red
+-- (GetHearts: red in containers and in bone hearts), soul (black hearts
 -- included), bone (bone hearts). The containers go with the red in them; a
--- bone heart is worth the red in it, or one hit when empty.
+-- bone heart is worth the red in it, or one hit (one soul half) when empty.
 function M.leftAfter(price, health)
     local cost = M.HEART_COSTS[price]
     if not cost or not health then return nil end
@@ -173,14 +181,16 @@ function M.leftAfter(price, health)
     local red = health.red or 0
     local inContainers = math.min(red, containers)
     local inBones = red - inContainers
-    local bones = inBones + math.max(0, (health.bone or 0) - math.ceil(inBones / 2))
-    return math.min(inContainers, containers - cost.red * 2) + (soul - cost.soul) + bones
+    local emptyBones = math.max(0, (health.bone or 0) - math.ceil(inBones / 2))
+    local redLeft = math.min(inContainers, containers - cost.red * 2) + inBones
+    return redLeft * M.data.redWorth + (soul - cost.soul) + emptyBones
 end
 
--- A deal's price in half hearts (a heart container counts as two).
+-- A deal's price in soul half hearts (a heart container is two red halves,
+-- each M.data.redWorth of them).
 function M.priceOf(price)
     local cost = M.HEART_COSTS[price]
-    return cost and cost.red * 2 + cost.soul or nil
+    return cost and cost.red * 2 * M.data.redWorth + cost.soul or nil
 end
 
 -- Whether paying a deal of this price would kill a player with this health:
@@ -192,7 +202,8 @@ function M.wouldKill(price, health)
 end
 
 -- Whether Plunder takes this deal by force: paying would leave the player
--- less health than the price (a deal that kills included).
+-- less health than the price, both weighed with a heart as three soul hearts
+-- (a deal that kills included).
 function M.tooDear(price, health)
     if not (M.HEART_COSTS[price] and health) then return false end
     local left = M.leftAfter(price, health)

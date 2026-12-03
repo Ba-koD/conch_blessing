@@ -186,8 +186,9 @@ class PlunderTests(unittest.TestCase):
                                   False))
 
     def test_a_heart_deal_is_too_dear_when_less_health_than_its_price_would_be_left(self):
-        # User decision 2026-12-02: fight when what is left after paying is less
-        # than the price (in half hearts; a container counts as two).
+        # User decisions 2026-12-02 and 2026-12-03: fight when what is left after
+        # paying is less than the price, both in soul half hearts with a red half
+        # heart (and a container's half of a price) worth three.
         result = self.run_lua('''
             local s=M.tooDear
             return
@@ -196,7 +197,7 @@ class PlunderTests(unittest.TestCase):
                 s(-1,{max=4,red=1,soul=0}),   -- half a heart left: less
                 s(-2,{max=6,red=6,soul=0}),   -- two hearts from three: one left, less
                 s(-2,{max=8,red=8,soul=0}),   -- two hearts from four: two left
-                s(-2,{max=6,red=6,soul=2}),   -- one heart and a soul heart left
+                s(-2,{max=6,red=6,soul=2}),   -- one heart and a soul heart left: four soul hearts' worth of six
                 s(-3,{max=0,red=0,soul=10}),  -- two soul hearts left of three
                 s(-3,{max=0,red=0,soul=12}),
                 s(-4,{max=4,red=4,soul=6}),   -- one heart and a soul heart left of three
@@ -206,10 +207,17 @@ class PlunderTests(unittest.TestCase):
                 s(-1,{max=0,red=0,soul=6}),   -- no container to pay: taken by force
                 s(15,{max=0,red=0,soul=0}),
                 s(-1,nil),
-                M.leftAfter(-2,{max=6,red=6,soul=2}), M.priceOf(-4), M.leftAfter(-1,{max=0,red=0,soul=6})
+                M.leftAfter(-2,{max=6,red=6,soul=2}), M.priceOf(-4), M.leftAfter(-1,{max=0,red=0,soul=6}),
+                s(-1,{max=2,red=2,soul=2}),   -- the last container for a soul heart: less
+                s(-1,{max=2,red=2,soul=4}),   -- two soul hearts left: less than a heart
+                s(-1,{max=2,red=2,soul=6}),   -- three soul hearts left: a heart's worth
+                s(-2,{max=4,red=4,soul=8}),   -- four soul hearts left: less than two hearts
+                s(-2,{max=4,red=4,soul=12}),  -- six soul hearts left: two hearts' worth
+                s(-4,{max=2,red=2,soul=10}),  -- three soul hearts left of a heart and two soul hearts
+                s(-4,{max=2,red=2,soul=14})
         ''')
-        self.assertEqual(result, (False, False, True, True, False, False, True, False, True, False, True, False, True,
-                                  False, False, 4, 6, None))
+        self.assertEqual(result, (False, False, True, True, False, True, True, False, True, False, True, False, True,
+                                  False, False, 8, 10, None, True, True, False, True, False, True, False))
 
     def test_health_follows_the_damage(self):
         result = self.run_lua('''
