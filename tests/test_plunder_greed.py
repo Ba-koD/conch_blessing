@@ -105,6 +105,39 @@ function busy(g) local r=T.runs()[g]; return r and (r.pattern or r.linkTo) end
 function played(id) local n=0 for _,s in ipairs(sounds) do if s.id==id then n=n+1 end end return n end
 '''
 
+VARIETY = r'''
+-- picks 60 patterns on each of 200 seeds; returns what a varied order needs
+function variety(pick, list, combos)
+    local function parts(name)
+        local p={[name]=true}
+        if combos and combos[name] then for _,q in ipairs(combos[name]) do p[q]=true end end
+        return p
+    end
+    local function share(a,b) for q in pairs(parts(a)) do if parts(b)[q] then return true end end return false end
+    local adjacent, between, late, count, total = 0, 0, 0, {}, 0
+    for seed=1,200 do
+        local r=RNG(); r:SetSeed(seed)
+        local run={rng=r}
+        local seq={}
+        for k=1,60 do
+            local name=pick(run, list, combos); run.last=name; seq[k]=name
+            count[name]=(count[name] or 0)+1; total=total+1
+        end
+        for k=2,#seq do if share(seq[k-1],seq[k]) then adjacent=adjacent+1 end end
+        for k=3,#seq do if seq[k-2]==seq[k] then between=between+1 end end
+        local firstAt={}
+        for k,name in ipairs(seq) do if not firstAt[name] then firstAt[name]=k end end
+        for _,name in ipairs(list) do if not firstAt[name] or firstAt[name]>2*#list then late=late+1 end end
+    end
+    local lo, hi = 1, 0
+    for _,name in ipairs(list) do
+        local share=(count[name] or 0)/total
+        lo=math.min(lo,share); hi=math.max(hi,share)
+    end
+    return adjacent, between, late, string.format('%.2f', lo*#list), string.format('%.2f', hi*#list)
+end
+'''
+
 
 class PlunderGreedTests(unittest.TestCase):
     def setUp(self):
@@ -122,6 +155,20 @@ class PlunderGreedTests(unittest.TestCase):
             return skip, #spawned, T.runs()[g]==nil, #sounds
         ''')
         self.assertEqual(result, (None, 0, True, 0))
+
+    def test_patterns_come_varied(self):
+        # User request 2026-12-03: "패턴도 최대한 같은패턴 사용하지말고 다양하게"
+        # (see the same test for the Fallen and Satan)
+        self.lua.execute(VARIETY)
+        result = self.run_lua('''
+            local list={}
+            for _,n in ipairs(G.data.patterns) do list[#list+1]=n end
+            for _,n in ipairs(G.data.comboOrder) do list[#list+1]=n end
+            return variety(G._test.pickVaried, list, G.data.combos)
+        ''')
+        self.assertEqual(result[:3], (0, 0, 0), result)
+        self.assertGreaterEqual(float(result[3]), 0.75, result)
+        self.assertLessEqual(float(result[4]), 1.25, result)
 
     def test_the_summon_starts_a_pattern_and_he_walks_again_after(self):
         result = self.run_lua('''

@@ -154,6 +154,39 @@ function readyFallen(at)
 end
 '''
 
+VARIETY = r'''
+-- picks 60 patterns on each of 200 seeds; returns what a varied order needs
+function variety(pick, list, combos)
+    local function parts(name)
+        local p={[name]=true}
+        if combos and combos[name] then for _,q in ipairs(combos[name]) do p[q]=true end end
+        return p
+    end
+    local function share(a,b) for q in pairs(parts(a)) do if parts(b)[q] then return true end end return false end
+    local adjacent, between, late, count, total = 0, 0, 0, {}, 0
+    for seed=1,200 do
+        local r=RNG(); r:SetSeed(seed)
+        local run={rng=r}
+        local seq={}
+        for k=1,60 do
+            local name=pick(run, list, combos); run.last=name; seq[k]=name
+            count[name]=(count[name] or 0)+1; total=total+1
+        end
+        for k=2,#seq do if share(seq[k-1],seq[k]) then adjacent=adjacent+1 end end
+        for k=3,#seq do if seq[k-2]==seq[k] then between=between+1 end end
+        local firstAt={}
+        for k,name in ipairs(seq) do if not firstAt[name] then firstAt[name]=k end end
+        for _,name in ipairs(list) do if not firstAt[name] or firstAt[name]>2*#list then late=late+1 end end
+    end
+    local lo, hi = 1, 0
+    for _,name in ipairs(list) do
+        local share=(count[name] or 0)/total
+        lo=math.min(lo,share); hi=math.max(hi,share)
+    end
+    return adjacent, between, late, string.format('%.2f', lo*#list), string.format('%.2f', hi*#list)
+end
+'''
+
 
 class PlunderDevilsTests(unittest.TestCase):
     def setUp(self):
@@ -549,32 +582,42 @@ class PlunderDevilsTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (True, True, True, True))
 
-    def test_every_pattern_comes_once_before_any_comes_again(self):
-        # User request 2026-12-03: "같은 패턴은 최대한 같이 쓰지말고". Satan's calm
-        # five (four patterns and a combo) each come once, then again, never the
-        # last one twice running.
-        result = self.run_lua('''
-            local s=npc(84,600,600); ours[s]=true; T.hold(s,false); step(s)
-            local r=T.runs()[s]
-            local picks, lastCount = {}, 0
-            local n=0
-            while #picks<10 and n<12000 do
-                step(s); n=n+1
-                if r.count>lastCount and r.last then
-                    lastCount=r.count
-                    if picks[#picks]~=r.last or r.queue==nil then picks[#picks+1]=r.last end
-                end
-            end
-            local pool=#D.data.satan.patterns+#D.data.satan.comboOrder
-            local first={}
-            for i=1,pool do first[picks[i]]=true end
-            local distinct=0
-            for _ in pairs(first) do distinct=distinct+1 end
-            local again=true
-            for i=2,#picks do if picks[i]==picks[i-1] then again=false end end
-            return #picks>=pool+1, distinct==pool, again
+    def test_patterns_come_varied(self):
+        # User requests 2026-12-03: "같은 패턴은 최대한 같이 쓰지말고", then
+        # "패턴도 최대한 같은패턴 사용하지말고 다양하게". Over 200 seeds of 60 picks:
+        # nothing shares a pattern with the one before it (a combo shares its
+        # own), none comes back with one other between, every one has come by
+        # twice the pool's length, and each comes about as often as the others
+        # (its share times the pool's size, lowest and highest).
+        self.lua.execute(VARIETY)
+        satan = self.run_lua('''
+            local c=D.data.satan
+            local list={}
+            for _,n in ipairs(c.patterns) do list[#list+1]=n end
+            for _,n in ipairs(c.comboOrder) do list[#list+1]=n end
+            return variety(T.pickVaried, list, c.combos)
         ''')
-        self.assertEqual(result, (True, True, True))
+        fallen = self.run_lua('''
+            local c=D.data.fallen
+            local list={}
+            for _,n in ipairs(c.patterns) do list[#list+1]=n end
+            for _,n in ipairs(c.rageOnly) do list[#list+1]=n end
+            return variety(T.pickVaried, list, c.combos)
+        ''')
+        for result in (satan, fallen):
+            self.assertEqual(result[:3], (0, 0, 0), result)
+            self.assertGreaterEqual(float(result[3]), 0.75, result)
+            self.assertLessEqual(float(result[4]), 1.25, result)
+
+    def test_a_forced_pattern_counts_as_picked(self):
+        result = self.run_lua('''
+            local s=npc(84,600,600); ours[s]=true; T.hold(s,true); step(s)
+            local r=T.runs()[s]
+            T.force(s,'spin')
+            step(s)
+            return r.shown and r.shown.spin~=nil, r.lastParts and r.lastParts.spin==true
+        ''')
+        self.assertEqual(result, (True, True))
 
     def test_satan_stands_right_in_front_of_a_door_in_the_top_wall(self):
         result = self.run_lua('''
@@ -624,8 +667,9 @@ class PlunderDevilsTests(unittest.TestCase):
         self.assertEqual(result, (6, True, True, True, True, '50'))
 
     def test_spin_turns_come_from_his_rng_and_stay_within_reach(self):
-        # Every pattern's turns differ, each goes `least` or more at most `rate`
-        # an update, and the beams never leave `swing` of the aim.
+        # Every pattern's turns differ, each goes `least` or more (a raging
+        # fake, on the same way after a stop, `fakeLeast`) at most `rate` an
+        # update, and the beams never leave `swing` of the aim.
         result = self.run_lua('''
             local p=D.data.satan.spin
             local ok, seen, counts = true, {}, {}
@@ -635,10 +679,11 @@ class PlunderDevilsTests(unittest.TestCase):
                     local turns, life = T.spinTurns({rng=rng}, rage)
                     local rate=rage and p.rage.rate or p.rate
                     local offset=0
-                    for _,turn in ipairs(turns) do
+                    for i,turn in ipairs(turns) do
                         offset=offset+turn.delta
                         if math.abs(offset)>p.swing+1e-6 then ok=false end
-                        if math.abs(turn.delta)<p.least-1e-6 then ok=false end
+                        local fake=rage and i>1 and (turn.delta>0)==(turns[i-1].delta>0)
+                        if math.abs(turn.delta)<(fake and p.rage.fakeLeast or p.least)-1e-6 then ok=false end
                         if turn.speed>rate+1e-6 then ok=false end
                     end
                     counts[rage and 'rage' or 'calm']=#turns
@@ -651,6 +696,27 @@ class PlunderDevilsTests(unittest.TestCase):
             return ok, counts.calm, counts.rage, kinds>10
         ''')
         self.assertEqual(result, (True, 4, 6, True))
+
+    def test_only_a_raging_spin_goes_on_the_same_way_and_a_little_slower(self):
+        # User requests 2026-12-03: "멈춘 다음에 그방향 그대로 진행할수도있어. 그대신
+        # 속도는 아주살짝 늦추면될듯", then "같은방향 페이크는 분노에만넣자".
+        result = self.run_lua('''
+            local p=D.data.satan.spin
+            local same, total = {calm=0, rage=0}, {calm=0, rage=0}
+            for seed=1,200 do
+                for _,rage in ipairs({false,true}) do
+                    local key=rage and 'rage' or 'calm'
+                    local rng=RNG(); rng:SetSeed(seed,35)
+                    local turns=T.spinTurns({rng=rng}, rage)
+                    for i=2,#turns do
+                        total[key]=total[key]+1
+                        if (turns[i].delta>0)==(turns[i-1].delta>0) then same[key]=same[key]+1 end
+                    end
+                end
+            end
+            return same.calm, same.rage/total.rage>0.1 and same.rage/total.rage<0.4, p.rage.rate<1.6 and p.rage.rate>=1.4
+        ''')
+        self.assertEqual(result, (0, True, True))
 
     def test_raging_spin_is_quicker_with_more_turns(self):
         result = self.run_lua('''
@@ -1018,6 +1084,37 @@ class PlunderDevilsTests(unittest.TestCase):
             return cage, table.concat(order,'>'), D.evidence.links
         ''')
         self.assertEqual(result, (0, 'slam>scissors', 1))
+
+    def test_after_the_scissors_he_flies_home_before_the_next_pattern(self):
+        # User report 2026-12-03: with no rest the next pattern began in the
+        # middle of the room where the scissors left him ("8혈사 패턴 끝나고
+        # 무조건 자기자리로 돌아가게해줘 6자도 원래 위에있을때 기준이야").
+        result = self.run_lua('''
+            local s=npc(84,600,600); ours[s]=true; T.hold(s,true); step(s)
+            local r=T.runs()[s]
+            local home=D.home()
+            T.force(s,'scissors')
+            local n=0
+            repeat step(s); n=n+1 until not busy(s) or n>2000
+            local leftAt=(s.Position-home):Length()
+            T.hold(s,false)
+            local flew, k = 0, 0
+            while not busy(s) and k<200 do
+                step(s); k=k+1
+                if r.flight then flew=flew+1 end
+            end
+            local startAt=(s.Position-home):Length()
+            -- a forced pattern waits for home too
+            local s2=npc(84,600,600); ours[s2]=true; T.hold(s2,true); step(s2)
+            s2.Position=home+Vector(0,160)
+            T.force(s2,'spin')
+            step(s2)
+            local waited=not busy(s2)
+            local m=0
+            while not busy(s2) and m<200 do step(s2); m=m+1 end
+            return leftAt>40, flew>0, startAt<=4, waited, (s2.Position-home):Length()<=4
+        ''')
+        self.assertEqual(result, (True, True, True, True, True))
 
     def test_satan_starts_his_next_pattern_at_once(self):
         # user request 2026-12-03: "패턴 딜레이 0으로해줄수있나 사탄만"

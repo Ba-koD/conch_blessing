@@ -822,10 +822,10 @@ return {
             name = "Plunder",
             description = "Grand Theft Auto!",
             eid = {
-                "Touching an item you can't afford makes you pay all your coins and fight Greed",
-                "#Greed has 3x your damage in health for every coin short",
-                "#A heart deal that would leave you less health than its price costs no health and brings The Fallen instead (with 33x your damage in health)",
-                "#50% chance Satan comes instead of The Fallen",
+                "Touching an item you can't afford makes you pay all your coins and fight Special Greed",
+                "#Special Greed has 3x your damage in health for every coin short",
+                "#A heart deal that would leave you less health than its price costs no health and brings the Special Fallen instead (with 33x your damage in health)",
+                "#50% chance Special Satan comes instead of the Special Fallen",
                 "#{{Warning}} REPENTOGON recommended",
             },
         },
@@ -1093,7 +1093,7 @@ return {
                 bug_fix = "Bug Fix: curses removed",
             },
         },
-        plunder = { greed = "{{Warning}} Plunder: Greed (%s health, %sx your damage)", fallen = "{{Warning}} Plunder: The Fallen x%s (%s health each, %sx your damage)", satan = "{{Warning}} Plunder: Satan (%s health, %sx your damage)" },
+        plunder = { greed = "{{Warning}} Plunder: Special Greed (%s health, %sx your damage)", fallen = "{{Warning}} Plunder: Special Fallen x%s (%s health each, %sx your damage)", satan = "{{Warning}} Plunder: Special Satan (%s health, %sx your damage)" },
         gebo = {
             options = "#{{Card%s}} Turns into one of %s",
             none = "#{{Card%s}} Cannot change",

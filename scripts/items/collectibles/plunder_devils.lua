@@ -201,12 +201,18 @@ D.data = {
         -- at 2.5-3.5 an update were too narrow and too quick): after `pause`,
         -- each of `moves` turns goes `least` or more, at `rate` degrees an
         -- update, to a new angle at most `swing` from where they were aimed, and
-        -- they stop `holdMin`-`holdMax` updates before the next, turning back
-        -- with chance `flip`. Going round with them, a player within 190 of him
-        -- keeps up walking 4 px an update (140 in a rage), the user's measure
+        -- they stop `holdMin`-`holdMax` updates before the next, which turns
+        -- back. Only in a rage, with chance `fake`, the next goes on the same
+        -- way after the stop instead, `fakeLeast` or more while `swing` leaves
+        -- room, a little slower for it (user requests 2026-12-03: "멈춘 다음에
+        -- 그방향 그대로 진행할수도있어 ... 속도는 아주살짝 늦추면될듯", "같은방향
+        -- 페이크는 분노에만넣자"; the rage rate was 1.6, and calm ones turned on
+        -- the same way 30% of the time). Going round with them, a player
+        -- within 190 of him keeps up walking 4 px an update (150 in a rage)
         spin = { beams = 6, aim = 36, turn = 3, lock = 12, pause = 14, swing = 50, least = 25, rate = 1.2, moves = 4,
-            holdMin = 10, holdMax = 16, flip = 0.7,
-            rage = { aim = 26, lock = 12, pause = 12, rate = 1.6, moves = 6, holdMin = 8, holdMax = 12 } },
+            holdMin = 10, holdMax = 16, fake = 0,
+            rage = { aim = 26, lock = 12, pause = 12, rate = 1.5, moves = 6, holdMin = 8, holdMax = 12,
+                fake = 0.4, fakeLeast = 12 } },
     },
     rageAt = 0.5,
     tellColor = { 1, 0.1, 0.1 },
@@ -1053,7 +1059,15 @@ local function spinTurns(run, rage)
         turns[#turns + 1] = { at = at, delta = dir * amount, speed = amount / span }
         offset = offset + dir * amount
         at = at + span + holdMin + run.rng:RandomInt(holdMax - holdMin + 1)
-        if run.rng:RandomFloat() < p("flip") then dir = -dir end
+        -- back the other way, or in a rage now and then on the same way (a fake)
+        least = p("least")
+        local onward = dir > 0 and (swing - offset) or (swing + offset)
+        local fakeLeast = p("fakeLeast")
+        if fakeLeast and onward >= fakeLeast and run.rng:RandomFloat() < p("fake") then
+            least = fakeLeast
+        else
+            dir = -dir
+        end
     end
     return turns, at
 end
@@ -1225,41 +1239,81 @@ local function poolFor(kind, run, duo)
     return list
 end
 
--- Every pattern is used once before any comes again (user request
--- 2026-12-03: "같은 패턴은 최대한 같이 쓰지말고"): a bag of the ones not used since
--- it was last filled, refilled when empty, and never the last one first.
-local function fromBag(run, list)
-    run.used = run.used or {}
-    local left, seen = {}, {}
+-- What comes next (user requests 2026-12-03: "같은 패턴은 최대한 같이 쓰지말고",
+-- then "패턴도 최대한 같은패턴 사용하지말고 다양하게"): never anything sharing a
+-- pattern with the last one (a combo shares its own two), one never picked
+-- first, otherwise one of the half picked longest ago, at random. Simulated on
+-- 300 seeds of 60 picks each: every pattern comes about as often as the others
+-- and none comes back with only one other between.
+local function partsOf(name, combos)
+    local parts = { name }
+    local combo = combos and combos[name]
+    if combo then
+        for _, part in ipairs(combo) do parts[#parts + 1] = part end
+    end
+    return parts
+end
+
+local function noteChoice(run, name, combos)
+    run.picks = (run.picks or 0) + 1
+    run.shown = run.shown or {}
+    run.shown[name] = run.picks
+    run.lastParts = {}
+    for _, part in ipairs(partsOf(name, combos)) do run.lastParts[part] = true end
+end
+
+local function sharesLast(run, name, combos)
+    if not run.lastParts then return false end
+    for _, part in ipairs(partsOf(name, combos)) do
+        if run.lastParts[part] then return true end
+    end
+    return false
+end
+
+local function pickVaried(run, list, combos)
+    run.shown = run.shown or {}
+    local all, cands, seen = {}, {}, {}
     for _, name in ipairs(list) do
-        if not run.used[name] and not seen[name] then
+        if not seen[name] then
             seen[name] = true
-            left[#left + 1] = name
+            local entry = { name = name, at = run.shown[name] or -1, key = run.rng:RandomFloat() }
+            all[#all + 1] = entry
+            if not sharesLast(run, name, combos) then cands[#cands + 1] = entry end
         end
     end
-    if #left == 0 then
-        run.used = {}
-        for _, name in ipairs(list) do
-            if name ~= run.last and not seen[name] then
-                seen[name] = true
-                left[#left + 1] = name
-            end
+    if #cands == 0 then
+        for _, entry in ipairs(all) do
+            if entry.name ~= run.last then cands[#cands + 1] = entry end
         end
-        if #left == 0 then left = { list[1] } end
+        if #cands == 0 then cands = all end
     end
-    local name = left[run.rng:RandomInt(#left) + 1]
-    run.used[name] = true
+    local fresh = {}
+    for _, entry in ipairs(cands) do
+        if entry.at < 0 then fresh[#fresh + 1] = entry end
+    end
+    local from = fresh
+    if #fresh == 0 then
+        table.sort(cands, function(a, b)
+            if a.at ~= b.at then return a.at < b.at end
+            return a.key < b.key
+        end)
+        from = {}
+        for i = 1, math.max(1, math.ceil(#cands / 2)) do from[i] = cands[i] end
+    end
+    local name = from[run.rng:RandomInt(#from) + 1].name
+    noteChoice(run, name, combos)
     return name
 end
 
 local function choose(kind, run, duo)
+    local c = cfg(kind)
     if run.forced then
         local name = run.forced
         run.forced = nil
-        if run.used then run.used[name] = true end
+        noteChoice(run, name, c.combos)
         return name
     end
-    return fromBag(run, poolFor(kind, run, duo))
+    return pickVaried(run, poolFor(kind, run, duo), c.combos)
 end
 
 local function begin(npc, run, name, role)
@@ -1353,6 +1407,14 @@ end
 
 local function busy(run) return run.pattern ~= nil or run.linkTo ~= nil or run.waitFor ~= nil end
 
+-- Satan starts every pattern from his place, landed: with no rest after a
+-- pattern the next one began where the scissors had left him, in the middle of
+-- the room (user report 2026-12-03, "8혈사 패턴 끝나고 무조건 자기자리로
+-- 돌아가게해줘 6자도 원래 위에있을때 기준이야"); until then he flies home.
+local function awayFromHome(npc, run)
+    return npc.Type == SATAN and (run.flight ~= nil or (satanHome() - npc.Position):Length() > 4)
+end
+
 -- The two Fallen of a fight, the first one leading.
 local function duoOf(npc)
     local list = bound.fallens()
@@ -1414,6 +1476,10 @@ function D.onPreNpcUpdate(_, npc)
     checkRage(npc, run)
     if run.rage then npc:SetColor(Color(1, 0.65, 0.65, 1, 0.2, 0, 0), 2, 1, false, false) end
     if run.linkTo then
+        if awayFromHome(npc, run) then
+            idle(npc, run, frame)
+            return true
+        end
         hold(npc)
         if frame < run.linkUntil then return true end
         local name = run.linkTo
@@ -1442,7 +1508,7 @@ function D.onPreNpcUpdate(_, npc)
         -- Satan lands first: a pattern begun mid-flight left him hanging in the
         -- air without collision, untouchable, and then jumped him home in one
         -- update when it ended (user reports 2026-12-03, "무적되던데", "텔포")
-        if (run.forced == nil and (frame < run.restUntil or run.hold)) or (npc.Type == SATAN and run.flight) then
+        if (run.forced == nil and (frame < run.restUntil or run.hold)) or awayFromHome(npc, run) then
             idle(npc, run, frame)
             return true
         end
@@ -1709,6 +1775,8 @@ D._test = {
     scissorsLegs = scissorsLegs,
     diagonalFor = diagonalFor,
     spinTurns = spinTurns,
+    pickVaried = pickVaried,
+    partsOf = partsOf,
 }
 
 return D

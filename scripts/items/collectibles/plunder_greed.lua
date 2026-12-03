@@ -309,32 +309,69 @@ local function runOf(npc)
     return run
 end
 
--- What he does next: a single pattern or a combo, never the last one again;
--- in a rage the combos weigh twice.
--- Every pattern is used once before any comes again (user request
--- 2026-12-03: "같은 패턴은 최대한 같이 쓰지말고"): a bag of the ones not used since
--- it was last filled, refilled when empty, and never the last one first.
-local function fromBag(run, list)
-    run.used = run.used or {}
-    local left, seen = {}, {}
+-- What comes next (user requests 2026-12-03: "같은 패턴은 최대한 같이 쓰지말고",
+-- then "패턴도 최대한 같은패턴 사용하지말고 다양하게"): never anything sharing a
+-- pattern with the last one (a combo shares its own two), one never picked
+-- first, otherwise one of the half picked longest ago, at random. Simulated on
+-- 300 seeds of 60 picks each: every pattern comes about as often as the others
+-- and none comes back with only one other between.
+local function partsOf(name, combos)
+    local parts = { name }
+    local combo = combos and combos[name]
+    if combo then
+        for _, part in ipairs(combo) do parts[#parts + 1] = part end
+    end
+    return parts
+end
+
+local function noteChoice(run, name, combos)
+    run.picks = (run.picks or 0) + 1
+    run.shown = run.shown or {}
+    run.shown[name] = run.picks
+    run.lastParts = {}
+    for _, part in ipairs(partsOf(name, combos)) do run.lastParts[part] = true end
+end
+
+local function sharesLast(run, name, combos)
+    if not run.lastParts then return false end
+    for _, part in ipairs(partsOf(name, combos)) do
+        if run.lastParts[part] then return true end
+    end
+    return false
+end
+
+local function pickVaried(run, list, combos)
+    run.shown = run.shown or {}
+    local all, cands, seen = {}, {}, {}
     for _, name in ipairs(list) do
-        if not run.used[name] and not seen[name] then
+        if not seen[name] then
             seen[name] = true
-            left[#left + 1] = name
+            local entry = { name = name, at = run.shown[name] or -1, key = run.rng:RandomFloat() }
+            all[#all + 1] = entry
+            if not sharesLast(run, name, combos) then cands[#cands + 1] = entry end
         end
     end
-    if #left == 0 then
-        run.used = {}
-        for _, name in ipairs(list) do
-            if name ~= run.last and not seen[name] then
-                seen[name] = true
-                left[#left + 1] = name
-            end
+    if #cands == 0 then
+        for _, entry in ipairs(all) do
+            if entry.name ~= run.last then cands[#cands + 1] = entry end
         end
-        if #left == 0 then left = { list[1] } end
+        if #cands == 0 then cands = all end
     end
-    local name = left[run.rng:RandomInt(#left) + 1]
-    run.used[name] = true
+    local fresh = {}
+    for _, entry in ipairs(cands) do
+        if entry.at < 0 then fresh[#fresh + 1] = entry end
+    end
+    local from = fresh
+    if #fresh == 0 then
+        table.sort(cands, function(a, b)
+            if a.at ~= b.at then return a.at < b.at end
+            return a.key < b.key
+        end)
+        from = {}
+        for i = 1, math.max(1, math.ceil(#cands / 2)) do from[i] = cands[i] end
+    end
+    local name = from[run.rng:RandomInt(#from) + 1].name
+    noteChoice(run, name, combos)
     return name
 end
 
@@ -342,13 +379,13 @@ local function choose(run)
     if run.forced then
         local name = run.forced
         run.forced = nil
-        if run.used then run.used[name] = true end
+        noteChoice(run, name, G.data.combos)
         return name
     end
     local list = {}
     for _, name in ipairs(G.data.patterns) do list[#list + 1] = name end
     for _, name in ipairs(G.data.comboOrder) do list[#list + 1] = name end
-    return fromBag(run, list)
+    return pickVaried(run, list, G.data.combos)
 end
 
 local function begin(npc, run, name)
@@ -572,6 +609,7 @@ G._test = {
     -- a bench holds him: only forced patterns run
     hold = function(npc, on) runOf(npc).hold = on end,
     patterns = PATTERNS,
+    pickVaried = pickVaried,
 }
 
 return G

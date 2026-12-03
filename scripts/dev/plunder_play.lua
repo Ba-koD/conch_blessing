@@ -8,10 +8,9 @@
 --                               guarded by Satan
 --   cb test plunder play stop   ends the play mode (the pedestals stay)
 --
--- While it is on, each guard shows every pattern it has before it repeats any:
--- the calm ones first, and once he is under half health (his rage) every rage
--- pattern, the rage-only ones first, then he picks at random as usual. Rests
--- are kept. Fighting needs low health (a heart deal that leaves enough is just
+-- The guards pick their patterns themselves, as in a real fight (one never
+-- picked first, and nothing sharing a part with the last one); the play mode
+-- only names each one as it starts. Rests are kept. Fighting needs low health (a heart deal that leaves enough is just
 -- paid), so a fight's start adds three soul hearts and its end puts the
 -- player back on two red hearts and no coins for the next pedestal. The pattern
 -- running is written at the bottom of the screen.
@@ -22,7 +21,6 @@ local GREED, FALLEN, SATAN = EntityType.ENTITY_GREED or 50, EntityType.ENTITY_FA
     EntityType.ENTITY_SATAN or 84
 local NAMES = { [GREED] = "Greed", [FALLEN] = "Fallen", [SATAN] = "Satan" }
 
-local seen = {}       -- GetPtrHash(guard) -> { rage = bool, names = { name = true } }
 local current = {}    -- GetPtrHash(guard) -> what he is doing, for the screen
 local fightWas = false
 
@@ -96,23 +94,6 @@ local function greedPool()
     return list
 end
 
-local function nextUnseen(hash, rage, pool)
-    local s = seen[hash]
-    if not s or s.rage ~= rage then
-        s = { rage = rage, names = {} }
-        seen[hash] = s
-    end
-    local shown = 0
-    for _, name in ipairs(pool) do if s.names[name] then shown = shown + 1 end end
-    for _, name in ipairs(pool) do
-        if not s.names[name] then
-            s.names[name] = true
-            return name, shown + 1, #pool
-        end
-    end
-    return nil, shown, #pool
-end
-
 local function fightGuards(kind)
     local list = {}
     for _, e in ipairs(Isaac.FindByType(kind)) do
@@ -122,57 +103,34 @@ local function fightGuards(kind)
     return list
 end
 
-local function idle(run, frame)
-    return run and run.pattern == nil and run.linkTo == nil and run.waitFor == nil and run.forced == nil
-        and not run.hold and frame + 1 >= (run.restUntil or 0)
+local shownPick = {}   -- GetPtrHash(guard) -> the pick last named
+
+local function show(npc, run, pool)
+    local hash = GetPtrHash(npc)
+    if not run or not run.picks or not run.last or shownPick[hash] == run.picks then return end
+    shownPick[hash] = run.picks
+    local shown = 0
+    for _, name in ipairs(pool) do
+        if run.shown and run.shown[name] then shown = shown + 1 end
+    end
+    current[hash] = { kind = npc.Type, name = run.last, n = shown, total = #pool, rage = run.rage == true }
+    out(string.format("%s: %s (%s, %d/%d seen)", NAMES[npc.Type], run.last, run.rage and "rage" or "calm", shown, #pool))
 end
 
-local function show(npc, run, name, n, total)
-    current[GetPtrHash(npc)] = { kind = npc.Type, name = name, n = n, total = total, rage = run.rage == true }
-    out(string.format("%s: %s (%s %d/%d)", NAMES[npc.Type], name, run.rage and "rage" or "calm", n, total))
-end
-
-local function drive(frame)
-    -- Greed
+local function watch()
     local greedRuns = P().greed._test.runs()
     for _, npc in ipairs(fightGuards(GREED)) do
-        local run = greedRuns[GetPtrHash(npc)]
-        if idle(run, frame) then
-            local name, n, total = nextUnseen(GetPtrHash(npc), run.rage == true, greedPool())
-            if name then
-                run.forced = name
-                show(npc, run, name, n, total)
-            end
-        end
+        show(npc, greedRuns[GetPtrHash(npc)], greedPool())
     end
-    -- the Fallen: the leader picks for both
-    local D = P().devils
-    local runs = D._test.runs()
-    local fallens = D._test.bound().fallens()
-    local duo = #fallens >= 2
-    local lead = fallens[1]
-    if lead then
-        local run = runs[GetPtrHash(lead)]
-        local partner = duo and runs[GetPtrHash(fallens[2])] or nil
-        local partnerFree = not duo or (partner and partner.pattern == nil and partner.waitFor == nil)
-        if idle(run, frame) and partnerFree then
-            local name, n, total = nextUnseen(GetPtrHash(lead), run.rage == true, devilPool(FALLEN, run.rage, duo))
-            if name then
-                run.forced = name
-                show(lead, run, name, n, total)
-            end
-        end
+    local runs = P().devils._test.runs()
+    local duo = #fightGuards(FALLEN) >= 2
+    for _, npc in ipairs(fightGuards(FALLEN)) do
+        local run = runs[GetPtrHash(npc)]
+        show(npc, run, devilPool(FALLEN, run and run.rage, duo))
     end
-    -- Satan, once he has stood up
     for _, npc in ipairs(fightGuards(SATAN)) do
         local run = runs[GetPtrHash(npc)]
-        if run and run.awake and idle(run, frame) then
-            local name, n, total = nextUnseen(GetPtrHash(npc), run.rage == true, devilPool(SATAN, run.rage, false))
-            if name then
-                run.forced = name
-                show(npc, run, name, n, total)
-            end
-        end
+        show(npc, run, devilPool(SATAN, run and run.rage, false))
     end
 end
 
@@ -185,11 +143,11 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
         out("A fight started: three soul hearts added.")
     elseif fightWas and not fighting then
         lowHealth(player)
-        seen, current = {}, {}
+        shownPick, current = {}, {}
         out("The fight is over: back on two red hearts and no coins for the next pedestal.")
     end
     fightWas = fighting
-    if fighting then drive(Game():GetFrameCount()) end
+    if fighting then watch() end
 end)
 
 ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
@@ -211,13 +169,13 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
 end)
 
 ConchBlessing:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function()
-    Play.on, seen, current, fightWas = false, {}, {}, false
+    Play.on, shownPick, current, fightWas = false, {}, {}, false
 end)
 
 function Play.command(words, player)
     local what = words[3]
     if what == "stop" then
-        Play.on, seen, current, fightWas = false, {}, {}, false
+        Play.on, shownPick, current, fightWas = false, {}, {}, false
         out("Play mode off.")
         return
     end
@@ -236,10 +194,10 @@ function Play.command(words, player)
     pedestal(CollectibleType.COLLECTIBLE_SAD_ONION, Vector(-140, -70), nil)
     pedestal(CollectibleType.COLLECTIBLE_WOODEN_SPOON, Vector(0, -70), "fallen")
     pedestal(CollectibleType.COLLECTIBLE_MOMS_UNDERWEAR, Vector(140, -70), "satan")
-    Play.on, seen, current, fightWas = true, {}, {}, false
+    Play.on, shownPick, current, fightWas = true, {}, {}, false
     out("Left: Greed (15 coins). Middle: two Fallen (two hearts). Right: Satan (two hearts).")
 end
 
-Play._test = { seen = function() return seen end, nextUnseen = nextUnseen, devilPool = devilPool }
+Play._test = { devilPool = devilPool }
 
 return Play

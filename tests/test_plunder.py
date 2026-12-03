@@ -658,7 +658,13 @@ class PlunderTests(unittest.TestCase):
             self.assertEqual(ui.group(3).count('%s'), 2, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
         self.assertIn('name = "약탈"', kr)
-        self.assertIn('"#그리드 체력은 모자란 돈 1원마다 내 공격력의 3배입니다",', kr)
+        self.assertIn('"#특수 그리드 체력은 모자란 돈 1원마다 내 공격력의 3배입니다",', kr)
+        # the guards are called special in every language (user request 2026-12-03)
+        for lang, word in (('kr', '특수'), ('urimal', '특수'), ('en', 'Special')):
+            text = (ROOT / f'scripts/locale/{lang}.lua').read_text(encoding='utf-8')
+            line = re.search(r'plunder = \{ greed = "([^"]*)", fallen = "([^"]*)", satan = "([^"]*)" \}', text)
+            for part in line.groups():
+                self.assertIn(word, part, lang)
 
 
 if __name__ == '__main__':
