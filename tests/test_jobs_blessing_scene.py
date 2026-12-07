@@ -15,12 +15,13 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from test_jobs_blessing import SETUP, source  # noqa: E402
 
 PHASES = 'slow hush dark light halo rest rise fade'
-FRAMES = 90 + 20 + 60 + 60 + 90 + 36 + 120 + 30
+FRAMES = 210 + 20 + 60 + 60 + 90 + 36 + 120 + 30
 
 # Engine doubles the scene draws and sounds with, on top of the item's own.
 ENGINE = r'''
 ModCallbacks.MC_PRE_UPDATE=1026
 ModCallbacks.MC_POST_RENDER=2
+ModCallbacks.MC_POST_UPDATE=1
 ModCallbacks.MC_PRE_PLAYER_RENDER=1082
 RenderMode={RENDER_WATER_REFLECT=5}
 ButtonAction={ACTION_PAUSE=12}
@@ -80,7 +81,7 @@ Isaac.GetTime=function() return frame*33 end
 local base=Game
 function Game()
     local g=base()
-    g.IsPaused=function() return true end  -- as inside MC_PRE_UPDATE and after a cancelled update
+    g.IsPaused=function() return transition or cancelled==true end  -- also true after a cancelled update
     g.GetHUD=function() return {IsVisible=function() return true end} end
     g.GetRoom=function() return {GetType=function() return 1 end,
         GetRenderScrollOffset=function() return Vector(0,0) end, GetRenderMode=function() return 1 end,
@@ -90,7 +91,8 @@ end
 local oldPlayer=player
 function player()
     local p=oldPlayer()
-    p.Type=1; p.Visible=true
+    p.Type=1; p.Visible=true; p.Velocity=Vector(0,0); p.FireDelay=0; p.sprite={PlaybackSpeed=1}
+    function p:GetSprite() return self.sprite end
     p.Position=Vector(240,180); p.PositionOffset=Vector(0,0); p.SpriteOffset=Vector(3,-5); p.SpriteScale=Vector(1,1)
     -- The engine's draw: its own callback may hold it back.
     p.drawn={}
@@ -107,7 +109,7 @@ function ConchBlessing:AddCallback(id,fn) registered[#registered+1]={id=id} end
 LOAD = r'''
 Scene=ConchBlessing.jobsblessing.scene
 function thing(kind,parent)
-    local e={Type=kind,hash=500+#roomEntities,Visible=true,Parent=parent,Velocity=Vector(8,0),sprite={PlaybackSpeed=1}}
+    local e={Type=kind,hash=500+#roomEntities,Visible=true,Parent=parent,Velocity=Vector(8,0),Position=Vector(100,100),sprite={PlaybackSpeed=1}}
     function e:GetSprite() return self.sprite end
     function e:ToPlayer() return nil end
     roomEntities[#roomEntities+1]=e
@@ -163,29 +165,53 @@ class SceneTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (True, True, False, PHASES + ' done', FRAMES, PHASES, True, True))
 
-    def test_the_world_slows_down_while_the_players_go_on_then_all_stands_still(self):
+    def test_time_slows_down_to_a_stop_and_everything_glides(self):
         result = self.run_lua('''
-            local p=player(); Scene.start(p)
-            local shot,own=thing(9),thing(7,p)
-            local moved,kept,cancelled={0,0},0,0
+            local p=player(); local shot=thing(9); roomEntities[#roomEntities+1]=p
+            Scene.start(p); Scene.onPostUpdate()  -- the update it starts in ends
+            local steps,ran,own,last={},{0,0},true,nil
             for i=1,Scene.data.slow do
-                if i%2==0 then
-                    if Scene.onPreUpdate()==true then cancelled=cancelled+1 end
-                    if Scene.onEntityUpdate(nil,shot)==nil then local n=i<=45 and 1 or 2; moved[n]=moved[n]+1
-                    else assert(shot.Velocity.X==0 and shot.sprite.PlaybackSpeed==0,"held") end
-                    if Scene.onEntityUpdate(nil,own)==nil and own.Velocity.X==8 then kept=kept+1 end
+                if i%2==1 and i>1 and Scene.onPreUpdate()~=true then
+                    own=own and shot.Velocity.X==8
+                    shot.Position=shot.Position+shot.Velocity; Scene.onPostUpdate()  -- one engine update
+                    local half=i<=Scene.data.slow/2 and 1 or 2; ran[half]=ran[half]+1
                 end
                 Scene.onRender()
+                if last then steps[#steps+1]=shot.Position.X-last end
+                last=shot.Position.X
             end
-            local ran=0
+            local back,longest=0,0
+            for i=1,#steps do back=math.min(back,steps[i]); longest=math.max(longest,steps[i]) end
+            local frozen,stood=0,shot.Position.X
             while Scene.phase()~="done" do
-                if Scene.onPreUpdate()~=true then ran=ran+1 end
+                if Scene.onPreUpdate()~=true then frozen=frozen+1 end
                 Scene.onRender()
             end
-            return moved[1]>moved[2], moved[1]+moved[2]<30, cancelled, kept, ran, Scene.onPreUpdate()==nil,
-                shot.Velocity.X, shot.sprite.PlaybackSpeed
+            local still=shot.Position.X==stood
+            Scene.onPreUpdate()
+            return own, back, longest<4.1, steps[#steps]<0.1, ran[1]>2*ran[2], ran[1]+ran[2]>40 and ran[1]+ran[2]<65, frozen,
+                still, shot.Velocity.X, (shot.Position.X-100)%8
         ''')
-        self.assertEqual(result, (True, True, 0, 45, 0, True, 8, 1))
+        self.assertEqual(result, (True, 0, True, True, True, True, 0, True, 8, 0))
+
+    def test_a_held_up_item_and_a_room_transition_are_waited_for_at_full_speed(self):
+        result = self.run_lua('''
+            local p=player(); Scene.start(p)
+            local function run(n)
+                local cancelled=0
+                for i=1,n do
+                    if i%2==0 and Scene.onPreUpdate()==true then cancelled=cancelled+1 end
+                    Scene.onRender()
+                end
+                return cancelled
+            end
+            run(60); transition=true; run(20)
+            local _,before=Scene.phase(); local moving=run(200); local _,after=Scene.phase(); transition=nil
+            p.queueEmpty=false; run(600); local full=run(100)
+            local holding=Scene.phase(); p.queueEmpty=true; run(4)
+            return moving, before==after, full, holding, (Scene.phase())
+        ''')
+        self.assertEqual(result, (0, True, 0, 'slow', 'hush'))
 
     def test_the_pause_key_opens_the_menu_which_holds_the_scene(self):
         result = self.run_lua('''
@@ -248,24 +274,21 @@ class SceneTests(unittest.TestCase):
                     for _=1,60 do Scene.onRender() end
                     Scene.%s(nil,ConchBlessing)
                     return Scene.running(), p.SpriteOffset.X, p.SpriteOffset.Y, Scene.onPreUpdate()==nil,
-                        Scene.onDamage(nil,p)==nil, Scene.onInput(nil,p,InputHook.IS_ACTION_PRESSED,0)==nil, #messages
+                        Scene.onDamage(nil,p)==nil, #messages
                 ''' % name)
-                self.assertEqual(result, (False, 3, -5, True, True, True, 0))
+                self.assertEqual(result, (False, 3, -5, True, True, 0))
 
-    def test_nobody_is_hurt_and_the_keys_go_just_before_the_stop(self):
+    def test_nobody_is_hurt_and_no_key_is_withheld(self):
         result = self.run_lua('''
             local p,q=player(),player()
             local enemy={Type=10,hash=99,ToPlayer=function() return nil end}
             local before=Scene.onDamage(nil,p)==nil
             Scene.start(p)
-            local free=Scene.onInput(nil,p,InputHook.IS_ACTION_PRESSED,0)==nil
-            local hurt,hurt2,foe=Scene.onDamage(nil,p),Scene.onDamage(nil,q),Scene.onDamage(nil,enemy)==nil
-            for _=1,Scene.data.slow*0.8 do Scene.onRender() end
-            return before, free, hurt, hurt2, foe, (Scene.phase()),
-                Scene.onInput(nil,p,InputHook.IS_ACTION_PRESSED,0), Scene.onInput(nil,q,InputHook.IS_ACTION_TRIGGERED,4),
-                Scene.onInput(nil,p,InputHook.GET_ACTION_VALUE,1), Scene.onInput(nil,nil,InputHook.IS_ACTION_PRESSED,0)==nil
+            local input=0
+            for _,r in ipairs(registered) do if r.id==ModCallbacks.MC_INPUT_ACTION then input=input+1 end end
+            return before, Scene.onDamage(nil,p), Scene.onDamage(nil,q), Scene.onDamage(nil,enemy)==nil, input
         ''')
-        self.assertEqual(result, (True, True, False, False, True, 'slow', False, False, 0, True))
+        self.assertEqual(result, (True, False, False, True, 0))
 
     def test_the_forced_trigger_drops_the_sword_for_a_holder_only(self):
         result = self.run_lua('''
@@ -329,16 +352,16 @@ class SceneTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (True, 0, 1, 636, 1, -1, 0, 1, True, True, False, -5, 0))
 
-    def test_leaving_the_room_while_it_slows_down_plays_it_again(self):
+    def test_leaving_the_room_while_it_slows_down_does_not_stop_it(self):
         result = self.run_lua('''
             local p=player(); p.inv[JOB]=1; gamePlayers={p}
             M.onHit(nil,p,1,0); p.roll=0; tick(p,8); p.roll=0.9
-            play(p,20); Scene.onNewRoom()
-            local stopped=not Scene.running() and #p.used==0 and runSaves[p.hash].jobsBlessing.falling==true
-            tick(p,8)
-            return stopped, Scene.running(p), (Scene.phase())
+            play(p,20); local _,before=Scene.phase(); Scene.onNewRoom()
+            local name,after=Scene.phase()
+            assert(toPhase(p,"dark")); Scene.onNewRoom()
+            return name, before==after, Scene.running(), runSaves[p.hash].jobsBlessing.falling
         ''')
-        self.assertEqual(result, (True, True, 'slow'))
+        self.assertEqual(result, ('slow', True, False, True))
 
 
 if __name__ == '__main__':

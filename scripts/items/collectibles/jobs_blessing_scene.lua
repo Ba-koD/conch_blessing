@@ -4,12 +4,11 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- darkens, light comes down, a halo descends and stops over their head, and
 -- both rise together. Only then does jobs_blessing.lua use the key.
 --
--- While it slows down the players move as ever (user request 2026-12-08): all
--- else is held still for a growing share of the updates. Then REPENTOGON's
--- MC_PRE_UPDATE cancels every update by returning true. Rendering goes on, so
+-- REPENTOGON's MC_PRE_UPDATE cancels an update by returning true: a growing
+-- share of them while time slows down, then every one. Rendering goes on, so
 -- the scene runs on render frames (60 a second), held while the pause menu is
--- open. Nobody is hurt, and the keys go just before the stop, so the holder
--- comes to rest standing. Everything is drawn; nothing is spawned or moved.
+-- open. Nobody is hurt, and no key is ever withheld (user request 2026-12-08).
+-- Everything is drawn; nothing is spawned.
 -- From the dark on the holder's own draw is held back
 -- (MC_PRE_PLAYER_RENDER) and made once over the dark with the engine's
 -- Entity:Render, so costumes and poses are the game's and they can rise. Their
@@ -21,7 +20,7 @@ local Scene = {}
 
 Scene.PHASES = { "slow", "hush", "dark", "light", "halo", "rest", "rise", "fade" }
 Scene.data = { -- render frames
-    slow = 90,
+    slow = 210,
     hush = 20,
     dark = 60,
     light = 60,
@@ -30,7 +29,7 @@ Scene.data = { -- render frames
     rise = 120,
     fade = 30,
 }
-Scene.keysUntil = 0.75  -- of the slowing down
+Scene.jump = 60         -- a longer step in one update is a teleport and stays whole
 Scene.stallLimit = 900  -- updates cancelled in a row with no render frame
 Scene.leaveFrames = 180 -- render frames the dark stays after the key if no new room comes
 
@@ -41,7 +40,7 @@ local BEAMS = { { 0.9, 0.34 }, { 0.5, 0.36 } } -- a wide shaft and its core: wid
 local HALO_UP, GLOW_UP = 5, 34               -- over the costume's own place (clear of the head); the glow over that
 local RISE_PAST = 14                         -- beyond the top of the screen
 
-local scene   -- { ref, at, clock, acc, stalled, phase, progress, leaving, music, drawing, hidden, hold, held }
+local scene   -- { ref, at, clock, acc, stalled, phase, progress, leaving, music, drawing, hidden, rows, places, updates, ran, paused, waiting }
 local broken  -- an error in a scene: no more of them this session
 local sprites = {}
 
@@ -102,32 +101,59 @@ local function showAttached()
 end
 
 -- ------------------------------------------------------------------ slowing down
--- Everything held last update goes on as it was.
-local function letGo()
-    for _, row in ipairs(scene.held) do
-        local entity = row.ref.Ref
+-- Time itself runs slower: whole updates are left out, so fuses, explosions,
+-- grids, fire delay and every timer slow down alike. `acc` is the slowed time
+-- in updates and `updates` how many have run; an update runs as soon as the
+-- slowed time could pass the last one before the next chance (the engine gives
+-- one every second render frame), so everything is always shown somewhere on
+-- its way through its last three places and glides. It has no velocity then
+-- (the engine draws ahead by it), and stands where the engine put it again
+-- before the next update.
+local function pace() return (1 + math.cos(math.pi * scene.progress)) / 2 end
+
+local function show()
+    local part = math.max(0, math.min(2, scene.acc - scene.updates + 2))
+    for _, row in ipairs(scene.rows) do
+        local entity, at = row.ref.Ref, row.at
         if entity then
-            entity.Velocity = Vector(row.x, row.y)
-            entity:GetSprite().PlaybackSpeed = row.speed
+            local i = part < 1 and 1 or 3
+            local share = part < 1 and part or part - 1
+            entity.Position = Vector(at[i] + (at[i + 2] - at[i]) * share, at[i + 1] + (at[i + 3] - at[i + 1]) * share)
+            entity.Velocity = Vector(0, 0)
         end
     end
-    scene.held = {}
 end
 
--- An entity's own update in a held one is skipped and it does not move. What is
--- fixed to a player goes with them.
-function Scene.onEntityUpdate(_, entity)
-    if not scene or not scene.hold then return nil end
-    local kind = entity.Type
-    if (kind == EntityType.ENTITY_LASER or kind == EntityType.ENTITY_KNIFE or kind == EntityType.ENTITY_EFFECT)
-        and entity.Parent and entity.Parent:ToPlayer() then
-        return nil
+local function putBack()
+    for _, row in ipairs(scene.rows) do
+        local entity = row.ref.Ref
+        if entity then
+            entity.Position, entity.Velocity = Vector(row.at[5], row.at[6]), Vector(row.vx, row.vy)
+        end
     end
-    local sprite, velocity = entity:GetSprite(), entity.Velocity
-    scene.held[#scene.held + 1] = { ref = EntityPtr(entity), x = velocity.X, y = velocity.Y, speed = sprite.PlaybackSpeed }
-    entity.Velocity = Vector(0, 0)
-    sprite.PlaybackSpeed = 0
-    return true
+    scene.rows = {}
+end
+
+function Scene.onPostUpdate()
+    if not scene or scene.phase ~= "slow" then return end
+    scene.updates = scene.updates + 1
+    if scene.waiting then scene.acc = scene.updates end
+    local rows, places = {}, {}
+    for _, entity in ipairs(Isaac.GetRoomEntities()) do
+        local hash, now, velocity = GetPtrHash(entity), entity.Position, entity.Velocity
+        local x, y, at = now.X, now.Y, scene.places[hash]
+        if at and (x - at[5]) ^ 2 + (y - at[6]) ^ 2 < Scene.jump ^ 2 then
+            at = { at[3], at[4], at[5], at[6], x, y }
+        else
+            at = { x, y, x, y, x, y }
+        end
+        places[hash] = at
+        if at[1] ~= x or at[2] ~= y or velocity.X ~= 0 or velocity.Y ~= 0 then
+            rows[#rows + 1] = { ref = EntityPtr(entity), at = at, vx = velocity.X, vy = velocity.Y }
+        end
+    end
+    scene.rows, scene.places = rows, places
+    show()
 end
 
 local function enter(phase)
@@ -168,7 +194,7 @@ end
 
 function Scene.start(player)
     if not preUpdate or not playerRender or broken or scene then return false end
-    scene = { ref = EntityPtr(player), at = { 0, 0 }, clock = 0, acc = 0, stalled = 0, held = {} }
+    scene = { ref = EntityPtr(player), at = { 0, 0 }, clock = 0, acc = -1, stalled = 0, rows = {}, places = {}, updates = -1 }
     setPhase()
     return true
 end
@@ -198,7 +224,7 @@ end
 function Scene.stop()
     if not scene then return end
     resumeMusic()
-    letGo()
+    putBack()
     showAttached()
     scene = nil
 end
@@ -221,20 +247,12 @@ end
 
 function Scene.onPreUpdate()
     if not scene then return nil end
-    if scene.phase == "slow" then
-        letGo()
-        if menuOpen() then return nil end
-        scene.acc = scene.acc + (1 - scene.progress) ^ 1.5
-        scene.hold = scene.acc < 1
-        if not scene.hold then scene.acc = scene.acc - 1 end
+    local due = scene.phase == "slow" and (scene.waiting or scene.acc + pace() > scene.updates)
+    scene.ran = due or scene.phase == "done" or menuOpen() or Scene.pausePressed()
+    if scene.ran then
+        if scene.phase == "slow" or scene.phase == "done" then putBack() end
         return nil
     end
-    scene.hold = nil
-    if scene.phase == "done" then
-        letGo()
-        return nil
-    end
-    if menuOpen() or Scene.pausePressed() then return nil end
     scene.stalled = scene.stalled + 1
     if scene.stalled > Scene.stallLimit then
         fail("no render frame came")
@@ -378,6 +396,17 @@ local function frame()
     end
     scene.stalled = 0
     if menuOpen() then return end
+    if scene.phase == "slow" then
+        -- A room transition holds it too (IsPaused is right after an update
+        -- that ran), and an item held up or a fall through a trapdoor goes on
+        -- at full speed to its end before everything stops.
+        if scene.ran then scene.paused = Game():IsPaused() end
+        scene.waiting = scene.paused or scene.clock + 1 >= Scene.data.slow
+            and not (player:IsItemQueueEmpty() and player:IsExtraAnimationFinished())
+        if scene.waiting then return end
+        scene.acc = scene.acc + pace() / 2 -- two render frames to an update
+        show()
+    end
     if scene.leaving then
         scene.leaving = scene.leaving + 1
         if scene.leaving > Scene.leaveFrames then Scene.stop() end
@@ -397,19 +426,15 @@ function Scene.onRender()
 end
 
 -- ------------------------------------------------------------------ the players
-function Scene.onInput(_, entity, hook)
-    if not scene or not entity or not entity:ToPlayer() then return nil end
-    if scene.phase == "slow" and scene.progress < Scene.keysUntil then return nil end
-    if hook == InputHook.GET_ACTION_VALUE then return 0 end
-    return false
-end
-
 function Scene.onDamage(_, entity)
     if scene and entity and entity:ToPlayer() then return false end
     return nil
 end
 
-Scene.onNewRoom = function() Scene.stop() end
+-- Walking out while the world slows down does not stop it.
+function Scene.onNewRoom()
+    if scene and scene.phase == "slow" then scene.rows, scene.places = {}, {} else Scene.stop() end
+end
 Scene.onGameStarted = function() Scene.stop() end
 Scene.onGameExit = function() Scene.stop() end
 function Scene.unload(_, mod)
@@ -428,12 +453,8 @@ if preUpdate and playerRender then
         end)
     end
     ConchBlessing:AddPriorityCallback(playerRender, first, Scene.onPlayerRender)
-    for _, kind in ipairs({ "NPC", "TEAR", "FAMILIAR", "BOMB", "PICKUP", "KNIFE", "PROJECTILE", "LASER", "EFFECT", "SLOT" }) do
-        local id = callbackId("MC_PRE_" .. kind .. "_UPDATE")
-        if id then ConchBlessing:AddPriorityCallback(id, first, Scene.onEntityUpdate) end
-    end
-    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_INPUT_ACTION, first, Scene.onInput)
     ConchBlessing:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, first, Scene.onDamage, EntityType.ENTITY_PLAYER)
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_UPDATE, late, Scene.onPostUpdate)
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, Scene.onNewRoom)
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, Scene.onGameStarted)
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, Scene.onGameExit)

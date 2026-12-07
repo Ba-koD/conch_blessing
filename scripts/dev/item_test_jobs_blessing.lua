@@ -1035,6 +1035,14 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
     if not name then return end
     if trace.order[#trace.order] ~= name then trace.order[#trace.order + 1] = name end
     trace.frames[name] = (trace.frames[name] or 0) + 1
+    if trace.shot and name == "slow" then
+        -- How far an enemy shot and Isaac (walking right) go in each frame.
+        local here, his = trace.shot.Position, Isaac.GetPlayer(0).Position
+        if trace.last then
+            trace.moved[#trace.moved + 1] = { (here - trace.last):Length(), (his - trace.his):Length() }
+        end
+        trace.last, trace.his = here, his
+    end
 end)
 observe("MC_POST_PLAYER_RENDER", function(_, player)
     local name = trace and J().scene.phase()
@@ -1053,19 +1061,12 @@ local function drawnOnce()
     end
     return ok, "draws/frames: " .. table.concat(rows, ", ") .. ", fade " .. (trace.draws.fade or 0)
 end
-ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
+-- After the scene has settled everyone's place in this update (LATE).
+local function afterUpdate()
     if not trace then return end
     local name = J().scene.phase()
     if not name then return end
     trace.updates[name] = (trace.updates[name] or 0) + 1
-    if trace.shot and name == "slow" then
-        -- How far an enemy shot and Isaac (walking right) go in each update.
-        local here, his = trace.shot.Position, Isaac.GetPlayer(0).Position
-        if trace.last then
-            trace.moved[#trace.moved + 1] = { (here - trace.last):Length(), (his - trace.his):Length() }
-        end
-        trace.last, trace.his = here, his
-    end
     if name == "slow" and trace.hurt == nil then
         local player = Isaac.GetPlayer(0)
         trace.hearts = player:GetHearts() + player:GetSoulHearts()
@@ -1073,7 +1074,10 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
         trace.hurt = player:TakeDamage(1, 0, EntityRef(player), 0)
         trace.left = player:GetHearts() + player:GetSoulHearts()
     end
-end)
+end
+if type(ConchBlessing.AddPriorityCallback) == "function" then
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_UPDATE, 200, afterUpdate)
+end
 
 S.add(KEY, "sword", GROUPS, function(plan)
     local function saved(player) return H.save(player)[J()._test.saveKey] or {} end
@@ -1131,7 +1135,7 @@ S.add(KEY, "sword", GROUPS, function(plan)
             onion = player:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION, true) }
         ctx.expectRestart = true
         trace = { order = {}, frames = {}, updates = {}, draws = {}, moved = {} }
-        player.Position = room():GetCenterPos() + Vector(-160, 0)
+        player.Position = room():GetCenterPos() + Vector(-200, 80)
         local shot = Isaac.Spawn(EntityType.ENTITY_PROJECTILE, 0, 0, room():GetCenterPos() + Vector(-200, -80), Vector(8, 0), nil)
         shot:ToProjectile().FallingSpeed, shot:ToProjectile().FallingAccel = 0, -0.1
         trace.shot = shot
@@ -1156,20 +1160,23 @@ S.add(KEY, "sword", GROUPS, function(plan)
         local seen = table.concat(trace.order, " ")
         return seen == wanted or seen == wanted .. " done", "seen: " .. seen
     end)
-    plan.check("the world slowed down while Isaac walked on, then all stood still", function()
+    plan.check("the world and Isaac slowed down together, then all stood still", function()
         local stopped = 0
         for _, name in ipairs(STOPPED) do stopped = stopped + (trace.updates[name] or 0) end
-        local n, sums = #trace.moved, { 0, 0, 0 }
-        for i = 1, 10 do
-            local first, last = trace.moved[i], trace.moved[n - 10 + i]
-            if n < 30 then break end
-            sums[1], sums[2] = sums[1] + first[1], sums[2] + last[1]
-            sums[3] = sums[3] + trace.moved[n - 22 + i][2]
+        -- The shot glides: no step differs from the one before by more than a
+        -- little. Isaac, whoever is at the keys, slows down with it.
+        local n, first, last, his, jolt, steps = #trace.moved, 0, 0, 0, 0, {}
+        for i, row in ipairs(trace.moved) do
+            if i <= 10 then first = first + row[1] end
+            if i > n - 10 then last = last + row[1] end
+            if i > n - 10 then his = math.max(his, row[2]) end
+            if i > 1 then jolt = math.max(jolt, math.abs(row[1] - trace.moved[i - 1][1])) end
+            if i % 24 == 1 then steps[#steps + 1] = string.format("%.1f", row[1]) end
         end
         local rest = n > 0 and trace.moved[n][2] or -1
-        return n >= 30 and stopped == 0 and sums[1] > 40 and sums[2] < sums[1] * 0.35 and sums[3] > 30 and rest < 1,
-            string.format("%d updates; the shot's first ten %.1f, last ten %.1f; Isaac's ten before his keys went %.1f, "
-                .. "his last step %.2f; updates while stopped=%d", n, sums[1], sums[2], sums[3], rest, stopped)
+        return n >= 200 and stopped == 0 and first > 30 and last < 1 and jolt < 1 and his < 0.5 and trace.moved[24][2] > 1,
+            string.format("%d frames; the shot's steps %s, biggest jolt %.2f; Isaac's longest step in the last ten %.2f, his last %.2f; "
+                .. "updates while stopped=%d", n, table.concat(steps, " "), jolt, his, rest, stopped)
     end)
     plan.check("nothing hurts Isaac while the game slows down", function()
         return trace.cooldown == 0 and trace.hurt == false and trace.left == trace.hearts,
