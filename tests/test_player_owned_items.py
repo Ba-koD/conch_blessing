@@ -128,6 +128,44 @@ class LiveEyeOwnership(unittest.TestCase):
             a.items[50]=0; local floor,cap=L._test.getRange(a); near(floor,0.5); near(cap,3)
         ''')
 
+    def test_a_tear_stopped_by_an_invulnerable_enemy_is_a_hit(self):
+        # Measured 2026-12-05 (cb test live_eye dead_eye): the real Dead Eye
+        # counts a tear a Stone Grimace stops as a hit; the user asked for the same.
+        self.lua.execute(r'''
+            EntityFlag={FLAG_FRIENDLY=8}; EntityType.ENTITY_FIREPLACE=33; EntityType.ENTITY_POOP=245
+            local a=eye(1)
+            local function tear()
+                local t={Parent=a,data={conch_liveeye={hit=false,ignoreRemoval=false}}}
+                function t:GetData() return self.data end
+                return t
+            end
+            local function npc(o)
+                local n={Type=o.type or 42,Variant=0}
+                function n:ToNPC() return self end
+                function n:GetType() return self.Type end
+                function n:IsVulnerableEnemy() return o.vulnerable==true end
+                function n:IsEnemy() return o.enemy==true or o.active==true end
+                function n:IsActiveEnemy() return o.active==true end
+                function n:HasEntityFlags(f) return o.friendly==true and f==EntityFlag.FLAG_FRIENDLY end
+                return n
+            end
+            local function hit(collider)
+                L.setMultiplier(a,2.0)
+                local t=tear(); L.onTearCollision(nil,t,collider)
+                return L.getMultiplier(a)-2.0, t.data.conch_liveeye
+            end
+            local d,s=hit(npc{vulnerable=true,active=true}); near(d,0.1); assert(s.hit)
+            d,s=hit(npc{active=true}); near(d,0.1); assert(s.hit,'an invulnerable active enemy stops the tear: a hit')
+            d,s=hit(npc{active=true,friendly=true}); near(d,0); assert(not s.hit,'a friend is not hit')
+            -- A prop reports IsEnemy but not IsActiveEnemy, and Dead Eye neither raises
+            -- nor resets on it: neither a hit nor, when the tear goes, a miss.
+            d,s=hit(npc{type=960,enemy=true}); near(d,0); assert(not s.hit and s.ignoreRemoval,'a prop is neither')
+            d,s=hit(npc{type=33,active=true}); near(d,0); assert(not s.hit and s.ignoreRemoval,'a fireplace stays ignored')
+            local t=tear(); L.setMultiplier(a,2.0)
+            L.onTearCollision(nil,t,npc{active=true}); L.onTearCollision(nil,t,npc{active=true})
+            near(L.getMultiplier(a),2.1)
+        ''')
+
     def test_hits_and_misses_move_by_their_steps_and_stop_at_the_ends(self):
         self.lua.execute(r'''
             local a=eye(1); a.roll=0.99 -- every miss counts

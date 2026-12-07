@@ -303,6 +303,25 @@ ConchBlessing.liveeye.onTearCollision = function(_, tear, collider, low)
         if isPoopEnt or isFireEnt then
             data.conch_liveeye.ignoreRemoval = true
             ConchBlessing.printDebug("Live Eye: tear hit poop/fire entity (IGNORED)")
+            return nil
+        end
+        -- An active enemy that cannot be hurt (a Stone Grimace, a Poky, a
+        -- Constant Stone Shooter) still stops the tear, and the real Dead Eye
+        -- counts that as a hit; a prop (a TV, a generic prop) is an "enemy" too
+        -- but not an active one, and Dead Eye neither raises nor resets on it,
+        -- so it is neither here either (measured 2026-12-05 with
+        -- cb test live_eye dead_eye_contacts; user decisions the same day).
+        local npc = collider:ToNPC()
+        if npc and not npc:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
+            if npc:IsActiveEnemy(false) then
+                data.conch_liveeye.hit = true
+                ConchBlessing.liveeye.handleHit(player)
+                ConchBlessing.printDebug("Live Eye: player tear stopped by an invulnerable enemy (HIT)")
+            else
+                data.conch_liveeye.ignoreRemoval = true
+                ConchBlessing.printDebug("Live Eye: tear hit a prop (IGNORED)")
+            end
+            return nil
         end
     end
 
