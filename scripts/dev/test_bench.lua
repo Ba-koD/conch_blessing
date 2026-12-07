@@ -568,6 +568,9 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continu
         out(run.def, run.def.command .. ": run restarted, test state cleared.")
         for _, line in ipairs(summaryLines(run)) do out(run.def, line) end
         completeRun(run)
+    elseif run.ctx and run.ctx.expectRestart then
+        -- The tested effect itself starts the run over (the R Key).
+        run.ctx.restarts = (run.ctx.restarts or 0) + 1
     else
         record(run, false, "unexpected restart", "test interrupted before completion")
         finish(run)

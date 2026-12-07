@@ -39,6 +39,11 @@ ModCallbacks={MC_PRE_ADD_COLLECTIBLE=1004,MC_POST_ADD_COLLECTIBLE=1005,MC_POST_T
     MC_POST_TRIGGER_TRINKET_REMOVED=1097,MC_PRE_PICKUP_COLLISION=38,MC_POST_PICKUP_COLLISION=1239,
     MC_PRE_PLAYER_ADD_HEARTS=1009,MC_POST_PLAYER_ADD_HEARTS=1010}
 CacheFlag={CACHE_LUCK=1024}
+CollectibleType={COLLECTIBLE_R_KEY=636}
+UseFlag={USE_NOANIM=1}
+PillColor={PILL_GIANT_FLAG=2048}
+RoomType={ROOM_SACRIFICE=13}
+DamageFlag={DAMAGE_RED_HEARTS=32,DAMAGE_SPIKES=128}
 CallbackPriority={IMPORTANT=-200,LATE=100}
 items={}
 local function item(id,kind,tags,hidden)
@@ -69,6 +74,7 @@ function Game()
     return {GetFrameCount=function() return frame end,
         GetNumPlayers=function() return #gamePlayers end,
         GetPlayer=function(_,i) return gamePlayers[i+1] end,
+        GetRoom=function() return {GetType=function() return 1 end} end,
         Spawn=function() error("Job's Blessing must never spawn anything") end}
 end
 runSaves={}
@@ -124,6 +130,14 @@ function player()
     function p:IsCoopGhost() return self.ghost end
     function p:GetCollectibleNum(id) return self.inv[id] or 0 end
     function p:IsItemQueueEmpty() return self.queueEmpty end
+    p.extraDone,p.roll,p.rolls,p.used=true,0.5,0,{}
+    p.pills={}
+    function p:GetPill(slot) return self.pills[slot] or 0 end
+    function p:SetPill(slot,pill) self.pills[slot]=pill end
+    function p:IsExtraAnimationFinished() return self.extraDone end
+    function p:GetCollectibleRNG() return {RandomFloat=function() self.rolls=self.rolls+1; return self.roll end} end
+    function p:RemoveCollectible(id) self.inv[id]=self.inv[id]-1 end
+    function p:UseActiveItem(id,flags,slot) self.used[#self.used+1]={id,flags,slot,self.inv[JOB]} end
     function p:ToPlayer() return self end
     -- The engine's add: PRE (ours LATE), the item and whatever it gives as it
     -- arrives (`onItemAdded`, Breakfast's hearts), then POST: ours that closes
@@ -200,6 +214,66 @@ class JobsBlessingTests(unittest.TestCase):
         ''')
         # the collision's numbers are read first, and an add closes first
         self.assertEqual(result, (True, 9, 7, '38 1005', True, True))
+
+    def test_every_pill_in_the_holders_pocket_becomes_its_horse_pill(self):
+        result = self.run_lua('''
+            local p,q=player(),player(); p.inv[JOB]=1
+            p.pills={[0]=3,[1]=14,[2]=3|2048}; q.pills={[0]=3}
+            tick(p,2); tick(q,2)
+            return p.pills[0]-2048, p.pills[1]-2048, p.pills[2]-2048, p.pills[3]==nil, q.pills[0]
+        ''')
+        self.assertEqual(result, (3, 14, 3, True, 3))
+
+    def test_the_first_hit_hangs_the_sword_and_self_damage_does_not(self):
+        result = self.run_lua('''
+            local p,q=player(),player(); p.inv[JOB]=1
+            local own=M.onHit(nil,p,1,DamageFlag.DAMAGE_RED_HEARTS)
+            local before=(runSaves[p.hash] and runSaves[p.hash].jobsBlessing or {}).struck
+            local first=M.onHit(nil,p,1,0)
+            local second=M.onHit(nil,p,1,0)
+            local without=M.onHit(nil,q,1,0)
+            return own, before==nil, first, second, without, runSaves[p.hash].jobsBlessing.struck, runSaves[q.hash]==nil
+        ''')
+        self.assertEqual(result, (False, True, True, False, False, True, True))
+
+    def test_the_chance_is_damocles_own(self):
+        result = self.run_lua('''
+            return M.data.swordChance, M.data.swordInterval, T.swordFalls(0.00009), T.swordFalls(0.0001), T.swordFalls(0.5)
+        ''')
+        self.assertEqual(result, (0.0001, 4, True, False, False))
+
+    def test_more_hits_never_raise_the_chance(self):
+        result = self.run_lua('''
+            local p=player(); p.inv[JOB]=1; p.roll=0.00011
+            for _=1,50 do M.onHit(nil,p,1,0) end
+            tick(p,400)
+            return p.rolls, #p.used
+        ''')
+        self.assertEqual(result, (100, 0))
+
+    def test_the_sword_rolls_every_fourth_update_and_only_after_a_hit(self):
+        result = self.run_lua('''
+            local p=player(); p.inv[JOB]=1
+            tick(p,40); local before=p.rolls
+            M.onHit(nil,p,1,0); tick(p,40)
+            return before, p.rolls, #p.used
+        ''')
+        self.assertEqual(result, (0, 10, 0))
+
+    def test_without_the_scene_a_fallen_sword_uses_the_r_key_at_once(self):
+        # No MC_PRE_UPDATE here, so the scene cannot start.
+        result = self.run_lua('''
+            local p=player(); p.inv[JOB]=2; p.inv[1]=1
+            M.onHit(nil,p,1,0); p.roll=0; p.extraDone=false
+            tick(p,8); local waiting=#p.used
+            p.roll=0.9; p.extraDone=true; p.queueEmpty=false
+            tick(p,8); local holding=#p.used
+            p.queueEmpty=true; tick(p,80)
+            local use=p.used[1]
+            local save=runSaves[p.hash].jobsBlessing
+            return waiting, holding, #p.used, use[1], use[2], use[3], use[4], p.inv[1], save.struck==nil, save.falling==nil
+        ''')
+        self.assertEqual(result, (0, 0, 1, 636, 1, -1, 0, 1, True, True))
 
     def test_which_collectibles_double(self):
         result = self.run_lua('''

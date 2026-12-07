@@ -572,6 +572,24 @@ function probe.patchNotes(samples)
     out("  each stat picked (configured 33.33%): " .. table.concat(parts, ", "))
 end
 
+-- --------------------------------------------------------------- job's blessing
+-- The shipped sword roll over engine rolls (rng_report.py section 20).
+function probe.jobsBlessing(samples)
+    header("Job's Blessing (every 4 updates once hit: 0.01%, then the R Key)")
+    local module = ConchBlessing.jobsblessing
+    local falls = module and module._test and module._test.swordFalls
+    if not falls then out("SKIPPED (module not loaded)") return end
+    local rng = RNG()
+    local seed = Random()
+    if seed == 0 then seed = 1 end
+    rng:SetSeed(seed, 35)
+    local fell = 0
+    for _ = 1, samples do
+        if falls(rng:RandomFloat()) then fell = fell + 1 end
+    end
+    out(string.format("  each roll: configured=%6.3f%%  measured=%7.3f%%", module.data.swordChance * 100, fell / samples * 100))
+end
+
 -- --------------------------------------------------------------- underdog
 -- The shipped weighted draw over a stand-in pool whose quality 0-1 share is p:
 -- item 1 is quality 0, item 2 quality 3.
@@ -721,6 +739,7 @@ function probe.run(params)
     probe.giveaway(samples)
     probe.patchNotes(samples)
     probe.plunder(samples)
+    probe.jobsBlessing(samples)
     probe.injectableDeath()
     out("")
     out("cb test rng: done")

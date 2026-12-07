@@ -50,6 +50,7 @@ SRC = {
     "giveaway": "scripts/items/collectibles/giveaway.lua",
     "patchnotes": "scripts/items/collectibles/patch_notes.lua",
     "plunder": "scripts/items/collectibles/plunder.lua",
+    "jobs": "scripts/items/collectibles/jobs_blessing.lua",
 }
 
 _cache: dict[str, list[str]] = {}
@@ -960,6 +961,22 @@ def build(samples: int, seed: int) -> str:
     w("\n".join(table(["Outcome", "Exact P", "Measured, random seeds", "Measured, seeds 1.."],
                      [["taken for free", f"**{free:.0%}**", f"{fhits / samples:.3%}", f"{flow / samples:.3%}"],
                       ["free and a Satan seed", f"**{free * satan:.0%}**", f"{both / samples:.3%}", "-"]])))
+    w("")
+
+    # 20 -------------------------------------------------------------------------
+    sword, sword_cite = const("jobs", "swordChance")
+    every, every_cite = const("jobs", "swordInterval")
+    w("## 20. Job's Blessing")
+    w("")
+    w(f"Every {every:g} updates (swordInterval, {every_cite}) a holder who has been hit rolls once against swordChance =")
+    w(f"{sword:g} ({sword_cite}); when it falls the R Key is used. This is Damocles' own chance: more hits change nothing.")
+    w("")
+    per_minute = 60 * 30 / every
+    exact = 1 - (1 - sword) ** per_minute
+    fell = sum(1 for _ in range(samples) if rng.random() < sword)
+    median = math.log(0.5) / math.log(1 - sword) * every / 30 / 60
+    w("\n".join(table(["Each roll", "Measured", "Falls within a minute", "Half have fallen after"],
+                     [[f"{sword:.2%}", f"{fell / samples:.3%}", f"**{exact:.1%}**", f"{median:.1f} min"]])))
     w("")
 
     return "\n".join(md) + "\n"

@@ -415,10 +415,10 @@ pickupCase("card", "a card stays single", "PickupVariant.PICKUP_TAROTCARD", "Car
         local floor = onFloor(PickupVariant.PICKUP_TAROTCARD)
         return held == 1 and floor == 0, "held " .. held .. " on floor " .. floor
     end)
-pickupCase("pill", "a pill stays single", "PickupVariant.PICKUP_PILL", "PillColor.PILL_BLUE_BLUE",
+pickupCase("pill", "a pill stays single and becomes its horse pill", "PickupVariant.PICKUP_PILL", "PillColor.PILL_BLUE_BLUE",
     function(_, player, ctx)
         local floor = onFloor(PickupVariant.PICKUP_PILL)
-        return player:GetPill(0) ~= PillColor.PILL_NULL and floor == 0, "pill " .. player:GetPill(0) .. " on floor " .. floor
+        return player:GetPill(0) == PillColor.PILL_BLUE_BLUE | PillColor.PILL_GIANT_FLAG and floor == 0, "pill " .. player:GetPill(0) .. " on floor " .. floor
     end)
 
 -- Bought for 3 coins: paid once, two hearts.
@@ -1005,6 +1005,321 @@ local function bloodOfHatred(withItem)
 end
 S.add(KEY, "blood_of_hatred_control", GROUPS, bloodOfHatred(false))
 S.add(KEY, "blood_of_hatred", GROUPS, bloodOfHatred(true))
+
+-- ------------------------------------------------------------------ the sword
+-- The first real hit hangs the sword (self-damage does not, a second hit
+-- changes nothing: Damocles' own rule); with the chance raised to 1 it falls:
+-- the halo scene plays through every phase with the game stopped from "hush"
+-- to "fade", then every Job's Blessing is gone, the R Key is used once and the
+-- run starts over from floor 1 with everything else kept. Without a hit even
+-- a chance of 1 never falls.
+local rKeyUses
+ConchBlessing:AddCallback(ModCallbacks.MC_USE_ITEM, function(_, _id, _rng, player)
+    if rKeyUses then
+        rKeyUses[#rKeyUses + 1] = { held = player:GetCollectibleNum(jobId(), true) }
+    end
+end, CollectibleType and CollectibleType.COLLECTIBLE_R_KEY)
+
+-- What the scene did: its phases in order (seen by the render clock), the game
+-- updates that ran in each, how often a frame really drew Isaac (two would be
+-- two Isaacs) and one real hit tried while the game was slowing down.
+local trace
+local lookKeys -- the keys held for player 0
+local function observe(name, fn) -- the offline bench loads this without these
+    if ModCallbacks[name] then ConchBlessing:AddCallback(ModCallbacks[name], fn) end
+end
+local STOPPED = { "hush", "dark", "light", "halo", "rest", "rise", "fade" }
+ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
+    if not trace then return end
+    local name = J().scene.phase()
+    if not name then return end
+    if trace.order[#trace.order] ~= name then trace.order[#trace.order + 1] = name end
+    trace.frames[name] = (trace.frames[name] or 0) + 1
+end)
+observe("MC_POST_PLAYER_RENDER", function(_, player)
+    local name = trace and J().scene.phase()
+    if not name or GetPtrHash(player) ~= GetPtrHash(Isaac.GetPlayer(0)) then return end
+    if Game():GetRoom():GetRenderMode() == RenderMode.RENDER_WATER_REFLECT then return end
+    trace.draws[name] = (trace.draws[name] or 0) + 1
+end)
+-- One draw a frame while Isaac is seen, none once he is gone.
+local DRAWN = { "dark", "light", "halo", "rest", "rise" }
+local function drawnOnce()
+    local rows, ok = {}, (trace.draws.fade or 0) <= 1
+    for _, name in ipairs(DRAWN) do
+        local frames, draws = trace.frames[name] or 0, trace.draws[name] or 0
+        if frames == 0 or math.abs(draws - frames) > 1 then ok = false end
+        rows[#rows + 1] = string.format("%s %d/%d", name, draws, frames)
+    end
+    return ok, "draws/frames: " .. table.concat(rows, ", ") .. ", fade " .. (trace.draws.fade or 0)
+end
+ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
+    if not trace then return end
+    local name = J().scene.phase()
+    if not name then return end
+    trace.updates[name] = (trace.updates[name] or 0) + 1
+    if trace.shot and name == "slow" then
+        -- How far an enemy shot and Isaac (walking right) go in each update.
+        local here, his = trace.shot.Position, Isaac.GetPlayer(0).Position
+        if trace.last then
+            trace.moved[#trace.moved + 1] = { (here - trace.last):Length(), (his - trace.his):Length() }
+        end
+        trace.last, trace.his = here, his
+    end
+    if name == "slow" and trace.hurt == nil then
+        local player = Isaac.GetPlayer(0)
+        trace.hearts = player:GetHearts() + player:GetSoulHearts()
+        trace.cooldown = player:GetDamageCooldown()
+        trace.hurt = player:TakeDamage(1, 0, EntityRef(player), 0)
+        trace.left = player:GetHearts() + player:GetSoulHearts()
+    end
+end)
+
+S.add(KEY, "sword", GROUPS, function(plan)
+    local function saved(player) return H.save(player)[J()._test.saveKey] or {} end
+    requireModule(plan)
+    plan.require("the halo scene can run", function()
+        return type(J().scene) == "table" and type(ModCallbacks.MC_PRE_UPDATE) == "number" or nil, "MC_PRE_UPDATE"
+    end)
+    plan.act(function() Isaac.ExecuteCommand("stage 3") end)
+    plan.waitUntil(function() return Game():GetLevel():GetStage() == 3 end, 120, "floor 3")
+    plan.wait(20)
+    plan.act(function(player, ctx)
+        S.collectible(player, CollectibleType.COLLECTIBLE_SAD_ONION, 1)
+        S.collectible(player, jobId(), 2)
+        player:AddCoins(7 - player:GetNumCoins())
+        local chance = J().data.swordChance
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        ctx.cleanupFns[#ctx.cleanupFns + 1] = function()
+            J().data.swordChance = chance
+            J().scene.stop()
+            rKeyUses, trace, lookKeys = nil, nil, nil
+        end
+        rKeyUses = {}
+        J().data.swordChance = 1
+    end)
+    plan.wait(30)
+    plan.check("no hit: the sword never falls, even at a chance of 1", function(player)
+        return not saved(player).struck and #rKeyUses == 0 and player:GetCollectibleNum(jobId(), true) == 2,
+            string.format("struck=%s R Key uses=%d", tostring(saved(player).struck), #rKeyUses)
+    end)
+    plan.act(function(player)
+        J().data.swordChance = 0
+        player:TakeDamage(1, DamageFlag.DAMAGE_RED_HEARTS, EntityRef(player), 30)
+    end)
+    plan.wait(2)
+    plan.check("self-damage does not hang the sword", function(player)
+        return not saved(player).struck, "struck=" .. tostring(saved(player).struck)
+    end)
+    H.hit(plan)
+    plan.check("a real hit hangs the sword and shows its icon", function(player)
+        local shown = table.concat(require("scripts.lib.player_hits")._test.shown(player) or {}, ",")
+        return saved(player).struck == true and shown:find(KEY, 1, true) ~= nil,
+            "struck=" .. tostring(saved(player).struck) .. " icons=" .. shown
+    end)
+    H.hit(plan)
+    plan.check("a second hit changes nothing", function(player)
+        local save = saved(player)
+        return save.struck == true and save.hits == nil and not save.falling,
+            string.format("struck=%s hits=%s falling=%s", tostring(save.struck), tostring(save.hits), tostring(save.falling))
+    end)
+    plan.waitUntil(function(player) return player:GetDamageCooldown() == 0 end, 180, "damage cooldown expires")
+    plan.section("the halo scene", "the game slows down and stops; all but Isaac goes dark; light comes down, "
+        .. "a halo comes down and stops over his head; both rise out of sight; then the R Key")
+    plan.act(function(player, ctx)
+        ctx.swordBefore = { coins = player:GetNumCoins(),
+            onion = player:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION, true) }
+        ctx.expectRestart = true
+        trace = { order = {}, frames = {}, updates = {}, draws = {}, moved = {} }
+        player.Position = room():GetCenterPos() + Vector(-160, 0)
+        local shot = Isaac.Spawn(EntityType.ENTITY_PROJECTILE, 0, 0, room():GetCenterPos() + Vector(-200, -80), Vector(8, 0), nil)
+        shot:ToProjectile().FallingSpeed, shot:ToProjectile().FallingAccel = 0, -0.1
+        trace.shot = shot
+        lookKeys = { [ButtonAction.ACTION_RIGHT] = true }
+        J().data.swordChance = 1
+    end)
+    plan.waitUntil(function() return #rKeyUses > 0, "waiting for the sword" end, 240, "the R Key is used")
+    plan.waitUntil(function(player)
+        return Game():GetLevel():GetStage() == 1 and player:Exists(), "stage " .. Game():GetLevel():GetStage()
+    end, 400, "the run starts over on floor 1")
+    plan.wait(30)
+    plan.note("what the engine reports", function(player, ctx)
+        local rows = {}
+        for _, name in ipairs(trace.order) do
+            rows[#rows + 1] = string.format("%s %d frames/%d updates", name, trace.frames[name], trace.updates[name] or 0)
+        end
+        return string.format("game starts seen=%d luck saved=%s scene: %s", ctx.restarts or 0, tostring(saved(player).luck),
+            table.concat(rows, ", "))
+    end)
+    plan.check("the scene ran through every phase in order", function()
+        local wanted = table.concat(J().scene.PHASES, " ")
+        local seen = table.concat(trace.order, " ")
+        return seen == wanted or seen == wanted .. " done", "seen: " .. seen
+    end)
+    plan.check("the world slowed down while Isaac walked on, then all stood still", function()
+        local stopped = 0
+        for _, name in ipairs(STOPPED) do stopped = stopped + (trace.updates[name] or 0) end
+        local n, sums = #trace.moved, { 0, 0, 0 }
+        for i = 1, 10 do
+            local first, last = trace.moved[i], trace.moved[n - 10 + i]
+            if n < 30 then break end
+            sums[1], sums[2] = sums[1] + first[1], sums[2] + last[1]
+            sums[3] = sums[3] + trace.moved[n - 22 + i][2]
+        end
+        local rest = n > 0 and trace.moved[n][2] or -1
+        return n >= 30 and stopped == 0 and sums[1] > 40 and sums[2] < sums[1] * 0.35 and sums[3] > 30 and rest < 1,
+            string.format("%d updates; the shot's first ten %.1f, last ten %.1f; Isaac's ten before his keys went %.1f, "
+                .. "his last step %.2f; updates while stopped=%d", n, sums[1], sums[2], sums[3], rest, stopped)
+    end)
+    plan.check("nothing hurts Isaac while the game slows down", function()
+        return trace.cooldown == 0 and trace.hurt == false and trace.left == trace.hearts,
+            string.format("cooldown=%s accepted=%s health %s -> %s", tostring(trace.cooldown), tostring(trace.hurt),
+                tostring(trace.hearts), tostring(trace.left))
+    end)
+    plan.check("there is only ever one Isaac", drawnOnce)
+    plan.check("the scene is over", function()
+        return J().scene.running() == false, "phase=" .. tostring(J().scene.phase())
+    end)
+    plan.check("the R Key was used once, with no Job's Blessing left", function(player)
+        local left = player:GetCollectibleNum(jobId(), true)
+        local use = rKeyUses[1]
+        return #rKeyUses == 1 and use.held == 0 and left == 0,
+            string.format("uses=%d held at the use=%s held now=%d", #rKeyUses, tostring(use.held), left)
+    end)
+    plan.check("Isaac is alive and everything else is kept", function(player, ctx)
+        local onion = player:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION, true)
+        return not player:IsDead() and onion == ctx.swordBefore.onion and player:GetNumCoins() == ctx.swordBefore.coins,
+            string.format("dead=%s Sad Onion=%d coins=%d", tostring(player:IsDead()), onion, player:GetNumCoins())
+    end)
+    plan.check("the sword no longer hangs", function(player)
+        local save = saved(player)
+        return not save.struck and not save.falling,
+            string.format("struck=%s falling=%s", tostring(save.struck), tostring(save.falling))
+    end)
+end)
+
+-- ------------------------------------------------------------------ the scene's looks (manual)
+-- The scene alone, again and again without the R Key, over costumes, flight,
+-- charged and continuous weapons, sizes, a transformation and characters, each
+-- started while Isaac walks and shoots; the last one opens and closes the pause
+-- menu in the middle. Counted: one Isaac a frame, the game standing still.
+local LOOKS = {
+    { "costumes, right and shooting left", { "SAD_ONION", "INNER_EYE", "CRICKETS_HEAD", "BLOOD_OF_THE_MARTYR", "HALO" },
+        move = "RIGHT", shoot = "SHOOTLEFT", real = true },
+    { "flying up and shooting up", { "LORD_OF_THE_PIT", "FATE", "HOLY_GRAIL", "SACRED_HEART" }, move = "UP", shoot = "SHOOTUP" },
+    { "charging Brimstone", { "BRIMSTONE", "MARK", "PENTAGRAM" }, move = "LEFT", shoot = "SHOOTDOWN" },
+    { "Mom's Knife", { "MOMS_KNIFE", "MOMS_HEELS", "MOMS_LIPSTICK", "MOMS_WIG" }, move = "DOWN", shoot = "SHOOTRIGHT" },
+    { "Technology and Soy Milk", { "TECHNOLOGY", "SOY_MILK", "POLYPHEMUS" }, move = "LEFT", shoot = "SHOOTLEFT" },
+    { "big", { "MAGIC_MUSHROOM", "LEO", "SMB_SUPER_FAN" }, move = "UP", shoot = "SHOOTRIGHT" },
+    { "small", { "PLUTO", "MINI_MUSH" }, move = "DOWN", shoot = "SHOOTDOWN" },
+    { "Guppy", { "DEAD_CAT", "GUPPYS_TAIL", "GUPPYS_HAIRBALL", "GUPPYS_COLLAR" }, move = "RIGHT", shoot = "SHOOTUP" },
+    { "Hemispatial Neglect", { "HEMISPATIAL_NEGLECT" }, own = true, move = "LEFT", shoot = "SHOOTDOWN" },
+    { "Azazel", {}, character = "PLAYER_AZAZEL", move = "RIGHT", shoot = "SHOOTRIGHT" },
+    { "The Forgotten", {}, character = "PLAYER_THEFORGOTTEN", move = "LEFT", shoot = "SHOOTLEFT" },
+    { "the pause menu in the middle", { "HALO" }, character = "PLAYER_ISAAC", move = "RIGHT", shoot = "SHOOTLEFT", pause = true },
+}
+local SHORT = { slow = 90, hush = 10, dark = 36, light = 36, halo = 50, rest = 24, rise = 90, fade = 15 }
+local esc -- the pause test's state
+
+observe("MC_INPUT_ACTION", function(_, entity, hook, action)
+    if esc and esc.state == "open" and action == ButtonAction.ACTION_PAUSE
+        and hook == InputHook.IS_ACTION_TRIGGERED then
+        esc.asked = (esc.asked or 0) + 1
+        return true
+    end
+    if not lookKeys or not entity or not entity:ToPlayer() or not lookKeys[action] then return nil end
+    if hook == InputHook.GET_ACTION_VALUE then return 1 end
+    return hook == InputHook.IS_ACTION_PRESSED or nil
+end)
+ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
+    if not esc then return end
+    local name, progress = J().scene.phase()
+    if esc.state == "wait" and name == "halo" and progress > 0.3 then
+        esc.state, esc.at = "press", progress
+    elseif esc.state == "open" and PauseMenu.GetState() ~= PauseMenuStates.CLOSED then
+        esc.state, esc.frames, esc.at = "opened", 0, progress
+    elseif esc.state == "opened" then
+        esc.frames = esc.frames + 1
+        if esc.frames == 60 then esc.state, esc.held = "close", progress == esc.at
+            PauseMenu.SetState(PauseMenuStates.CLOSED)
+        end
+    elseif esc.state == "close" and PauseMenu.GetState() == PauseMenuStates.CLOSED then
+        esc.state = "closed"
+    end
+end)
+
+S.add(KEY, "looks", GROUPS, function(plan)
+    requireModule(plan)
+    plan.act(function(_, ctx)
+        local scene = J().scene
+        local data, done, pressed = {}, scene.done, scene.pausePressed
+        for name, frames in pairs(scene.data) do data[name] = frames end
+        ctx.sceneData = data
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        ctx.cleanupFns[#ctx.cleanupFns + 1] = function()
+            for name, frames in pairs(data) do scene.data[name] = frames end
+            scene.done, scene.pausePressed = done, pressed
+            scene.stop()
+            lookKeys, esc, trace = nil, nil, nil
+        end
+        scene.done = function() return false end -- no R Key here
+        scene.pausePressed = function()
+            if esc and esc.state == "press" then esc.state = "open" end
+            return esc ~= nil and esc.state == "open" or pressed()
+        end
+    end)
+    for _, look in ipairs(LOOKS) do
+        plan.section(look[1], "one Isaac, dressed as he was, rising with the halo over his head")
+        plan.act(function(player, ctx)
+            for id, n in pairs(ctx.lookItems or {}) do
+                for _ = 1, n do player:RemoveCollectible(id) end
+            end
+            ctx.lookItems = {}
+            if look.character and player:GetPlayerType() ~= PlayerType[look.character] then
+                player:ChangePlayerType(PlayerType[look.character])
+            end
+            for _, name in ipairs(look[2]) do
+                local id = look.own and ConchBlessing.ItemData[name].id or CollectibleType["COLLECTIBLE_" .. name]
+                if id then
+                    player:AddCollectible(id, 0, true)
+                    ctx.lookItems[id] = (ctx.lookItems[id] or 0) + 1
+                end
+            end
+            if player:GetCollectibleNum(jobId()) == 0 then player:AddCollectible(jobId(), 0, false) end
+            player:AddMaxHearts(math.max(0, 6 - player:GetMaxHearts()))
+            -- Off the doors' lines: he walks on while the world slows down.
+            player.Position = room():GetCenterPos() + Vector(80, 80)
+            player.Velocity = Vector.Zero
+            lookKeys = { [ButtonAction["ACTION_" .. look.shoot]] = true }
+        end)
+        plan.wait(55)
+        plan.act(function() lookKeys[ButtonAction["ACTION_" .. look.move]] = true end)
+        plan.wait(10)
+        plan.act(function(player, ctx)
+            for name in pairs(SHORT) do J().scene.data[name] = look.real and ctx.sceneData[name] or SHORT[name] end
+            trace = { order = {}, frames = {}, updates = {}, draws = {}, hurt = false }
+            esc = look.pause and { state = "wait" } or nil
+            ctx.lookStarted = J().scene.start(player)
+            ctx.lookSpeed = player.Velocity:Length()
+        end)
+        plan.waitUntil(function() return J().scene.phase() == "done", tostring(J().scene.phase()) end, 400, "the scene ends")
+        plan.act(function() lookKeys = nil; J().scene.stop() end)
+        plan.check(look[1] .. ": one Isaac", function(_, ctx)
+            local ok, detail = drawnOnce()
+            return ctx.lookStarted and ok, string.format("speed at the start %.1f, %s", ctx.lookSpeed, detail)
+        end)
+        plan.check(look[1] .. (look.pause and ": the pause menu opens, holds the scene and closes" or ": the game stands still"), function()
+            local moved = 0
+            for _, name in ipairs(STOPPED) do moved = moved + (trace.updates[name] or 0) end
+            if not look.pause then return moved == 0, string.format("updates slow=%d stopped=%d", trace.updates.slow or 0, moved) end
+            return esc.state == "closed" and esc.held == true, string.format("state=%s held=%s key reads=%s updates=%d",
+                esc.state, tostring(esc.held), tostring(esc.asked), moved)
+        end)
+        plan.act(function() esc, trace = nil, nil end)
+        plan.wait(10)
+    end
+end)
+S.rows[#S.rows].manual = true
 
 -- ------------------------------------------------------------------ shared runs
 S.sequenceBundle(KEY, "core", GROUPS, bundles.core, function(plan) fresh(plan) end)

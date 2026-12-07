@@ -1,9 +1,16 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- 욥의 축복 (Job's Blessing), the Magic Conch's positive answer to Damocles
--- (user design 2026-11-18). Damocles hangs a sword over the riches it brings;
--- this one takes the sword away and keeps only the riches: everything its
--- holder acquires comes twice ("이전 모든 소유보다 갑절을 주신지라", Job 42:10).
--- Nothing else changes: no sword, no price paid twice, one copy or many alike.
+-- (user design 2026-11-18): everything its holder acquires comes twice
+-- ("이전 모든 소유보다 갑절을 주신지라", Job 42:10). Nothing is paid twice, and
+-- one copy or many are alike.
+--
+-- Damocles' sword hangs over it too (user decision 2026-12-08), but it does
+-- not kill: once the holder has been hit it may fall on any fourth update, and
+-- then every Job's Blessing that player holds is gone and the R Key is used.
+-- The chance is Damocles' own, 1/10000 from the first hit on (wiki); more hits
+-- change nothing. A hit is what player_hits counts. Having been hit and a sword
+-- already falling are in the player's run save, so leaving the run does not
+-- escape it. jobs_blessing_scene.lua shows what happens before the key.
 --
 -- The user's rules (2026-11-18), one semantic event each, never a list of
 -- items or sources:
@@ -43,7 +50,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   user does not want one made for them (2026-11-19). A sack's contents are new pickups on
 --   the floor, so a sack is not repeated; each of its pickups doubles when
 --   taken. Cards, runes and pills are kept to be used, not absorbed, and stay
---   single.
+--   single; every pill in the holder's pocket becomes its horse pill (user
+--   request 2026-12-08), while one on the floor stays as it is.
 -- * Healing: every heart added to the holder is added twice, a pickup's or
 --   anything else's (an active, a room reward, an item's own consumables).
 --   Heart containers come with the item copies and broken hearts are a cost;
@@ -72,9 +80,12 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- a genuinely new pickup of that very item inside those two updates would not
 -- double either; a pedestal's own hold-up alone lasts longer.
 --
--- Needs REPENTOGON (every event used is a REPENTOGON callback). The only saved
--- state is the luck a doubled lucky penny gave, which stays like the penny's.
-local M = {}
+-- Needs REPENTOGON (every event used is a REPENTOGON callback). Besides the
+-- sword, the only saved state is the luck a doubled lucky penny gave, which
+-- stays like the penny's.
+local Hits = require("scripts.lib.player_hits")
+local Scene = require("scripts.items.collectibles.jobs_blessing_scene")
+local M = { scene = Scene }
 ConchBlessing.jobsblessing = M
 
 local SAVE_KEY = "jobsBlessing"
@@ -87,6 +98,10 @@ M.notAbsorbed = {
     [PickupVariant.PICKUP_TRINKET] = true,
     [PickupVariant.PICKUP_TAROTCARD] = true,
     [PickupVariant.PICKUP_PILL] = true,
+}
+M.data = {
+    swordChance = 0.0001, -- each roll once the holder has been hit
+    swordInterval = 4,    -- updates between two rolls, as Damocles rolls
 }
 M.settleUpdates = 1 -- whole updates with an empty item queue before an item copy arrives
 M.smeltSweep = 30   -- updates between full smelted-inventory checks (silent changes)
@@ -277,6 +292,89 @@ local function repeatRises(player, gained)
         evidence.added.charge = (evidence.added.charge or 0) + row.amount
     end
     if gained.luck then addLuck(player, gained.luck) end
+end
+
+-- ------------------------------------------------------------------ the sword
+local function swordFalls(roll) return roll < M.data.swordChance end
+
+-- Only the first hit arms it.
+function M.onHit(_, entity, _amount, flags)
+    local player = entity and entity:ToPlayer()
+    if not M.available or not player or not Hits.counts(flags) or not holds(player) then return false end
+    local save = runSave(player)
+    if not save or save.struck then return false end
+    save.struck = true
+    return true
+end
+Hits.register("JOBS_BLESSING", M.onHit)
+
+-- The item goes first, so the R Key restarts the run without it.
+local function useRKey(player, save)
+    save.struck, save.falling = nil, nil
+    Scene.close()
+    local id = itemId()
+    for _ = 1, player:GetCollectibleNum(id, true) do player:RemoveCollectible(id) end
+    player:UseActiveItem(CollectibleType.COLLECTIBLE_R_KEY, UseFlag and UseFlag.USE_NOANIM or 1, -1)
+end
+
+-- A fallen sword waits for the item in the player's hands, its copy still on
+-- the way and any animation (a trapdoor, a teleport) to finish, before the
+-- scene and again before the key.
+local function settled(player)
+    return not pending[GetPtrHash(player)] and player:IsItemQueueEmpty() and player:IsExtraAnimationFinished()
+end
+
+local function swordUpdate(player)
+    if Scene.running() then
+        if Scene.done(player) and settled(player) then
+            local save = runSave(player)
+            if save then useRKey(player, save) end
+        end
+        return
+    end
+    if not M.available or Game():GetFrameCount() % M.data.swordInterval ~= 0 then return end
+    local save = runSave(player)
+    if not save or not save.struck then return end
+    if not save.falling then
+        save.falling = swordFalls(player:GetCollectibleRNG(itemId()):RandomFloat()) or nil
+    end
+    if save.falling and settled(player) and not Scene.start(player) then useRKey(player, save) end
+end
+
+-- Make the sword fall now, in the released mod too (user request 2026-12-08):
+--   lua ConchBlessing.jobsblessing.trigger()
+-- in the console. `player` defaults to the first living holder; false when
+-- nobody holds the item.
+function M.trigger(player)
+    if not player then
+        local game = Game()
+        for i = 0, game:GetNumPlayers() - 1 do
+            if holds(game:GetPlayer(i)) then
+                player = game:GetPlayer(i)
+                break
+            end
+        end
+    end
+    local save = M.available and player and holds(player) and runSave(player)
+    if not save then return false end
+    save.struck, save.falling = true, true
+    return true
+end
+
+-- ------------------------------------------------------------------ pills
+local GIANT = PillColor.PILL_GIANT_FLAG or 2048
+local POCKETS = { 0, 1, 2, 3 }
+
+local function horsePill(pill)
+    return pill > 0 and pill & GIANT == 0 and pill | GIANT or nil
+end
+
+local function growPills(player)
+    if not M.available then return end
+    for _, slot in ipairs(POCKETS) do
+        local horse = horsePill(player:GetPill(slot))
+        if horse then player:SetPill(slot, horse) end
+    end
 end
 
 local function giveCollectible(player, id)
@@ -502,8 +600,11 @@ function M.onPlayerUpdate(_, player)
         elseif next(entry.dirty) or #entry.gains > 0 or Game():GetFrameCount() - entry.at >= M.smeltSweep then
             settleSmelted(player, entry)
         end
+        growPills(player)
+        swordUpdate(player)
     else
         smelted[hash] = nil
+        if Scene.running(player) then Scene.stop() end
     end
     -- Item copies, once the engine's own pickup transaction is over.
     local entry = pending[hash]
@@ -548,6 +649,7 @@ M.onDataLoad = evaluateLuck
 -- they were for, and the saved luck is the rewound one.
 function M.onHourglassReset()
     reset()
+    Scene.stop()
     evaluateLuck()
 end
 
@@ -555,6 +657,7 @@ M._test = {
     collectibleDoubles = collectibleDoubles,
     absorbedOnTouch = absorbedOnTouch,
     healAmount = healAmount,
+    swordFalls = swordFalls,
     noteSmelted = noteSmelted,
     readNumbers = readNumbers,
     rises = rises,

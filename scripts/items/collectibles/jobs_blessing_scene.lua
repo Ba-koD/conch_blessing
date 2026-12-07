@@ -1,0 +1,445 @@
+local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- What is seen before Job's Blessing uses the R Key (user design 2026-12-08):
+-- the game slows down and stops, everything but the area round the holder
+-- darkens, light comes down, a halo descends and stops over their head, and
+-- both rise together. Only then does jobs_blessing.lua use the key.
+--
+-- While it slows down the players move as ever (user request 2026-12-08): all
+-- else is held still for a growing share of the updates. Then REPENTOGON's
+-- MC_PRE_UPDATE cancels every update by returning true. Rendering goes on, so
+-- the scene runs on render frames (60 a second), held while the pause menu is
+-- open. Nobody is hurt, and the keys go just before the stop, so the holder
+-- comes to rest standing. Everything is drawn; nothing is spawned or moved.
+-- From the dark on the holder's own draw is held back
+-- (MC_PRE_PLAYER_RENDER) and made once over the dark with the engine's
+-- Entity:Render, so costumes and poses are the game's and they can rise. Their
+-- knife, laser or effect would stay behind, so it is hidden as the light comes.
+-- The game is never left standing: an error, or updates cancelled with no
+-- render frame between them, ends the scene in "done", where updates run again.
+local Sound = require("scripts.lib.sound_volume")
+local Scene = {}
+
+Scene.PHASES = { "slow", "hush", "dark", "light", "halo", "rest", "rise", "fade" }
+Scene.data = { -- render frames
+    slow = 90,
+    hush = 20,
+    dark = 60,
+    light = 60,
+    halo = 90,
+    rest = 36,
+    rise = 120,
+    fade = 30,
+}
+Scene.keysUntil = 0.75  -- of the slowing down
+Scene.stallLimit = 900  -- updates cancelled in a row with no render frame
+Scene.leaveFrames = 180 -- render frames the dark stays after the key if no new room comes
+
+local VEIL, DARK = { 5 / 255, 5 / 255, 13 / 255 }, 0.95
+local HOLE, HOLE_UP, HOLE_WIDE = 80, 14, 2.6 -- half the spotlight art, its height over the feet, its first scale
+local BEAM_TALL = 222                        -- the light art's height above its foot
+local BEAMS = { { 0.9, 0.34 }, { 0.5, 0.36 } } -- a wide shaft and its core: width, alpha
+local HALO_UP, GLOW_UP = 5, 34               -- over the costume's own place (clear of the head); the glow over that
+local RISE_PAST = 14                         -- beyond the top of the screen
+
+local scene   -- { ref, at, clock, acc, stalled, phase, progress, leaving, music, drawing, hidden, hold, held }
+local broken  -- an error in a scene: no more of them this session
+local sprites = {}
+
+local function callbackId(name)
+    local id = ModCallbacks and ModCallbacks[name]
+    return type(id) == "number" and id or nil
+end
+local preUpdate, hudRender = callbackId("MC_PRE_UPDATE"), callbackId("MC_POST_HUD_RENDER")
+local playerRender = callbackId("MC_PRE_PLAYER_RENDER")
+
+-- Not Game:IsPaused, which is also true inside MC_PRE_UPDATE and on every render
+-- frame after a cancelled update (measured 2026-12-08).
+local function menuOpen()
+    return type(PauseMenu) == "table" and PauseMenu.GetState() ~= PauseMenuStates.CLOSED
+end
+
+local function owner() return scene and scene.ref.Ref and scene.ref.Ref:ToPlayer() end
+
+-- ------------------------------------------------------------------ sound
+local CUES = {
+    light = "SOUND_CHOIR_UNLOCK",
+    rest = "SOUND_HOLY",
+    rise = "SOUND_HEAVENS_DOOR_ENTER",
+}
+
+local function music(fn)
+    if type(MusicManager) ~= "nil" then pcall(function() fn(MusicManager()) end) end
+end
+
+local function resumeMusic()
+    if not scene or not scene.music then return end
+    scene.music = nil
+    music(function(m) m:Resume() end)
+    music(function(m) m:ResetPitch() end)
+end
+
+-- What is fixed to the holder: their knives, lasers and effects.
+local function hideAttached()
+    local mine = owner()
+    if not mine then return end
+    scene.hidden = {}
+    for _, entity in ipairs(Isaac.GetRoomEntities()) do
+        local kind = entity.Type
+        if kind == EntityType.ENTITY_LASER or kind == EntityType.ENTITY_KNIFE or kind == EntityType.ENTITY_EFFECT then
+            local parent = entity.Parent
+            if entity.Visible and parent and GetPtrHash(parent) == GetPtrHash(mine) then
+                entity.Visible = false
+                scene.hidden[#scene.hidden + 1] = EntityPtr(entity)
+            end
+        end
+    end
+end
+
+local function showAttached()
+    for _, ref in ipairs(scene.hidden or {}) do
+        if ref.Ref then ref.Ref.Visible = true end
+    end
+end
+
+-- ------------------------------------------------------------------ slowing down
+-- Everything held last update goes on as it was.
+local function letGo()
+    for _, row in ipairs(scene.held) do
+        local entity = row.ref.Ref
+        if entity then
+            entity.Velocity = Vector(row.x, row.y)
+            entity:GetSprite().PlaybackSpeed = row.speed
+        end
+    end
+    scene.held = {}
+end
+
+-- An entity's own update in a held one is skipped and it does not move. What is
+-- fixed to a player goes with them.
+function Scene.onEntityUpdate(_, entity)
+    if not scene or not scene.hold then return nil end
+    local kind = entity.Type
+    if (kind == EntityType.ENTITY_LASER or kind == EntityType.ENTITY_KNIFE or kind == EntityType.ENTITY_EFFECT)
+        and entity.Parent and entity.Parent:ToPlayer() then
+        return nil
+    end
+    local sprite, velocity = entity:GetSprite(), entity.Velocity
+    scene.held[#scene.held + 1] = { ref = EntityPtr(entity), x = velocity.X, y = velocity.Y, speed = sprite.PlaybackSpeed }
+    entity.Velocity = Vector(0, 0)
+    sprite.PlaybackSpeed = 0
+    return true
+end
+
+local function enter(phase)
+    if phase == "slow" then
+        scene.music = true
+        music(function(m) m:PitchSlide(0.4) end)
+    elseif phase == "hush" then
+        music(function(m) m:Pause() end)
+    elseif phase == "light" then
+        hideAttached()
+    end
+    local id = CUES[phase] and SoundEffect and SoundEffect[CUES[phase]]
+    if id then SFXManager():Play(id, Sound.volume(1)) end
+end
+
+-- ------------------------------------------------------------------ the clock
+local function setPhase()
+    local left = scene.clock
+    local name, progress = "done", 1
+    for _, phase in ipairs(Scene.PHASES) do
+        local frames = Scene.data[phase]
+        if left < frames then
+            name, progress = phase, left / frames
+            break
+        end
+        left = left - frames
+    end
+    local changed = name ~= scene.phase
+    scene.phase, scene.progress = name, progress
+    if changed then enter(name) end
+end
+
+local function toDone()
+    scene.clock = 0
+    for _, phase in ipairs(Scene.PHASES) do scene.clock = scene.clock + Scene.data[phase] end
+    scene.phase, scene.progress = "done", 1
+end
+
+function Scene.start(player)
+    if not preUpdate or not playerRender or broken or scene then return false end
+    scene = { ref = EntityPtr(player), at = { 0, 0 }, clock = 0, acc = 0, stalled = 0, held = {} }
+    setPhase()
+    return true
+end
+
+-- Someone's scene; with a player, theirs and the key not used yet.
+function Scene.running(player)
+    if not scene then return false end
+    if not player then return true end
+    local mine = owner()
+    return mine ~= nil and not scene.leaving and GetPtrHash(mine) == GetPtrHash(player)
+end
+
+function Scene.done(player) return Scene.running(player) and scene.phase == "done" end
+
+function Scene.phase()
+    if scene then return scene.phase, scene.progress end
+    return nil
+end
+
+-- The key is being used: the dark stays until the run starts over.
+function Scene.close()
+    if not scene then return end
+    resumeMusic()
+    scene.leaving = 0
+end
+
+function Scene.stop()
+    if not scene then return end
+    resumeMusic()
+    letGo()
+    showAttached()
+    scene = nil
+end
+
+local function fail(err)
+    broken = true
+    ConchBlessing.printError("Job's Blessing: the scene before the R Key stopped: " .. tostring(err))
+    if scene then toDone() end
+end
+
+-- The engine opens its pause menu in the very update that sees the key, so
+-- that update runs even while the game stands still.
+function Scene.pausePressed()
+    local game = Game()
+    for i = 0, game:GetNumPlayers() - 1 do
+        if Input.IsActionTriggered(ButtonAction.ACTION_PAUSE, game:GetPlayer(i).ControllerIndex) then return true end
+    end
+    return Input.IsActionTriggered(ButtonAction.ACTION_PAUSE, 0)
+end
+
+function Scene.onPreUpdate()
+    if not scene then return nil end
+    if scene.phase == "slow" then
+        letGo()
+        if menuOpen() then return nil end
+        scene.acc = scene.acc + (1 - scene.progress) ^ 1.5
+        scene.hold = scene.acc < 1
+        if not scene.hold then scene.acc = scene.acc - 1 end
+        return nil
+    end
+    scene.hold = nil
+    if scene.phase == "done" then
+        letGo()
+        return nil
+    end
+    if menuOpen() or Scene.pausePressed() then return nil end
+    scene.stalled = scene.stalled + 1
+    if scene.stalled > Scene.stallLimit then
+        fail("no render frame came")
+        return nil
+    end
+    return true
+end
+
+-- How far the holder has risen, on the screen.
+local function risen(feetY)
+    if scene.phase == "rise" then return (feetY + RISE_PAST) * scene.progress ^ 2 end
+    return (scene.phase == "fade" or scene.phase == "done") and feetY + RISE_PAST or 0
+end
+
+-- ------------------------------------------------------------------ drawing
+local function sprite(key, path, animation)
+    if not sprites[key] then
+        local s = Sprite()
+        s:Load(path, true)
+        s:SetFrame(animation, 0)
+        sprites[key] = s
+    end
+    return sprites[key]
+end
+
+local function draw(s, x, y, sx, sy, r, g, b, a)
+    s.Scale = Vector(sx, sy)
+    s.Color = Color(r, g, b, a, 0, 0, 0)
+    s:Render(Vector(x, y))
+end
+
+local function smooth(p) return p * p * (3 - 2 * p) end
+
+-- 0 before `phase`, its eased progress in it, 1 after it.
+local function through(phase)
+    for _, name in ipairs(Scene.PHASES) do
+        if name == scene.phase then return name == phase and smooth(scene.progress) or 0 end
+        if name == phase then return 1 end
+    end
+    return 1
+end
+
+local function drawVeil(width, height, x, y, dark, fade)
+    local pixel = sprite("pixel", "gfx/effects/conch_upgrade_pixel.anm2", "Idle")
+    local r, g, b, a = VEIL[1], VEIL[2], VEIL[3], DARK * dark
+    local half = math.floor(HOLE * (HOLE_WIDE + (1 - HOLE_WIDE) * dark) + 0.5)
+    local left, top = math.floor(x) - half, math.floor(y) - HOLE_UP - half
+    local function fill(x1, y1, x2, y2, alpha)
+        x1, y1, x2, y2 = math.max(0, x1), math.max(0, y1), math.min(width, x2), math.min(height, y2)
+        if x2 > x1 and y2 > y1 then draw(pixel, x1, y1, x2 - x1, y2 - y1, r, g, b, alpha) end
+    end
+    fill(0, 0, width, top, a)
+    fill(0, top + 2 * half, width, height, a)
+    fill(0, top, left, top + 2 * half, a)
+    fill(left + 2 * half, top, width, top + 2 * half, a)
+    local hole = sprite("hole", "gfx/effects/conch_upgrade_spotlight.anm2", "Idle")
+    draw(hole, left + half, top + half, half / HOLE, half / HOLE, r, g, b, a)
+    if fade > 0 then fill(0, 0, width, height, fade) end
+end
+
+local function drawLight(x, y, light, fade)
+    local a = (1 - fade) * math.min(1, light * 3)
+    if a <= 0 then return end
+    local foot = (y + 6) * light
+    local beam = sprite("beam", "gfx/effects/conch_jobs_light.anm2", "Beam")
+    for _, part in ipairs(BEAMS) do
+        draw(beam, x, foot, part[1], math.max(1, (foot + 20) / BEAM_TALL), 1, 0.88, 0.72, part[2] * a)
+    end
+    -- Motes drift up in it once it has landed.
+    if light < 1 then return end
+    local pixel = sprite("pixel", "gfx/effects/conch_upgrade_pixel.anm2", "Idle")
+    for i = 1, 14 do
+        local way = (scene.clock * (0.25 + (i * 7 % 5) * 0.07) + i * 37) % (y + 6)
+        local side = math.sin(i * 2.4 + scene.clock * 0.02) * (12 + i * 5 % 22)
+        local size = i % 3 == 0 and 2 or 1
+        local shine = math.min(1, way / 24) * (0.55 + 0.35 * math.sin(i + scene.clock * 0.09))
+        draw(pixel, math.floor(x + side), math.floor(y - way), size, size, 1, 0.97, 0.78, shine * a)
+    end
+end
+
+local function drawHolder(player, up)
+    scene.drawing = true
+    local ok, err = pcall(function() player:Render(Vector(scene.at[1], scene.at[2] - up)) end)
+    scene.drawing = nil
+    if not ok then error(err, 0) end
+end
+
+local function covered() return scene and scene.phase ~= "slow" and scene.phase ~= "hush" end
+
+-- The engine's own draw of the holder: its offset (a scrolling room's) is kept.
+function Scene.onPlayerRender(_, player, offset)
+    if not covered() or scene.drawing then return nil end
+    local mine = owner()
+    if not mine or GetPtrHash(mine) ~= GetPtrHash(player) then return nil end
+    if Game():GetRoom():GetRenderMode() ~= RenderMode.RENDER_WATER_REFLECT then scene.at = { offset.X, offset.Y } end
+    return false
+end
+
+local function drawHalo(player, x, y, feetY)
+    local drop = 0
+    if scene.phase == "halo" then drop = (feetY + 8) * (1 - scene.progress) ^ 3 end
+    local size = player.SpriteScale
+    local flash = scene.phase == "rest" and math.sin(math.pi * scene.progress) or 0
+    local glow = sprite("glow", "gfx/effects/conch_jobs_light.anm2", "Glow")
+    local top, wide = y - drop - HALO_UP, (26 + 8 * flash) / 66
+    draw(glow, x, top - GLOW_UP * size.Y, wide, wide, 1, 0.92, 0.55, 0.45 + 0.5 * flash)
+    local halo = sprite("halo", "gfx/characters/101_the halo.anm2", "HeadDown")
+    draw(halo, x, top, size.X, size.Y, 1, 1, 1, 1)
+end
+
+local function drawAll()
+    local player = owner()
+    if not player or not covered() then return end
+    local width, height = Isaac.GetScreenWidth(), Isaac.GetScreenHeight()
+    local feet = Isaac.WorldToScreen(player.Position)
+    local fade = through("fade")
+    drawVeil(width, height, feet.X, feet.Y, through("dark"), fade)
+    if fade >= 1 then return end
+    drawLight(feet.X, feet.Y, through("light"), fade)
+    if scene.phase == "fade" then return end
+    local up, own = risen(feet.Y), player.SpriteOffset
+    drawHolder(player, up)
+    if scene.phase ~= "dark" and scene.phase ~= "light" then
+        drawHalo(player, feet.X + own.X, feet.Y + own.Y - up, feet.Y)
+    end
+end
+
+function Scene.onDraw()
+    if not scene then return end
+    local ok, err = pcall(drawAll)
+    if not ok and not broken then fail(err) end
+end
+
+local function hudShown() return hudRender and Game():GetHUD():IsVisible() end
+
+local function frame()
+    local player = owner()
+    if not player or player:IsDead() then
+        Scene.stop()
+        return
+    end
+    scene.stalled = 0
+    if menuOpen() then return end
+    if scene.leaving then
+        scene.leaving = scene.leaving + 1
+        if scene.leaving > Scene.leaveFrames then Scene.stop() end
+        return
+    end
+    if scene.phase ~= "done" then
+        scene.clock = scene.clock + 1
+        setPhase()
+    end
+end
+
+function Scene.onRender()
+    if not scene then return end
+    local ok, err = pcall(frame)
+    if not ok and not broken then fail(err) end
+    if scene and not hudShown() then Scene.onDraw() end
+end
+
+-- ------------------------------------------------------------------ the players
+function Scene.onInput(_, entity, hook)
+    if not scene or not entity or not entity:ToPlayer() then return nil end
+    if scene.phase == "slow" and scene.progress < Scene.keysUntil then return nil end
+    if hook == InputHook.GET_ACTION_VALUE then return 0 end
+    return false
+end
+
+function Scene.onDamage(_, entity)
+    if scene and entity and entity:ToPlayer() then return false end
+    return nil
+end
+
+Scene.onNewRoom = function() Scene.stop() end
+Scene.onGameStarted = function() Scene.stop() end
+Scene.onGameExit = function() Scene.stop() end
+function Scene.unload(_, mod)
+    if mod == ConchBlessing or mod == ConchBlessing.originalMod then Scene.stop() end
+end
+
+if preUpdate and playerRender then
+    local priority = rawget(_G, "CallbackPriority")
+    local first, late = priority and priority.IMPORTANT or -200, priority and priority.LATE or 100
+    ConchBlessing:AddPriorityCallback(preUpdate, late, function() return Scene.onPreUpdate() end)
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_RENDER, late, function() Scene.onRender() end)
+    if hudRender then
+        -- Over the HUD, so it darkens too.
+        ConchBlessing:AddPriorityCallback(hudRender, late, function()
+            if scene and hudShown() then Scene.onDraw() end
+        end)
+    end
+    ConchBlessing:AddPriorityCallback(playerRender, first, Scene.onPlayerRender)
+    for _, kind in ipairs({ "NPC", "TEAR", "FAMILIAR", "BOMB", "PICKUP", "KNIFE", "PROJECTILE", "LASER", "EFFECT", "SLOT" }) do
+        local id = callbackId("MC_PRE_" .. kind .. "_UPDATE")
+        if id then ConchBlessing:AddPriorityCallback(id, first, Scene.onEntityUpdate) end
+    end
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_INPUT_ACTION, first, Scene.onInput)
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, first, Scene.onDamage, EntityType.ENTITY_PLAYER)
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, Scene.onNewRoom)
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, Scene.onGameStarted)
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, Scene.onGameExit)
+    if ModCallbacks.MC_PRE_MOD_UNLOAD then
+        ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, Scene.unload)
+    end
+end
+
+return Scene

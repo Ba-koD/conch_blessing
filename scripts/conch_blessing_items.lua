@@ -1079,7 +1079,8 @@ ConchBlessing.ItemData = {
         },
     },
     JOBS_BLESSING = {
-        -- 욥의 축복 (user design 2026-11-18): Damocles without the sword.
+        -- 욥의 축복 (user design 2026-11-18): Damocles' riches for what is
+        -- acquired; its sword uses the R Key instead of killing (2026-12-08).
         -- Everything its holder acquires comes twice: new passives and
         -- familiars, every trinket absorption, the numbers every pickup absorbed
         -- on touch adds, and every heal; nothing is spawned. Only actives,

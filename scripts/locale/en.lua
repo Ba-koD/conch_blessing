@@ -727,10 +727,9 @@ return {
             name = "Job's Blessing",
             description = "Twice as much as he had before",
             eid = {
-                "Every new passive item comes twice, and every pickup (hearts, coins, keys, bombs...) gives twice as much",
-                "#Smelting a trinket smelts it twice",
-                "#All healing is doubled",
-                "#Active items, cards, runes and pills are not doubled",
+                "Passive items, pickups, smelted trinkets and healing are doubled",
+                "#{{Pill}} Held pills become horse pills",
+                "#{{Warning}} After a hit: 1/10000 chance every 4 frames to use {c:R_KEY} R Key and lose this item",
                 "#{{Warning}} Requires REPENTOGON!",
             },
         },

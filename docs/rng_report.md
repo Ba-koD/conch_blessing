@@ -570,8 +570,8 @@ measured 33.45%, 33.29%, 33.36%, 33.44%, 33.26%, 33.20%.
 ## 19. Plunder
 
 A heart deal taken by force brings Satan instead of the Fallen when the deal's own seed rolls under
-satanChance = 0.5 (`scripts/items/collectibles/plunder.lua:105`), the roll being the same 32-bit finaliser as Giveaway's, salted with
-satanSalt = 0x2545f491 (`scripts/items/collectibles/plunder.lua:106`), so a deal's guard never changes and its
+satanChance = 0.5 (`scripts/items/collectibles/plunder.lua:118`), the roll being the same 32-bit finaliser as Giveaway's, salted with
+satanSalt = 0x2545f491 (`scripts/items/collectibles/plunder.lua:119`), so a deal's guard never changes and its
 description can name it.
 
 | Guard | Exact P | Measured, random seeds | Measured, seeds 1.. |
@@ -580,7 +580,7 @@ description can name it.
 | the Fallen | **50%** | 49.902% | 50.097% |
 
 Any deal that would start a fight (Greed's or a heart deal's) is instead taken for free when its seed rolls under
-freeChance = 0.1 (`scripts/items/collectibles/plunder.lua:100`) with freeSalt = 0x5bd1e995 (`scripts/items/collectibles/plunder.lua:101`), an
+freeChance = 0.1 (`scripts/items/collectibles/plunder.lua:113`) with freeSalt = 0x5bd1e995 (`scripts/items/collectibles/plunder.lua:114`), an
 independent roll; nothing shows it beforehand (user request 2026-12-03), so the deal's description still names
 its enemy.
 
@@ -588,4 +588,13 @@ its enemy.
 |---|---|---|---|
 | taken for free | **10%** | 10.011% | 10.021% |
 | free and a Satan seed | **5%** | 5.043% | - |
+
+## 20. Job's Blessing
+
+Every 4 updates (swordInterval, `scripts/items/collectibles/jobs_blessing.lua:104`) a holder who has been hit rolls once against swordChance =
+0.0001 (`scripts/items/collectibles/jobs_blessing.lua:103`); when it falls the R Key is used. This is Damocles' own chance: more hits change nothing.
+
+| Each roll | Measured | Falls within a minute | Half have fallen after |
+|---|---|---|---|
+| 0.01% | 0.010% | **4.4%** | 15.4 min |
 
