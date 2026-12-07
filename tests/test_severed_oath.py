@@ -26,7 +26,8 @@ class SeveredOathTests(unittest.TestCase):
                     if k=="Ref" and not p.removed and p.generation==generation then return p end
                 end})
             end
-            player={held=true}
+            player={held=true,charge=12}
+            function player:GetActiveCharge() return self.charge end
             function player:GetActiveItem() return self.held and 999 or 0 end
             function player:HasCollectible(id) return id==999 and self.held or id==619 end
             players={player}
@@ -43,7 +44,7 @@ class SeveredOathTests(unittest.TestCase):
                 GetItemPool=function() return pool end,GetFrameCount=function() return frame end}
             function Game() return game end
             Isaac={DebugString=function() end,GetItemIdByName=function() return 999 end,
-                GetItemConfig=function() return {GetCollectible=function(_,id) return id>0 and {} or nil end} end,
+                GetItemConfig=function() return {GetCollectible=function(_,id) return id>0 and {MaxCharges=12} or nil end} end,
                 GetRoomEntities=function() return stock end}
             ConchBlessing={printError=function(s) errors[#errors+1]=s end,printDebug=function() end,print=function() end,SaveManager={
                 GetNoRerollPickupSave=function(p) saves[key(p)]=saves[key(p)] or {}; return saves[key(p)] end,
@@ -354,13 +355,46 @@ class SeveredOathTests(unittest.TestCase):
 
     def test_coop_holder_and_reroll_seed_use_new_pedestal_state(self):
         self.lua.execute('''
-            player.held=false; players[2]={GetActiveItem=function() return 999 end}
+            player.held=false; players[2]={GetActiveItem=function() return 999 end,GetActiveCharge=function() return 12 end}
             p=pedestal(71,1); update(p); assert(#p.tail==1)
             p.InitSeed=72; p.SubType=10; p.tail={}; update(p)
             assert(#p.tail==1 and draws==2,'a new reroll inherited stale bonus state')
             for _=1,20 do update(p) end; assert(#p.tail==1 and draws==2)
         ''')
 
+
+    def test_only_a_full_gauge_gives_choices_and_each_pedestal_is_judged_once(self):
+        self.lua.execute('''
+            player.charge=11
+            p=pedestal(71,1); M.onPostPickupInit(nil,p); update(p); assert(#p.tail==0,'a gauge one short gave a choice')
+            player.charge=12; for _=1,3 do update(p) end
+            roomIndex=2; M.onPostNewRoom(); roomIndex=1; M.onPostNewRoom(); update(p)
+            assert(#p.tail==0 and draws==0,'filling the gauge reached a pedestal already there')
+            q=pedestal(72,1); M.onPostPickupInit(nil,q); update(q); assert(#q.tail==1 and draws==1)
+            player.charge=0; update(q); r=pedestal(73,1); update(r)
+            assert(#q.tail==1 and #r.tail==0 and draws==1,'an empty gauge gave a choice or took one back')
+        ''')
+
+    def test_the_clear_that_fills_the_gauge_reaches_its_own_reward(self):
+        self.lua.execute('''
+            player.charge=11
+            p=pedestal(71,1); M.onPostPickupInit(nil,p) -- made inside the clear
+            player.charge=12; update(p); assert(#p.tail==1 and draws==1,'the reward missed the charge of its own clear')
+        ''')
+
+    def test_the_slot_maximum_comes_from_the_engine_and_gold_needs_a_full_slot(self):
+        self.lua.execute('''
+            function player:GetActiveMaxCharge() return 6 end
+            player.charge=6; p=pedestal(71,1); update(p); assert(#p.tail==1)
+            player.charge=5; q=pedestal(72,1); update(q); assert(#q.tail==0)
+            player.GetActiveMaxCharge=nil; epiphanyProvider()
+            player.slots={[0]=999,[2]=999}; player.charges={[0]=12,[2]=3}
+            function player:GetActiveItem(slot) return self.slots[slot] or 0 end
+            function player:GetActiveCharge(slot) return self.charges[slot] end
+            Epiphany:SetGoldenItem(999,player,2)
+            r=pedestal(73,1); update(r); assert(#r.tail==1,'a golden Oath with a short gauge counted')
+            player.charges[2]=12; s=pedestal(74,1); update(s); assert(#s.tail==2)
+        ''')
 
     def test_golden_target_pedestal_and_other_golden_actives_do_not_double(self):
         self.lua.execute('''
@@ -391,6 +425,7 @@ class SeveredOathTests(unittest.TestCase):
             function player:GetActiveItem(slot) return self.slots[slot] or 0 end
             other={slots={[0]=666},goldenSlots={["0"]=999}}
             function other:GetActiveItem(slot) return self.slots[slot] or 0 end
+            function other:GetActiveCharge() return 12 end
             players[2]=other
             p=pedestal(71,1); update(p); assert(#p.tail==1,'nonholder gold leaked')
             Epiphany:SetGoldenItem(999,player,1); update(p)

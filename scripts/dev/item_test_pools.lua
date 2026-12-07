@@ -296,7 +296,7 @@ end
 
 S.add("SEVERED_OATH","dice_copy_split",{conditions=true},function(plan,id)
     poolCapability(plan)
-    plan.act(function(player,ctx) H.suppressRandomGoldenPedestals(ctx); player:AddCollectible(id,0,false) end)
+    plan.act(function(player,ctx) H.suppressRandomGoldenPedestals(ctx); player:AddCollectible(id,H.fullGauge(id),false) end)
     visitTreasure(plan)
     cycleCapability(plan)
     cycleCount(plan,"new stock gains one alternate",1)
@@ -421,7 +421,7 @@ S.add("SEVERED_OATH","dice_copy_split",{conditions=true},function(plan,id)
     plan.wait(3)
     cycleCount(plan,"new unowned pedestal receives no extra choice",0)
     plan.act(function(player,ctx)
-        player:AddCollectible(id,0,false)
+        player:AddCollectible(id,H.fullGauge(id),false)
         markRoll(ctx)
         player:UseActiveItem(CollectibleType.COLLECTIBLE_D6,UseFlag.USE_NOANIM,-1)
     end)
@@ -470,7 +470,7 @@ S.add("SEVERED_OATH","cycle_ownership",{conditions=true},function(plan,id)
     cycleCapability(plan)
     plan.act(function(player,ctx)
         for _,p in ipairs(pedestals()) do p:Remove() end
-        player:AddCollectible(id,0,false)
+        player:AddCollectible(id,H.fullGauge(id),false)
         observe(ctx)
         -- Created while the Oath is held, so it is eligible; its queue is
         -- filled before its first update, when the bonus would be added.
@@ -571,6 +571,84 @@ S.add("SEVERED_OATH","cycle_ownership",{conditions=true},function(plan,id)
     revisit(plan)
 end)
 
+-- The Oath gives choices only while its gauge is full (user rule 2026-12-07).
+-- The last part fills the last charge with a real room clear and makes a
+-- pedestal inside that clear's award, where a boss's item comes from.
+local awardHook
+if ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD then
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD,function()
+        local hook=awardHook
+        awardHook=nil
+        if hook then hook() end
+    end)
+end
+
+S.add("SEVERED_OATH","gauge",{conditions=true},function(plan,id)
+    local primary=ActiveSlot.SLOT_PRIMARY
+    local function choices(label,field,expected)
+        plan.check(label,function(player,ctx)
+            local p=ctx[field] and liveFixture(ctx[field])
+            if not p then return false,"pedestal missing" end
+            local n=#p:GetCollectibleCycle()
+            return n==expected,string.format("choices=%d expected=%d; charge=%d/%d",n,expected,
+                player:GetActiveCharge(primary),H.fullGauge(id))
+        end)
+    end
+    local function make(field,charge)
+        plan.act(function(player,ctx)
+            if charge then player:SetActiveCharge(charge(H.fullGauge(id)),primary) end
+            for _,p in ipairs(pedestals()) do p.Position=p.Position+Vector(0,60) end
+            ctx[field]=fixtureRef(H.pickup(player,CollectibleType.COLLECTIBLE_SAD_ONION))
+        end)
+        plan.wait(6)
+    end
+    plan.act(function(player,ctx)
+        H.suppressRandomGoldenPedestals(ctx)
+        player.Position=Game():GetRoom():GetCenterPos()+Vector(-160,0)
+        player:AddCollectible(id,H.fullGauge(id)-1,false,primary)
+    end)
+    make("short")
+    cycleCapability(plan)
+    choices("one charge short: a new pedestal gains nothing","short",0)
+    plan.act(function(player) player:SetActiveCharge(H.fullGauge(id),primary) end)
+    plan.wait(6)
+    choices("filling the gauge leaves a pedestal already there alone","short",0)
+    make("full")
+    choices("full gauge: a new pedestal gains one","full",1)
+    plan.act(function(player) player:SetActiveCharge(0,primary) end)
+    plan.wait(6)
+    choices("an emptied gauge leaves the choice already given","full",1)
+    make("empty")
+    choices("empty gauge: a new pedestal gains nothing","empty",0)
+    plan.act(function(player)
+        for _,p in ipairs(pedestals()) do p:Remove() end
+        player:AddCollectible(CollectibleType.COLLECTIBLE_BATTERY,0,false)
+    end)
+    make("over",function(max) return 2*max end)
+    plan.note("The Battery's second bar",function(player)
+        return string.format("charge=%d battery=%d max=%d",player:GetActiveCharge(primary),player:GetBatteryCharge(primary),H.fullGauge(id))
+    end)
+    choices("an overcharged gauge is a full one","over",1)
+    plan.act(function(player,ctx)
+        for _,p in ipairs(pedestals()) do p:Remove() end
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_BATTERY)
+        player:SetActiveCharge(H.fullGauge(id)-1,primary)
+        ctx.cleanupFns=ctx.cleanupFns or {}
+        ctx.cleanupFns[#ctx.cleanupFns+1]=function() awardHook=nil end
+        awardHook=function()
+            ctx.awardCharge=player:GetActiveCharge(primary)
+            ctx.award=fixtureRef(H.pickup(player,CollectibleType.COLLECTIBLE_SAD_ONION))
+        end
+    end)
+    H.clearAward(plan,true)
+    plan.wait(6)
+    plan.require("that room clear filled the last charge",function(player,ctx)
+        return player:GetActiveCharge(primary)==H.fullGauge(id),string.format("charge %d at the award, %d after it, max %d",
+            ctx.awardCharge or -1,player:GetActiveCharge(primary),H.fullGauge(id))
+    end)
+    choices("a pedestal from the room clear that filled the gauge gains one","award",1)
+end)
+
 local function reenterTreasure(plan)
     plan.act(function(player,ctx) Game():StartRoomTransition(ctx.originGrid,Direction.NO_DIRECTION,RoomTransitionAnim.FADE,player) end)
     plan.waitUntil(function(_,ctx) return Game():GetLevel():GetCurrentRoomIndex()==ctx.originGrid end,180,"leave stock room")
@@ -610,7 +688,7 @@ S.add("SEVERED_OATH","cycle_stacking",{conditions=true,synergies=true},function(
                 and (case.tail==nil and tail>=4 or tail==case.tail)
             return valid,"native alternate count="..tail.."; player type="..player:GetPlayerType()
         end)
-        plan.act(function(player) player:AddCollectible(id,0,false) end)
+        plan.act(function(player) player:AddCollectible(id,H.fullGauge(id),false) end)
         reenterTreasure(plan)
         -- Like Birthright: a pedestal seen before the Oath keeps its choices.
         plan.check(case.name.." seen pedestal gains nothing on entry",function(_,ctx) return addedChoices(ctx,0) end)
@@ -675,7 +753,7 @@ S.add("SEVERED_OATH","golden_cycle",{conditions=true,synergies=true},function(pl
             ctx.beforeCycle=cycleSnapshot(pedestals()[1])
             return H.expect(ctx.beforeCycle.total,native and 5 or 1)
         end)
-        plan.act(function(player) player:AddCollectible(id,0,false) end)
+        plan.act(function(player) player:AddCollectible(id,H.fullGauge(id),false) end)
         reenterTreasure(plan)
         plan.check("seen stock gains nothing on entry",function(_,ctx) return addedChoices(ctx,0) end)
         plan.act(function(player)
@@ -725,7 +803,7 @@ S.add("SEVERED_OATH","golden_cycle",{conditions=true,synergies=true},function(pl
         plan.check("removal stops bonuses for new stock",function()
             return H.expect(#pedestals()[1]:GetCollectibleCycle()+1,native and 5 or 1)
         end)
-        plan.act(function(player) player:AddCollectible(id,0,false) end)
+        plan.act(function(player) player:AddCollectible(id,H.fullGauge(id),false) end)
         reenterTreasure(plan)
         plan.check("stock made while unowned stays as it was after reacquisition",function()
             return H.expect(#pedestals()[1]:GetCollectibleCycle()+1,native and 5 or 1)

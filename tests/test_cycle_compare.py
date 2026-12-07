@@ -126,7 +126,7 @@ class CycleCompareTests(unittest.TestCase):
 
     def load_plans(self):
         self.lua.execute('''
-            S={rows={}}; H={}; callbacks={}; callbackLists={}
+            S={rows={}}; H={fullGauge=function() return 12 end}; callbacks={}; callbackLists={}
             function S.add(key,name,groups,build)
                 S.rows[#S.rows+1]={key=key,name=name,groups=groups,build=build}
                 return 'cb test severed_oath '..name
@@ -695,7 +695,7 @@ class CycleCompareTests(unittest.TestCase):
                 end
                 return nil,nil,ops
             end
-            local player={AddCollectible=function(_,id) assert(id==1001); added=added+1 end}
+            local player={AddCollectible=function(_,id,charge) assert(id==1001 and charge==12); added=added+1 end}
             for _,case in ipairs({{'capacity0_oath',true,false,'ordinary'},{'golden0_oath',false,true,'golden'},
                                   {'capacity0_oath',false,false,'ordinary'},{'golden0_oath',true,true,'golden'}}) do
                 gold.list['1001']=case[2]; added=0

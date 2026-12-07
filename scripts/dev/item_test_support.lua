@@ -121,6 +121,9 @@ function H.use(player, id, slot)
     player:UseActiveItem(id, UseFlag.USE_OWNED | UseFlag.USE_NOANIM, slot)
 end
 
+-- An active's full gauge as its charge argument for AddCollectible.
+function H.fullGauge(id) return Isaac.GetItemConfig():GetCollectible(id).MaxCharges end
+
 function H.pickup(player, id)
     return Isaac.Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, id,
         Game():GetRoom():GetCenterPos() + Vector(140, 0), Vector.Zero, nil):ToPickup()

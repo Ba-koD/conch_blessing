@@ -314,7 +314,7 @@ local function prepare(plan, recipe, arm)
         -- pickup update adds the bonus. Native queues come from its init.
         plan.act(function(player, ctx)
             local id, slot = ConchBlessing.ItemData.SEVERED_OATH.id, ActiveSlot.SLOT_PRIMARY
-            player:AddCollectible(id, 0, false, slot)
+            player:AddCollectible(id, H.fullGauge(id), false, slot) -- only a full gauge gives choices
             -- The held active's golden state decides +1 or +2. Golden Items keeps
             -- it per ID in its run save, and it outlived the bench's run restarts:
             -- every ordinary arm gained +2 while its save1.dat held 1001=true.
@@ -585,7 +585,8 @@ local function lateStock(plan, arm)
         end)
         plan.act(function(player, ctx)
             ctx.preReacquire = C.snapshot()
-            player:AddCollectible(ConchBlessing.ItemData.SEVERED_OATH.id, 0, false, ActiveSlot.SLOT_PRIMARY)
+            local id = ConchBlessing.ItemData.SEVERED_OATH.id
+            player:AddCollectible(id, H.fullGauge(id), false, ActiveSlot.SLOT_PRIMARY)
         end)
         enter(plan, "origin")
         enter(plan, "roomGrid")

@@ -172,16 +172,34 @@ C.TWO_FACED_PENNY = { permanent = true, stage = function(plan, _, n, index)
     end)
 end }
 
-C.SEVERED_OATH = { prepare = function(plan)
+C.SEVERED_OATH = { prepare = function(plan, id)
+    Edge.initialCharge(plan, id, 8, 4)
     plan.act(function(_, ctx) H.suppressRandomGoldenPedestals(ctx) end)
 end, stage = function(plan, id, n)
+    -- Only a full gauge gives choices; the bench hands copies over empty.
+    local function gauge(player, charge)
+        for _, slot in ipairs({ ActiveSlot.SLOT_PRIMARY, ActiveSlot.SLOT_SECONDARY }) do
+            if player:GetActiveItem(slot) == id then player:SetActiveCharge(charge, slot) end
+        end
+    end
     plan.act(function(player, ctx)
         clearPedestals()
+        gauge(player, H.fullGauge(id) - 1)
+        ctx.pickup = H.pickup(player, CollectibleType.COLLECTIBLE_BREAKFAST)
+    end)
+    plan.wait(6)
+    plan.check("a gauge one charge short gives a new pedestal nothing", function(_, ctx)
+        if type(ctx.pickup.GetCollectibleCycle) ~= "function" then return nil, "collectible-cycle API unavailable" end
+        return H.expect(#ctx.pickup:GetCollectibleCycle(), 0)
+    end)
+    plan.act(function(player, ctx)
+        clearPedestals()
+        gauge(player, H.fullGauge(id))
         ctx.pickup = H.pickup(player, CollectibleType.COLLECTIBLE_BREAKFAST)
         ctx.cycleAPI = type(ctx.pickup.GetCollectibleCycle) == "function" and type(ctx.pickup.AddCollectibleCycle) == "function"
     end)
     plan.wait(15)
-    plan.check("new pedestal receives only one extra choice while owned", function(_, ctx)
+    plan.check("new pedestal receives only one extra choice from a full gauge", function(_, ctx)
         if not ctx.cycleAPI then return nil, "collectible-cycle API unavailable" end
         return H.expect(#ctx.pickup:GetCollectibleCycle(), n > 0 and 1 or 0)
     end)

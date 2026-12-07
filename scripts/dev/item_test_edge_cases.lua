@@ -4,7 +4,9 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 local H=require("scripts.dev.item_test_support")
 local E={}
 
-function E.initialCharge(plan,id)
+-- `max` charges with `first` of them on the first pickup (twelve and six).
+function E.initialCharge(plan,id,max,first)
+    max,first=max or 12,first or 6
     plan.section("first acquisition / actual pedestal and half charge")
     plan.act(function(player,ctx)
         local active=player:GetActiveItem(ActiveSlot.SLOT_PRIMARY)
@@ -17,9 +19,9 @@ function E.initialCharge(plan,id)
     plan.waitUntil(function(player)
         return player:GetActiveItem(ActiveSlot.SLOT_PRIMARY)==id and player:IsItemQueueEmpty()
     end,180,"natural first active acquisition finishes")
-    plan.check("first acquisition really starts with six of twelve charges",function(player)
+    plan.check("first acquisition really starts with "..first.." of "..max.." charges",function(player)
         local config=Isaac.GetItemConfig():GetCollectible(id)
-        return config.MaxCharges==12 and player:GetActiveCharge(ActiveSlot.SLOT_PRIMARY)==6,
+        return config.MaxCharges==max and player:GetActiveCharge(ActiveSlot.SLOT_PRIMARY)==first,
             "max="..tostring(config.MaxCharges).." charge="..player:GetActiveCharge(ActiveSlot.SLOT_PRIMARY)
     end)
     plan.act(function(player,ctx)

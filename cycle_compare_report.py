@@ -45,14 +45,14 @@ def render_report(text):
     records, benches, complete, failures = parse_log(text)
     planned = re.search(re.escape(START) + r" (\d+) benches", text[text.rfind(START):])
     total = int(planned.group(1)) if planned else None
-    lines = ["# 적사단지 / 엔진 회전 대조", "",
+    lines = ["# 절연 / 엔진 회전 대조", "",
              "실행 종료 기록: " + ("있음" if complete else "없음 — 진행 중/중단; 미실행을 통과로 보지 않음"), "",
              f"종료 결과가 있는 벤치: {len(benches)}/{total if total is not None else '불명'}. 나머지는 미완료/미실행이다.", "",
              "각 방식은 별도 새 런에서 실행한다. 풀 초기 상태와 난수 경로가 같다는 보장은 없으며, ID 일치나 소비량 차이만으로 우열을 판정하지 않는다.",
              "우선 판정: 방의 풀 출처 / 새 선택지 겹침 / 기존 배열 소실·중복 지급. 정상적인 기존 중복은 보존한다.",
              "관측 추첨에는 외부 모드 콜백도 포함된다. 가중치는 엔진에 등록된 풀만 측정하며 모드의 비공개 Lua 풀은 포함하지 않는다.",
              "방풀 REVIEW 및 새 겹침은 SKIP/검토 대상으로 남는다. 풀 고갈·외부 반환값 교체·정상 중복을 임의로 버그나 PASS로 확정하지 않는다.", "",
-             "| 조건 | 엔진 벤치 | 적사단지 벤치 |", "| --- | --- | --- |"]
+             "| 조건 | 엔진 벤치 | 절연 벤치 |", "| --- | --- | --- |"]
     cases = sorted({case for case, _ in benches} | {case for case, _, _ in records})
     def bench_cell(case, arm):
         result = benches.get((case, arm))
@@ -67,7 +67,7 @@ def render_report(text):
         lines.append(f"| {case} | {bench_cell(case, 'native')} | {bench_cell(case, 'oath')} |")
     lines += ["", "값: `판정; 선택지 전→후; 감소/미감소 콜백; 가중치 감소 합; 런 시드`.",
               "`풀 불명`은 관측 API가 불완전하다는 뜻이다. OBSERVED는 통과 판정이 아니다.", "",
-              "| 조건 / 단계 | 엔진 | 적사단지 |", "| --- | --- | --- |"]
+              "| 조건 / 단계 | 엔진 | 절연 |", "| --- | --- | --- |"]
     def phase_cell(case, phase, arm):
         row = records.get((case, phase, arm))
         if not row:

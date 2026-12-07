@@ -16,7 +16,7 @@
     <passive id="13" name="Fire Breath" gfx="fire_breath.png" quality="4" tags="offensive" shopprice="30" devilprice="2"/>
     <passive id="14" name="SOFLAM" gfx="soflam.png" quality="4" tags="offensive" cache="weapon" shopprice="25" devilprice="2"/>
     <passive id="15" name="Two Faced Penny" gfx="two_faced_penny.png" quality="4" tags="utility" shopprice="30" devilprice="2"/>
-    <active id="16" name="Severed Oath" gfx="severed_oath.png" quality="3" tags="utility" shopprice="30" devilprice="2" maxcharges="4" chargetype="normal" initcharge="4"/>
+    <active id="16" name="Severed Oath" gfx="severed_oath.png" quality="3" tags="utility" shopprice="30" devilprice="2" maxcharges="8" chargetype="normal" initcharge="4"/>
     <passive id="17" name="Ceil" gfx="ceil.png" quality="4" tags="offensive stars" cache="speed firedelay damage range shotspeed luck" shopprice="20" devilprice="2"/>
     <passive id="18" name="Round" gfx="round.png" quality="3" tags="offensive stars" cache="speed firedelay damage range shotspeed luck" shopprice="15" devilprice="2"/>
     <passive id="19" name="Floor" gfx="floor.png" quality="2" tags="offensive stars" cache="speed firedelay damage range shotspeed luck" shopprice="15" devilprice="1"/>

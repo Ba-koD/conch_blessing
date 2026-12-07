@@ -172,7 +172,7 @@ local function hold(plan, arm, slot)
         if arm == "birthright" then player:AddCollectible(CollectibleType.COLLECTIBLE_BIRTHRIGHT, 0, false)
         elseif arm == "binge" then player:AddCollectible(CollectibleType.COLLECTIBLE_BINGE_EATER, 0, false)
         elseif arm == "kids" then player:AddCollectible(kidsId(), 0, false)
-        else player:AddCollectible(oathId(), 0, false, slot or ActiveSlot.SLOT_PRIMARY) end
+        else player:AddCollectible(oathId(), H.fullGauge(oathId()), false, slot or ActiveSlot.SLOT_PRIMARY) end
     end)
     if arm == "oath" then pinOrdinary(plan) end
     plan.wait(4)
@@ -218,6 +218,8 @@ cases.mid_room = function(plan, arm)
         pinOrdinary(plan)
         take(plan, "swap", "pick up Severed Oath while holding another active")
         plan.require("Severed Oath is held", function(player) return player:HasCollectible(oathId()), "held" end)
+        -- A first pickup starts half full; only a full gauge gives choices.
+        plan.act(function(player) player:SetActiveCharge(H.fullGauge(oathId()), ActiveSlot.SLOT_PRIMARY) end)
     else
         hold(plan, arm)
         take(plan, "swap", "swap actives onto an existing pedestal")

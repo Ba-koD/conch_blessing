@@ -1087,36 +1087,45 @@ local function processPendingPoolChecks()
     end
 end
 
-local function playerHoldsSeveredOath(player)
-    if not player or not SEVERED_OATH_ID or SEVERED_OATH_ID <= 0 then
-        return false
+-- The slots of this player's actives that hold the Oath.
+local function oathSlots(player)
+    local slots = {}
+    if not player or not SEVERED_OATH_ID or SEVERED_OATH_ID <= 0
+        or type(player.GetActiveItem) ~= "function" then return slots end
+    for _, slot in ipairs(ACTIVE_SLOTS) do
+        local ok, itemId = pcall(player.GetActiveItem, player, slot)
+        if ok and itemId == SEVERED_OATH_ID then slots[#slots + 1] = slot end
     end
+    return slots
+end
 
-    if type(player.GetActiveItem) == "function" then
-        for _, slot in ipairs(ACTIVE_SLOTS) do
-            local ok, itemId = pcall(function()
-                return player:GetActiveItem(slot)
-            end)
-            if ok and itemId == SEVERED_OATH_ID then
-                return true
-            end
-        end
+-- A full gauge (user rule 2026-12-07): the slot's own charge has reached its
+-- maximum. The Battery's second bar only comes on top of a full one, and
+-- Bethany's soul charges are no part of the gauge.
+local function isGaugeFull(player, slot)
+    local maxCharge
+    if type(player.GetActiveMaxCharge) == "function" then
+        local ok, value = pcall(player.GetActiveMaxCharge, player, slot)
+        maxCharge = ok and tonumber(value) or nil
     end
-
-    return type(player.HasCollectible) == "function" and player:HasCollectible(SEVERED_OATH_ID)
+    if not maxCharge then
+        local config = Isaac.GetItemConfig():GetCollectible(SEVERED_OATH_ID)
+        maxCharge = tonumber(config and config.MaxCharges)
+    end
+    local ok, charge = pcall(player.GetActiveCharge, player, slot)
+    charge = ok and tonumber(charge) or nil
+    return maxCharge ~= nil and charge ~= nil and charge >= maxCharge
 end
 
 local function anyoneHoldsSeveredOath()
     local game = Game()
     for i = 0, game:GetNumPlayers() - 1 do
-        local player = game:GetPlayer(i)
-        if playerHoldsSeveredOath(player) then
-            return true
-        end
+        if #oathSlots(game:GetPlayer(i)) > 0 then return true end
     end
     return false
 end
 
+-- Choices a new pedestal gains now: only an Oath with a full gauge counts.
 local function heldBonusCount()
     -- Golden state belongs to the held active, never the target pedestal.
     -- Epiphany's API is player/slot scoped; the standalone Golden Items fork
@@ -1124,24 +1133,20 @@ local function heldBonusCount()
     -- Use the owning provider's public query without editing its saved state.
     local provider = Epiphany and type(Epiphany.HasGoldenItem) == "function" and Epiphany
         or GoldenItems
-    local game, held = Game(), false
+    local game, full = Game(), false
     for i = 0, game:GetNumPlayers() - 1 do
         local player = game:GetPlayer(i)
-        if playerHoldsSeveredOath(player) then
-            held = true
-            if provider and type(provider.HasGoldenItem) == "function"
-                and type(player.GetActiveItem) == "function" then
-                for _, slot in ipairs(ACTIVE_SLOTS) do
-                    local readOk, itemId = pcall(player.GetActiveItem, player, slot)
-                    if readOk and itemId == SEVERED_OATH_ID then
-                        local ok, golden = pcall(provider.HasGoldenItem, provider, SEVERED_OATH_ID, player, slot)
-                        if ok and golden == true then return 2 end
-                    end
+        for _, slot in ipairs(oathSlots(player)) do
+            if isGaugeFull(player, slot) then
+                full = true
+                if provider and type(provider.HasGoldenItem) == "function" then
+                    local ok, golden = pcall(provider.HasGoldenItem, provider, SEVERED_OATH_ID, player, slot)
+                    if ok and golden == true then return 2 end
                 end
             end
         end
     end
-    return held and 1 or 0
+    return full and 1 or 0
 end
 
 local function getExtraCycleItem(pickup, excludedItems)
@@ -1164,7 +1169,7 @@ local function getExtraCycleItem(pickup, excludedItems)
 end
 
 -- Like Isaac's Birthright, the extra choice belongs to a pedestal created
--- while someone holds the Oath: the stock of a room's first visit, or one that
+-- while someone holds the Oath with a full gauge: the stock of a room's first visit, or one that
 -- appears later (a reward, a copy, a reroll with a new seed). Items seen
 -- before, an item a player dropped onto a pedestal, a shown item that changes
 -- (a turn, a swap, an upgrade) and the Death Certificate area never gain one.
@@ -1175,8 +1180,13 @@ local function isNewPedestal(pickup, atRoomEntry)
     return true
 end
 
-local function decidePickupCycleState(pickup, atRoomEntry)
-    local eligible = isNewPedestal(pickup, atRoomEntry) and anyoneHoldsSeveredOath()
+local function decidePickupCycleState(pickup, atRoomEntry, atInit)
+    local isNew = isNewPedestal(pickup, atRoomEntry)
+    local eligible = isNew and heldBonusCount() > 0
+    -- A room clear makes its reward and charges the actives in one go, so a
+    -- pedestal made while the held gauge is short is judged on its first
+    -- update, when the charge of that same clear is in.
+    if atInit and isNew and not eligible and anyoneHoldsSeveredOath() then return end
     setPickupCycleState(pickup, {
         eligible = eligible,
         done = not eligible,
@@ -1192,7 +1202,7 @@ local function decidePickupCycleState(pickup, atRoomEntry)
     if type(save) == "table" then save.eligible = eligible end
 end
 
-local function markPickupCycleState(pickup, atRoomEntry)
+local function markPickupCycleState(pickup, atRoomEntry, atInit)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
     end
@@ -1217,7 +1227,7 @@ local function markPickupCycleState(pickup, atRoomEntry)
         end
         logVerify(string.format("cycle-copy new pedestal seed=%s subtype=%s",
             tostring(pickup.InitSeed), tostring(pickup.SubType)))
-        decidePickupCycleState(pickup, false)
+        decidePickupCycleState(pickup, false, atInit)
         return
     end
 
@@ -1292,7 +1302,7 @@ local function markPickupCycleState(pickup, atRoomEntry)
     if M._cycleRoomSnapshotReady ~= true then
         return
     end
-    decidePickupCycleState(pickup, atRoomEntry)
+    decidePickupCycleState(pickup, atRoomEntry, atInit)
 end
 
 local function sameTail(a, b)
@@ -1817,7 +1827,7 @@ end
 function M.onPostPickupInit(_, pickup)
     if M._gameStartResolved ~= true then return end
     if pickup and type(GetPtrHash) == "function" and grantInFlight[GetPtrHash(pickup)] then return end
-    markPickupCycleState(pickup)
+    markPickupCycleState(pickup, false, true)
 end
 
 function M.onPostPickupUpdate(_, pickup)
