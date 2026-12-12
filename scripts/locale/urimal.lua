@@ -816,6 +816,35 @@ return {
             },
         },
 
+        WAVE = {
+            name = "울림",
+            description = "울려 퍼져라",
+            eid = {
+                "치는 것이 닿는 거리까지 부채꼴로 퍼지는 소리 물결로 바뀝니다",
+                "#{{Damage}} 때리는 힘 x0.4, {{Tears}} 쏘는 빠르기 x2, {{Range}} 닿는 거리 x2",
+                "#{{Damage}} 때리는 힘이 셀수록 부채꼴이 넓어집니다(가장 넓게 70°)",
+                "#소리 물결은 닿는 모든 적을 꿰뚫으며 한 번씩 때립니다",
+                "#가까울수록 세고 닿는 거리 끝에서 힘이 다 빠집니다",
+                "#눈물 효과가 그대로 붙습니다",
+                "#{{Warning}} 덧붙임 도우미(REPENTOGON)가 있어야 합니다!",
+            },
+            synergies = {
+                brimstone = "소리 물결이 적을 잇달아 때립니다",
+                technology = "소리 물결이 약해지지 않습니다",
+                tech_x = "고리가 소리 물결로 바뀝니다",
+                technology_zero = "소리 물결 사이에 전기장이 생깁니다",
+                ludovico_technique = "눈물 공이 소리 물결을 냅니다",
+                monstros_lung = "눈물마다 소리 물결이 나갑니다",
+                spoon_bender = "소리 물결이 에돌아 퍼집니다",
+                tiny_planet = "소리 물결이 둥글게 퍼집니다",
+                tractor_beam = "소리 물결이 한 줄로 모입니다",
+                rubber_cement = "소리 물결이 벽에 튕깁니다",
+                continuum = "소리 물결이 벽을 넘어 맞은편 벽에서 다시 나옵니다",
+                my_reflection = "소리 물결이 되돌아옵니다",
+                lost_contact = "소리 물결이 적이 쏜 탄을 지웁니다",
+            },
+        },
+
         -- Familiars
         TIME_MONEY = {
             name = "시간 = 돈",

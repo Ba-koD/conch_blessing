@@ -1332,6 +1332,57 @@ ConchBlessing.ItemData = {
             preGameExit = "plunder.reset",
         },
     },
+    WAVE = {
+        -- 파동 (user design 2026-12-12): Larynx's positive answer. Every tear
+        -- becomes a sound wave (a fan up to 70 degrees) sweeping out to the
+        -- holder's range at their shot speed, striking everything it reaches
+        -- once, the tear's full damage at the source fading to nothing at the
+        -- end; damage x0.4, tears x2, range x2 (2026-12-13). The tear itself
+        -- rides along unseen and strikes through REPENTOGON's ForceCollide, so
+        -- every tear effect applies. Attacks are locked to tears.
+        type = "passive",
+        id = Isaac.GetItemIdByName("Wave"),
+        gfx = "wave.png",
+        tags = "offensive",
+        cache = "damage firedelay range weapon",
+        -- The weapons the wave replaces (EID's "Overridden by" lines). Brimstone,
+        -- Technology, Tech X, Monstro's Lung and Ludovico shape the wave instead
+        -- (user decision 2026-12-13), so they are not listed.
+        eidOverrides = { "DR_FETUS", "MOMS_KNIFE", "EPIC_FETUS", "SPIRIT_SWORD", "C_SECTION" },
+        pool = { RoomType.ROOM_TREASURE }, -- Larynx's pool
+        quality = 3,
+        hidden = false,
+        shopprice = 15,
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_LARYNX, type = "collectible" },
+        flag = "positive",
+        -- The items that shape the wave (user wording 2026-12-13, kept short);
+        -- each is checked in game by a `cb test wave` case (item_test_wave.lua).
+        synergies = {
+            [{ id = CollectibleType.COLLECTIBLE_BRIMSTONE, type = "collectible" }] = "brimstone",
+            [{ id = CollectibleType.COLLECTIBLE_TECHNOLOGY, type = "collectible" }] = "technology",
+            [{ id = CollectibleType.COLLECTIBLE_TECH_X, type = "collectible" }] = "tech_x",
+            [{ id = CollectibleType.COLLECTIBLE_TECHNOLOGY_ZERO, type = "collectible" }] = "technology_zero",
+            [{ id = CollectibleType.COLLECTIBLE_LUDOVICO_TECHNIQUE, type = "collectible" }] = "ludovico_technique",
+            [{ id = CollectibleType.COLLECTIBLE_MONSTROS_LUNG, type = "collectible" }] = "monstros_lung",
+            [{ id = CollectibleType.COLLECTIBLE_SPOON_BENDER, type = "collectible" }] = "spoon_bender",
+            [{ id = CollectibleType.COLLECTIBLE_TINY_PLANET, type = "collectible" }] = "tiny_planet",
+            [{ id = CollectibleType.COLLECTIBLE_TRACTOR_BEAM, type = "collectible" }] = "tractor_beam",
+            [{ id = CollectibleType.COLLECTIBLE_RUBBER_CEMENT, type = "collectible" }] = "rubber_cement",
+            [{ id = CollectibleType.COLLECTIBLE_CONTINUUM, type = "collectible" }] = "continuum",
+            [{ id = CollectibleType.COLLECTIBLE_MY_REFLECTION, type = "collectible" }] = "my_reflection",
+            [{ id = CollectibleType.COLLECTIBLE_LOST_CONTACT, type = "collectible" }] = "lost_contact",
+        },
+        script = "scripts/items/collectibles/wave",
+        callbacks = {
+            postUpdate = "wave.onUpdate",
+            evaluateCache = "wave.onEvaluateCache",
+            postNewRoom = "wave.onNewRoom",
+            gameStarted = "wave.onGameStarted",
+            preGameExit = "wave.onGameExit",
+            preModUnload = "wave.onModUnload",
+        },
+    },
 
     -- The twelve zodiac items (십이지) close the collectible group in their own
     -- order, 자 … 해, followed by the familiars and trinkets.

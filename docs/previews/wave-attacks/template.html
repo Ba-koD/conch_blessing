@@ -1,0 +1,1261 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>파동 공격 미리보기</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #14110f; color: #eadfd2; font: 13px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  .wrap { display: flex; gap: 14px; padding: 14px; align-items: flex-start; flex-wrap: wrap; }
+  canvas#c { background: #000; image-rendering: pixelated; border: 1px solid #3a302a; display: block; width: min(936px, 100%); height: auto; }
+  .main { flex: 1 1 600px; max-width: 938px; min-width: 0; }
+  * { box-sizing: border-box; }
+  .panel { width: 380px; display: flex; flex-direction: column; gap: 10px; }
+  .box { background: #211a16; border: 1px solid #3a302a; border-radius: 6px; padding: 10px 12px; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 0 0 6px; color: #f3c46a; }
+  .modes { display: flex; gap: 5px; flex-wrap: wrap; }
+  button { background: #33281f; color: #eadfd2; border: 1px solid #5a4a3c; border-radius: 4px; padding: 5px 8px; cursor: pointer; font: inherit; }
+  button.on { background: #6b4b1c; border-color: #c9953f; color: #fff2d6; }
+  button .n { color: #a89888; font-size: 11px; margin-right: 3px; }
+  .row { display: grid; grid-template-columns: 118px 1fr 74px; align-items: center; gap: 6px; margin: 3px 0; }
+  .row input[type=range] { width: 100%; }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; color: #fff2d6; }
+  .check { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr auto); gap: 2px 10px; font-variant-numeric: tabular-nums; }
+  .stats b { color: #fff2d6; font-weight: 600; text-align: right; }
+  .bar { height: 10px; border-radius: 3px; background: #3a302a; overflow: hidden; display: flex; margin-top: 6px; }
+  .bar span { display: block; height: 100%; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; font-size: 12px; color: #a89888; margin-top: 4px; }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .note { color: #a89888; font-size: 12px; }
+  .desc p { margin: 3px 0; }
+  .desc .k { display: inline-block; min-width: 42px; color: #f3c46a; font-weight: 600; }
+  .desc .tag { color: #9fd0ff; font-size: 12px; margin-left: 6px; font-weight: normal; }
+  kbd { background: #33281f; border: 1px solid #5a4a3c; border-radius: 3px; padding: 0 4px; font-size: 11px; }
+  table.cmp { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  table.cmp td, table.cmp th { padding: 3px 4px; border-bottom: 1px solid #3a302a; text-align: right; white-space: nowrap; }
+  table.cmp td:first-child, table.cmp th:first-child { text-align: left; }
+  table.cmp th { color: #f3c46a; font-weight: 600; font-size: 12px; }
+  table.cmp tr.cur td { color: #fff2d6; background: #2c231c; }
+  table.cmp .meter { width: 90px; text-align: left; }
+  table.cmp .meter span { display: inline-block; height: 8px; background: #c9953f; border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="main">
+    <canvas id="c" width="936" height="624"></canvas>
+    <div class="note" style="margin-top:6px">
+      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동 · <kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd> 공격 (누르면 자동 조작이 꺼집니다) ·
+      <kbd>1</kbd>~<kbd>8</kbd>, <kbd>Z</kbd><kbd>X</kbd><kbd>C</kbd><kbd>V</kbd><kbd>B</kbd> 방식 바꾸기 · <kbd>R</kbd> 다시 시작 · <kbd>P</kbd> 일시정지
+    </div>
+    <div class="box" style="margin-top:10px">
+      <h2>최근 10초</h2>
+      <div class="stats">
+        <span>초당 피해</span><b id="s-dps">0</b>
+        <span>분당 처치</span><b id="s-kills">0</b>
+        <span>파동 1번당 맞힌 적</span><b id="s-per">-</b>
+        <span>한 방 평균 (공격력 대비)</span><b id="s-avg">-</b>
+      </div>
+      <div class="bar" id="bar"></div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div class="box" style="margin-top:10px">
+      <h2>모든 방식 비교 <span class="note" style="font-weight:normal">지금 상대와 숫자로 30초씩 3번 자동으로 돌린 평균</span></h2>
+      <button id="compare">비교 돌리기</button>
+      <div id="cmp" style="margin-top:8px"></div>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="box">
+      <h1>파동 공격 미리보기</h1>
+      <div class="note">게임과 같은 1초 30업데이트, 1칸 = 40유닛으로 돌리는 시험판입니다. 숫자는 모두 초안이고,
+        적은 아이작을 때리지 않습니다. 피해 숫자는 확인용이며 게임에는 나오지 않습니다.</div>
+    </div>
+    <div class="box">
+      <h2>방식</h2>
+      <div class="modes" id="modes"></div>
+      <h2 style="margin-top:10px">상대</h2>
+      <div class="modes" id="scens"></div>
+      <div class="check" style="margin-top:8px">
+        <label><input type="checkbox" id="demo" checked> 자동 조작</label>
+        <label><input type="checkbox" id="numbers" checked> 피해 숫자</label>
+        <label><input type="checkbox" id="bars" checked> 체력 막대</label>
+        <label><input type="checkbox" id="sound"> 소리</label>
+      </div>
+    </div>
+    <div class="box desc" id="desc"></div>
+    <div class="box">
+      <h2>거리별 피해 <span class="note" style="font-weight:normal">가로: 파동 중심에서 떨어진 거리(칸), 세로: 공격력 대비</span></h2>
+      <canvas id="graph" width="356" height="150" style="display:block"></canvas>
+      <div class="row" style="margin-top:6px"><span>감쇠 모양</span>
+        <select id="curve" style="grid-column: span 2">
+          <option value="wave">파동처럼 (가까이서 빨리 약해짐)</option>
+          <option value="linear">직선</option>
+          <option value="late">늦게 약해짐 (끝에서 꺾임)</option>
+        </select></div>
+    </div>
+    <div class="box" id="params"><h2>숫자</h2></div>
+    <div class="box" id="world"><h2>아이작</h2></div>
+  </div>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const S = 26 / 40;            // sprite pixels per world unit
+const DS = 2;                 // display scale
+const TILE = 40;
+const ROOM = { x0: 60, x1: 580, y0: 140, y1: 420 };
+const SHOT_SPEED = 10;        // world units an update at shot speed 1
+const TEAR_RANGE = 260;       // Isaac's 6.5 tiles
+const px = (x, y) => [234 + (x - 320) * S, 156 + (y - 280) * S];
+const ROOMPX = (() => { const [a, b] = px(ROOM.x0, ROOM.y0), [c, d] = px(ROOM.x1, ROOM.y1); return [a, b, c - a, d - b]; })();
+
+// ---------------------------------------------------------------- the ideas
+const COMMON = [
+  ["R", "반경·사거리", 0.5, 10, 0.25, v => v + "칸"],
+  ["speed", "퍼지는 속도", 2, 16, 0.5, v => (v * 30 / TILE).toFixed(1) + "칸/초"],
+  ["center", "중심 피해", 0, 500, 5, v => v + "%"],
+  ["edge", "끝 피해", 0, 300, 5, v => v + "%"],
+];
+const MODES = {
+  none: {
+    key: "1", name: "아이템 없음", tag: "비교 기준", color: "200,200,200", keep: 150,
+    P: {}, extra: [],
+    how: "그냥 눈물입니다. 맞힌 적에게 공격력의 100%.",
+    good: "다른 방식이 얼마나 센지 재는 기준입니다.",
+    worry: "-",
+    origin: "-",
+    rule: () => "눈물 1발 = 공격력 100%",
+  },
+  impact: {
+    key: "2", name: "착탄 충격파", tag: "제안하신 안", color: "190,236,255", keep: 150,
+    P: { R: 2.5, speed: 6, center: 100, edge: 30 }, extra: [],
+    how: "눈물이 닿은 자리(적, 벽, 사거리 끝)에서 고리가 퍼집니다. 맞힌 적은 중심 피해, 고리 끝은 끝 피해를 받습니다.",
+    good: "맞힌 적 주변까지 쓸어서 무리에 강합니다. 빗맞혀도 근처에 떨어지면 일부는 들어갑니다.",
+    worry: "보스 1마리에겐 그냥 눈물과 같습니다(중심만 맞음). 감쇠가 숫자로 안 보이니 고리가 갈수록 얇고 흐려져야 '약한 폭발'로 안 느껴집니다.",
+    origin: "Wavy Cap, Pulse Worm(장신구)",
+    rule: P => `닿은 자리에서 ${P.R}칸 고리 · 중심 ${P.center}% → 끝 ${P.edge}%`,
+  },
+  stomp: {
+    key: "3", name: "발구르기", tag: "아이작 중심", color: "255,214,150", keep: 0, noTears: true,
+    P: { R: 4, speed: 8, center: 250, edge: 30, every: 2 },
+    extra: [["every", "공격 간격", 1, 4, 0.25, v => "연사의 " + v + "배"]],
+    how: "눈물 대신 공격하면 아이작 발밑에서 큰 고리가 퍼집니다. 붙어 있을수록 셉니다(중심 250%).",
+    good: "가까이 파고들수록 보상이 큰 근접 플레이. 감쇠 규칙이 '위험을 감수한 보상'으로 바로 읽힙니다.",
+    worry: "원거리 공격이 없어 날아다니는 적·탄막 보스와 상성이 나쁩니다. 접촉 피해 위험만큼 중심 피해를 크게 줘야 합니다.",
+    origin: "Larynx(액티브, 소리 지르기)",
+    rule: P => `발밑에서 ${P.R}칸 고리 · 연사의 ${P.every}배 간격 · 중심 ${P.center}% → 끝 ${P.edge}%`,
+  },
+  interference: {
+    key: "4", name: "간섭", tag: "겹치면 강해짐", color: "205,182,255", keep: 160,
+    P: { R: 3, speed: 6, center: 70, edge: 25, bonus: 2, band: 9 },
+    extra: [["bonus", "겹침 배수", 1, 4, 0.25, v => "×" + v], ["band", "겹침 판정 폭", 3, 24, 1, v => v + "유닛"]],
+    how: "고리 하나는 약합니다(중심 70%). 두 고리가 동시에 지나가는 자리의 적은 (두 고리 세기 합) × 겹침 배수를 받습니다. 겹치는 지점은 반짝입니다.",
+    good: "고리를 적 위에서 겹치게 쏘는 실력 요소. 연사·다중 발사(20/20 등)와 따로 만들지 않아도 시너지가 납니다.",
+    worry: "한 발씩 쏘는 빌드에선 약합니다. '한 번에 쏘는 눈물'을 올려 보세요.",
+    origin: "20/20, The Inner Eye 계열과 궁합",
+    rule: P => `${P.R}칸 고리 · 중심 ${P.center}% → 끝 ${P.edge}% · 겹치면 합 × ${P.bonus}`,
+  },
+  echo: {
+    key: "5", name: "메아리", tag: "벽에서 반사", color: "143,240,216", keep: 150,
+    P: { R: 6, speed: 8, center: 60, edge: 15, bounces: 1, loss: 60 },
+    extra: [["bounces", "반사 횟수", 0, 2, 1, v => v + "번"], ["loss", "튕길 때 남는 세기", 20, 100, 5, v => v + "%"]],
+    how: "고리가 멀리 퍼지고, 벽에 닿으면 되돌아옵니다(튕길 때마다 약해짐). 같은 적이 직접 고리와 반사된 고리에 한 번씩 맞습니다.",
+    good: "좁은 방, 벽에 붙은 적에게 강합니다. 방 전체가 울리는 느낌이 납니다.",
+    worry: "넓은 방에선 반사가 늦고 약합니다. 고리가 많아 화면이 복잡해질 수 있습니다.",
+    origin: "-",
+    rule: P => `${P.R}칸 고리 · 벽에서 ${P.bounces}번 반사(남는 세기 ${P.loss}%)`,
+  },
+  resonance: {
+    key: "6", name: "공명", tag: "쌓였다가 파열", color: "255,170,214", keep: 150,
+    P: { R: 2, speed: 6, center: 50, edge: 20, stacks: 5, burst: 300, chain: 1, decay: 1.5 },
+    extra: [["stacks", "파열까지 진동", 2, 10, 1, v => v + "번"], ["burst", "파열 피해", 0, 1500, 25, v => v + "%"],
+            ["chain", "파열하면 파동", 0, 1, 1, v => v ? "켜짐" : "꺼짐"], ["decay", "진동이 1칸 빠지는 시간", 0.25, 5, 0.25, v => v + "초"]],
+    how: "약한 고리(중심 50%)가 맞힌 적에게 진동을 쌓습니다(머리 위 점). 5번 차면 파열: 공격력의 300%, 그 자리에서 고리가 다시 퍼져 옆 적에게 진동을 옮깁니다.",
+    good: "쌓이다 터지는 순간의 쾌감과 연쇄 파열. 단단한 적에게 강합니다.",
+    worry: "쌓이는 동안은 약하고, 잔몹에겐 과합니다. 진동 표시가 꼭 보여야 합니다.",
+    origin: "-",
+    rule: P => `${P.R}칸 고리 · 진동 ${P.stacks}번에 파열 ${P.burst}%` + (P.chain ? " · 연쇄" : ""),
+  },
+  push: {
+    key: "7", name: "밀어내기", tag: "충격파 벽꿍", color: "255,255,255", keep: 140,
+    P: { R: 2.5, speed: 7, center: 60, edge: 15, push: 14, slam: 200 },
+    extra: [["push", "미는 힘", 0, 30, 1, v => v], ["slam", "벽꿍 피해", 0, 400, 10, v => v + "%"]],
+    how: "고리 피해는 작고(중심 60%) 대신 적을 세게 밀어냅니다. 밀린 적이 벽이나 다른 적에 세게 부딪히면 부딪힌 빠르기만큼 피해(벽은 최대 공격력의 400%, 적끼리는 그 절반).",
+    good: "적이 날아가 벽에 꽂히고 당구처럼 서로 부딪힙니다. 거리를 벌려 주니 안전합니다.",
+    worry: "무거운 보스는 거의 안 밀립니다. 적을 흩어 놓아 다른 공격을 방해할 수 있습니다.",
+    origin: "Knockout Drops",
+    rule: P => `${P.R}칸 고리 · 중심 ${P.center}% · 미는 힘 ${P.push} · 벽꿍 ${P.slam}%`,
+  },
+  ripple: {
+    key: "8", name: "잔물결", tag: "웅덩이에서 반복", color: "150,200,255", keep: 160,
+    P: { R: 1.75, speed: 4, center: 50, edge: 20, pulses: 4, gap: 0.4, fade: 70 },
+    extra: [["pulses", "파동 횟수", 1, 8, 1, v => v + "번"], ["gap", "간격", 0.1, 1, 0.05, v => v + "초"],
+            ["fade", "매번 남는 세기", 20, 100, 5, v => v + "%"]],
+    how: "눈물이 닿은 자리에 물웅덩이가 생겨 0.4초마다 작은 고리(중심 50%)를 4번 냅니다. 매번 70%로 약해집니다.",
+    good: "길목에 깔아 두는 장판. 걸어오는 무리에게 여러 번 들어갑니다.",
+    worry: "빠른 적과 보스는 지나쳐 버립니다. 바닥에 웅덩이가 많이 깔립니다.",
+    origin: "Mysterious Liquid, Aquarius(이미 축으로 사용 중)",
+    rule: P => `웅덩이에서 ${P.gap}초마다 ${P.pulses}번 · ${P.R}칸 · 매번 ${P.fade}%`,
+  },
+};
+Object.assign(MODES, {
+  sonic: {
+    key: "Z", name: "음파", tag: "부채꼴 파면", color: "255,236,170", keep: 100, noTears: true, weapon: "sonic",
+    P: { R: 6.5, speed: 9, center: 150, edge: 25, angle: 70 },
+    extra: [["angle", "부채꼴 각도", 20, 180, 5, v => v + "°"]],
+    how: "공격하면 아이작 앞에서 부채꼴 파면이 퍼져 나갑니다. 적을 뚫고 지나가며 한 번씩 맞히고, 멀어질수록 넓어지고 약해집니다(가까이 150% → 끝 25%).",
+    good: "눈물 없이 소리로 때리는 느낌. 가까이 붙을수록 세지는 규칙이 그대로 보이고, 줄 선 적을 한 번에 꿰뚫습니다.",
+    worry: "멀리서 쏘면 약해서 원거리 빌드와 안 맞습니다. 눈물 시너지(유도, 독 등)를 어떻게 얹을지 정해야 합니다.",
+    origin: "Larynx, 또는 눈물을 바꾸는 새 무기",
+    rule: P => `부채꼴 ${P.angle}° · ${P.R}칸 · 가까이 ${P.center}% → 끝 ${P.edge}%`,
+  },
+  beam: {
+    key: "X", name: "물결 광선", tag: "출렁이는 줄기", color: "140,225,255", keep: 120, noTears: true, weapon: "beam",
+    P: { R: 6.5, center: 100, edge: 30, amp: 0.6, wave: 2, tick: 0.5 },
+    extra: [["amp", "진폭 (옆으로 출렁임)", 0.1, 1.5, 0.05, v => v + "칸"], ["wave", "파장", 0.5, 4, 0.25, v => v + "칸"],
+            ["tick", "같은 적 다시 맞히는 간격", 0.25, 2, 0.05, v => "연사 간격의 " + v + "배"]],
+    how: "공격 키를 누르는 동안 아이작 앞으로 출렁이는 물결 줄기가 뻗습니다. 줄기가 적을 스칠 때마다 맞히고, 아이작에 가까운 쪽일수록 셉니다.",
+    good: "누르고 있으면 계속 흐르는 공격. 진폭만큼 옆으로 쓸어서 조준이 조금 빗나가도 맞습니다.",
+    worry: "Technology 같은 레이저로 보일 수 있어 출렁임이 커야 합니다. 멀리 있는 적에겐 약합니다.",
+    origin: "Technology에 Wiggle Worm을 얹은 느낌",
+    rule: P => `진폭 ${P.amp}칸 · 파장 ${P.wave}칸 · ${P.R}칸 · ${P.center}% → ${P.edge}%`,
+  },
+  charge: {
+    key: "C", name: "충전 파동", tag: "모아서 한 번에", color: "255,190,120", keep: 80, noTears: true, weapon: "charge",
+    P: { R: 5, speed: 9, center: 300, edge: 40, charge: 2.5 },
+    extra: [["charge", "다 모으는 시간", 1, 5, 0.25, v => "연사 간격의 " + v + "배"]],
+    how: "공격 키를 누르고 있으면 아이작 주위로 파동이 모이고, 놓으면 그만큼 큰 고리가 터집니다. 다 모으면 5칸, 중심 300%. 덜 모으면 작고 약합니다.",
+    good: "모았다가 적이 다가오는 순간 터뜨리는 타이밍 손맛. 다 모은 한 방이 방을 흔듭니다.",
+    worry: "모으는 동안은 공격이 없어 바쁜 방에서 답답할 수 있습니다. Brimstone·Chocolate Milk 같은 충전 무기와 겹칩니다.",
+    origin: "Chocolate Milk, Brimstone 계열",
+    rule: P => `다 모으면 ${P.R}칸 · 중심 ${P.center}% · 모으는 시간 연사 간격의 ${P.charge}배`,
+  },
+  fringe: {
+    key: "V", name: "두 눈 간섭무늬", tag: "밝은 줄만 아픔", color: "205,175,255", keep: 140, noTears: true, weapon: "fringe",
+    P: { R: 6.5, center: 100, edge: 25, fringes: 5, drift: 0.6, tick: 0.5 },
+    extra: [["fringes", "밝은 줄 수", 3, 9, 2, v => v + "줄"], ["drift", "줄이 옆으로 흐르는 빠르기", 0, 2, 0.1, v => "초당 " + v + "줄"],
+            ["tick", "같은 적 다시 맞히는 간격", 0.25, 2, 0.05, v => "연사 간격의 " + v + "배"]],
+    how: "공격하는 동안 두 눈에서 나온 파동이 겹쳐 앞쪽에 밝은 줄과 어두운 줄이 번갈아 생깁니다. 밝은 줄에 있는 적만 맞고, 줄은 천천히 옆으로 흘러갑니다.",
+    good: "진짜 파동 간섭을 눈으로 보는 공격. 줄이 쓸고 지나가는 리듬이 있고, 아이작이 움직이면 무늬도 따라 움직입니다.",
+    worry: "어두운 줄에 선 적은 안 맞아 답답할 수 있습니다. 무늬가 화면을 많이 가립니다. 한 번에 쏘는 눈물 수는 반영하지 않습니다.",
+    origin: "The Inner Eye, 20/20 (눈이 둘)",
+    rule: P => `밝은 줄 ${P.fringes}줄 · 초당 ${P.drift}줄 흐름 · ${P.center}% → ${P.edge}%`,
+  },
+  surf: {
+    key: "B", name: "파도", tag: "밀려가는 물마루", color: "170,215,255", keep: 150, noTears: true, weapon: "surf",
+    P: { R: 6.5, speed: 7, center: 100, edge: 35, carry: 0.8, slam: 150 },
+    extra: [["carry", "실어 나르는 힘", 0, 1.5, 0.05, v => v], ["slam", "벽꿍 피해", 0, 400, 10, v => v + "%"]],
+    how: "공격하면 곧은 물마루가 앞으로 밀려가며 넓어집니다. 맞은 적은 파도에 실려 함께 밀려가고, 벽에 부딪히면 벽꿍 피해를 받습니다.",
+    good: "적을 한쪽 벽으로 몰아붙이는 쾌감. 몰린 적들이 다음 파도에 한꺼번에 맞습니다.",
+    worry: "무거운 보스는 거의 안 실립니다. 몰아 두면 아이작 쪽은 안전하지만 다른 공격과 엇갈릴 수 있습니다.",
+    origin: "Aquarius·Neptunus 같은 물 아이템",
+    rule: P => `넓어지는 물마루 · ${P.center}% → ${P.edge}% · 실어 나름 ${P.carry} · 벽꿍 ${P.slam}%`,
+  },
+});
+const GROUPS = [
+  ["눈물이 파동을 만듦", ["none", "impact", "stomp", "interference", "echo", "resonance", "push", "ripple"]],
+  ["공격 자체가 파동", ["sonic", "beam", "charge", "fringe", "surf"]],
+];
+const ORDER = GROUPS.flatMap(g => g[1]);
+const DEFAULT_P = JSON.parse(JSON.stringify(Object.fromEntries(ORDER.map(k => [k, MODES[k].P]))));
+const PARAMS = JSON.parse(JSON.stringify(DEFAULT_P));
+const SCENARIOS = {
+  mob: { name: "게이퍼 무리", count: 7, hp: 10, size: 13, speed: 1.7, mass: 1, respawn: 20 },
+  tough: { name: "단단한 적", count: 3, hp: 60, size: 16, speed: 1.3, mass: 2, respawn: 30 },
+  boss: { name: "보스 1마리", count: 1, hp: 500, size: 34, speed: 0.9, mass: 6, respawn: 45 },
+};
+const W = { damage: 3.5, tears: 2.73, multi: 1, speed: 1 };
+const WORLD = [
+  ["damage", "공격력", 0.5, 20, 0.25, v => v.toFixed(2)],
+  ["tears", "연사 (초당)", 0.5, 10, 0.05, v => v.toFixed(2)],
+  ["multi", "한 번에 쏘는 눈물", 1, 4, 1, v => v + "발"],
+  ["speed", "이동 속도", 0.5, 2, 0.1, v => v.toFixed(1)],
+];
+const KINDS = {
+  tear: ["눈물", "#9fc6ff"], wave: ["고리", "#8fe0ff"], cross: ["겹침", "#c9a8ff"], echo: ["반사", "#7fe8c8"],
+  burst: ["파열", "#ff8fc8"], slam: ["벽꿍·충돌", "#ffffff"],
+};
+let curve = "wave";
+
+// ---------------------------------------------------------------- helpers
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function shape(d, R) {          // 1 at the center, 0 at the edge
+  const x = clamp(d / R, 0, 1);
+  if (curve === "linear") return 1 - x;
+  if (curve === "late") return 1 - x * x;
+  const amp = t => 1 / Math.sqrt(1 + t / 0.35);   // a 2D wave's amplitude, 1/sqrt(distance)
+  return (amp(x) - amp(1)) / (1 - amp(1));
+}
+function fall(d, Rtiles, center, edge) {          // fraction of the player's damage
+  return (edge + (center - edge) * shape(d, Rtiles * TILE)) / 100;
+}
+function fireInterval(s) { return 30 / Math.max(0.1, s.W.tears); }
+function inRoom(x, y) { return x >= ROOM.x0 && x <= ROOM.x1 && y >= ROOM.y0 && y <= ROOM.y1; }
+
+// ---------------------------------------------------------------- simulation
+function makeSim(modeKey, scenKey, seed, headless) {
+  const s = {
+    mode: modeKey, M: MODES[modeKey], P: { ...PARAMS[modeKey] }, W: { ...W }, sc: SCENARIOS[scenKey], scen: scenKey,
+    rng: mulberry32(seed), tick: 0, headless,
+    player: { x: 320, y: 360, vx: 0, vy: 0, dir: "Down", head: "Down", walkT: 0, shootT: 0, cool: 10, strafe: 1, strafeT: 0,
+      charge: 0, beam: null, phase: 0 },
+    enemies: [], tears: [], waves: [], puddles: [], effects: [], texts: [],
+    log: [], kills: [], waveLog: [], spawnQ: [], nextId: 1, shake: 0, sounds: [],
+    total: { dmg: 0, kills: 0, waves: 0, hits: 0 },
+  };
+  for (let i = 0; i < s.sc.count; i++) spawnEnemy(s, true);
+  return s;
+}
+function spawnEnemy(s, initial) {
+  const sc = s.sc;
+  let x = 0, y = 0;
+  for (let i = 0; i < 40; i++) {
+    x = ROOM.x0 + 30 + s.rng() * (ROOM.x1 - ROOM.x0 - 60);
+    y = ROOM.y0 + 30 + s.rng() * (ROOM.y1 - ROOM.y0 - 60);
+    if (Math.hypot(x - s.player.x, y - s.player.y) > 190) break;
+  }
+  s.enemies.push({ id: s.nextId++, x, y, vx: 0, vy: 0, kvx: 0, kvy: 0, size: sc.size, hp: sc.hp, max: sc.hp,
+    speed: sc.speed * (0.85 + s.rng() * 0.3), mass: sc.mass, t: Math.floor(s.rng() * 20), flash: 0,
+    appear: initial ? 1 : 0, stack: 0, stackT: 0, slamCD: 0, shakeT: 0 });
+}
+function hurt(s, e, amount, kind) {
+  if (e.dead || amount <= 0) return;
+  e.hp -= amount; e.flash = 3;
+  s.log.push([s.tick, amount, kind]);
+  s.total.dmg += amount;
+  if (!s.headless && UI.numbers) {
+    const big = kind === "cross" || kind === "burst" || kind === "slam";
+    s.texts.push({ x: e.x + (s.rng() * 10 - 5), y: e.y - e.size - 8, t: 0, s: amount.toFixed(1),
+      c: textColor(amount / s.W.damage, kind), big });
+  }
+  if (e.hp <= 0) {
+    e.dead = true;
+    s.kills.push(s.tick);
+    s.total.kills++;
+    s.spawnQ.push(s.tick + s.sc.respawn);
+    fx(s, "blood", e.x, e.y, { scale: e.size / 13 });
+  }
+}
+function textColor(ratio, kind) {
+  if (kind === "cross") return "#d9c2ff";
+  if (kind === "burst") return "#ff9fd2";
+  if (kind === "slam") return "#ffffff";
+  if (ratio >= 2) return "#ffa64a";
+  if (ratio >= 1) return "#ffe27a";
+  if (ratio >= 0.5) return "#f2efe8";
+  return "#a9a39a";
+}
+function fx(s, kind, x, y, o = {}) {
+  if (s.headless) return;
+  s.effects.push({ kind, x, y, t: 0, ...o });
+}
+function sound(s, kind) { if (!s.headless) s.sounds.push(kind); }
+
+function addWave(s, x, y, kind, o = {}) {
+  const P = s.P;
+  const w = { x, y, r: 0, R: o.R ?? P.R, speed: o.speed ?? P.speed, center: o.center ?? P.center, edge: o.edge ?? P.edge,
+    amp: o.amp ?? 1, kind, hit: new Set(), images: [], born: s.tick };
+  if (s.mode === "echo" && P.bounces > 0) {
+    const L = 2 * ROOM.x0 - x, Rr = 2 * ROOM.x1 - x, T = 2 * ROOM.y0 - y, B = 2 * ROOM.y1 - y;
+    const img = (ix, iy, order) => w.images.push({ x: ix, y: iy, order, hit: new Set() });
+    img(L, y, 1); img(Rr, y, 1); img(x, T, 1); img(x, B, 1);
+    if (P.bounces > 1) {
+      img(L, T, 2); img(L, B, 2); img(Rr, T, 2); img(Rr, B, 2);
+      img(2 * ROOM.x1 - L, y, 2); img(2 * ROOM.x0 - Rr, y, 2); img(x, 2 * ROOM.y1 - T, 2); img(x, 2 * ROOM.y0 - B, 2);
+    }
+  }
+  s.waves.push(w);
+  s.waveLog.push([s.tick, w]);
+  s.total.waves++;
+  sound(s, kind === "stomp" ? "stomp" : "wave");
+  return w;
+}
+
+function onWaveHit(s, w, src, e, d) {
+  const P = s.P, pd = s.W.damage;
+  let f = fall(d, w.R, w.center, w.edge) * w.amp;
+  if (src.order) f *= Math.pow(P.loss / 100, src.order);
+  w.hits = (w.hits || 0) + 1;
+  s.total.hits++;
+  if (s.mode === "interference") {
+    for (const b of s.waves) {
+      if (b === w || b.hit.has(e.id)) continue;
+      const db = Math.max(0, Math.hypot(e.x - b.x, e.y - b.y) - e.size);
+      if (db > b.R * TILE || Math.abs(db - b.r) > P.band) continue;
+      b.hit.add(e.id);
+      b.hits = (b.hits || 0) + 1;
+      s.total.hits++;
+      const fb = fall(db, b.R, b.center, b.edge) * b.amp;
+      hurt(s, e, pd * (f + fb) * P.bonus, "cross");
+      fx(s, "star", e.x, e.y - e.size * 0.6, { scale: 1.4 });
+      sound(s, "cross");
+      return;
+    }
+  }
+  hurt(s, e, pd * f, src.order ? "echo" : "wave");
+  if (s.mode === "resonance" && !e.dead) {
+    e.stack++; e.stackT = s.tick; e.shakeT = 6;
+    if (e.stack >= P.stacks) {
+      e.stack = 0;
+      hurt(s, e, pd * P.burst / 100, "burst");
+      fx(s, "ring", e.x, e.y, { color: MODES.resonance.color });
+      sound(s, "burst");
+      if (P.chain) addWave(s, e.x, e.y, "resonance");
+    }
+  }
+  if (s.mode === "push" && !e.dead) {
+    let dx = e.x - w.x, dy = e.y - w.y, len = Math.hypot(dx, dy);
+    if (len < 0.01) { const a = s.rng() * Math.PI * 2; dx = Math.cos(a); dy = Math.sin(a); len = 1; }
+    const k = shape(d, w.R * TILE);
+    const v = P.push * (0.25 + 0.75 * k) / e.mass;
+    e.kvx += dx / len * v; e.kvy += dy / len * v;
+  }
+}
+
+function slam(s, e, speed, other) {
+  if (e.slamCD > 0 || speed < 2.5) return;
+  e.slamCD = 8;
+  hurt(s, e, s.W.damage * s.P.slam / 100 * Math.min(2, speed / 8) * (other ? 0.5 : 1), "slam");
+  fx(s, "poof", e.x, e.y, { scale: 0.8 });
+  if (!s.headless) s.shake = Math.max(s.shake, Math.min(3, speed / 5));
+  sound(s, "slam");
+}
+
+function nearest(s, x, y) {
+  let best = null, bd = 1e9;
+  for (const e of s.enemies) {
+    if (e.dead || e.appear < 0.5) continue;
+    const d = Math.hypot(e.x - x, e.y - y);
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+
+function control(s) {
+  const p = s.player;
+  if (!s.headless && !UI.demo) {
+    let mx = 0, my = 0, shoot = null;
+    if (keys.has("KeyA")) mx -= 1; if (keys.has("KeyD")) mx += 1;
+    if (keys.has("KeyW")) my -= 1; if (keys.has("KeyS")) my += 1;
+    for (const [code, dir] of [["ArrowLeft", "Left"], ["ArrowRight", "Right"], ["ArrowUp", "Up"], ["ArrowDown", "Down"]])
+      if (keys.has(code)) shoot = dir;
+    return { mx, my, shoot };
+  }
+  const t = nearest(s, p.x, p.y);
+  if (!t) return { mx: (320 - p.x) / 200, my: (330 - p.y) / 200, shoot: null };
+  const dx = t.x - p.x, dy = t.y - p.y, dist = Math.hypot(dx, dy);
+  let mx = 0, my = 0, shoot = null;
+  if (s.mode === "stomp") {
+    const want = t.size + 22;
+    if (dist > want) { mx = dx / dist; my = dy / dist; }
+    else { mx = -dy / dist * p.strafe * 0.6; my = dx / dist * p.strafe * 0.6; }
+    let close = false;
+    for (const e of s.enemies) if (!e.dead && e.appear >= 0.5 && Math.hypot(e.x - p.x, e.y - p.y) - e.size < s.P.R * TILE * 0.55) close = true;
+    if (close) shoot = "Down";
+  } else {
+    const want = s.M.keep;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      my = clamp(dy / 24, -1, 1);
+      const gap = Math.abs(dx) - want;
+      if (gap < -10) mx = -Math.sign(dx) * clamp(-gap / 30, 0, 1);
+      else if (gap > 50) mx = Math.sign(dx) * clamp((gap - 50) / 30, 0, 1);
+      shoot = dx > 0 ? "Right" : "Left";
+    } else {
+      mx = clamp(dx / 24, -1, 1);
+      const gap = Math.abs(dy) - want;
+      if (gap < -10) my = -Math.sign(dy) * clamp(-gap / 30, 0, 1);
+      else if (gap > 50) my = Math.sign(dy) * clamp((gap - 50) / 30, 0, 1);
+      shoot = dy > 0 ? "Down" : "Up";
+    }
+  }
+  // keep off other enemies and away from the walls
+  for (const e of s.enemies) {
+    if (e.dead || e === t || s.mode === "stomp") continue;
+    const ex = p.x - e.x, ey = p.y - e.y, d = Math.hypot(ex, ey);
+    if (d < 70 && d > 0) { mx += ex / d * (70 - d) / 50; my += ey / d * (70 - d) / 50; }
+  }
+  if (s.M.weapon === "charge" && shoot && p.charge >= 1) {
+    for (const e of s.enemies)
+      if (!e.dead && e.appear >= 0.5 && Math.hypot(e.x - p.x, e.y - p.y) - e.size < s.P.R * TILE * 0.55) shoot = null;
+  }
+  if (p.x < ROOM.x0 + 50) mx += 0.6; if (p.x > ROOM.x1 - 50) mx -= 0.6;
+  if (p.y < ROOM.y0 + 40) my += 0.6; if (p.y > ROOM.y1 - 40) my -= 0.6;
+  return { mx, my, shoot };
+}
+
+function updatePlayer(s) {
+  const p = s.player, c = control(s);
+  const len = Math.hypot(c.mx, c.my);
+  const sp = 4.2 * s.W.speed;
+  const tx = len > 0 ? c.mx / Math.max(1, len) * sp : 0, ty = len > 0 ? c.my / Math.max(1, len) * sp : 0;
+  p.vx += (tx - p.vx) * 0.35; p.vy += (ty - p.vy) * 0.35;
+  p.x = clamp(p.x + p.vx, ROOM.x0 + 10, ROOM.x1 - 10);
+  p.y = clamp(p.y + p.vy, ROOM.y0 + 10, ROOM.y1 - 10);
+  if (Math.hypot(p.vx, p.vy) > 0.4) {
+    p.walkT++;
+    p.dir = Math.abs(p.vx) > Math.abs(p.vy) ? (p.vx > 0 ? "Right" : "Left") : (p.vy > 0 ? "Down" : "Up");
+  }
+  if (--p.strafeT <= 0) { p.strafe = s.rng() < 0.5 ? -1 : 1; p.strafeT = 40 + Math.floor(s.rng() * 40); }
+  p.head = c.shoot || p.dir;
+  p.cool--; p.shootT++;
+  const wpn = s.M.weapon;
+  p.beam = (wpn === "beam" || wpn === "fringe") && c.shoot ? c.shoot : null;
+  if (p.beam) p.shootT = 0;
+  if (wpn === "charge") {
+    if (c.shoot) { p.charge = Math.min(1, p.charge + 1 / (s.P.charge * fireInterval(s))); p.shootT = 0; }
+    else if (p.charge > 0.15) {
+      const k = p.charge;
+      addWave(s, p.x, p.y, "charge", { R: s.P.R * (0.3 + 0.7 * k), center: s.P.center * k, edge: s.P.edge * k });
+      fx(s, "ring", p.x, p.y, { color: s.M.color });
+      if (!s.headless) s.shake = Math.max(s.shake, 1 + 3 * k);
+      p.charge = 0;
+    } else p.charge = 0;
+  } else if (wpn === "sonic" || wpn === "surf") {
+    if (c.shoot && p.cool <= 0) {
+      p.shootT = 0; p.cool = fireInterval(s);
+      const [dx, dy] = DIRV[c.shoot], n = s.W.multi;
+      for (let i = 0; i < n; i++) addFront(s, wpn, p.x + dx * 8, p.y + dy * 8, Math.atan2(dy, dx) + (i - (n - 1) / 2) * 0.18);
+    }
+  } else if (c.shoot && p.cool <= 0 && !p.beam) {
+    p.shootT = 0;
+    if (s.mode === "stomp") {
+      p.cool = fireInterval(s) * s.P.every;
+      addWave(s, p.x, p.y, "stomp");
+      fx(s, "ring", p.x, p.y, { color: s.M.color });
+      if (!s.headless) s.shake = Math.max(s.shake, 2);
+    } else {
+      p.cool = fireInterval(s);
+      const [dx, dy] = DIRV[c.shoot];
+      const n = s.W.multi;
+      for (let i = 0; i < n; i++) {
+        const a = Math.atan2(dy, dx) + (i - (n - 1) / 2) * 0.1;
+        s.tears.push({ x: p.x + dx * 8, y: p.y + dy * 8, vx: Math.cos(a) * SHOT_SPEED + p.vx * 0.3,
+          vy: Math.sin(a) * SHOT_SPEED + p.vy * 0.3, life: TEAR_RANGE / SHOT_SPEED, z: -23 });
+      }
+    }
+  }
+}
+
+const DIRV = { Right: [1, 0], Left: [-1, 0], Up: [0, -1], Down: [0, 1] };
+function addFront(s, shape, x, y, ang) {
+  const P = s.P;
+  s.waves.push({ shape, x, y, ang, r: 0, R: P.R, speed: P.speed, center: P.center, edge: P.edge, amp: 1, kind: shape,
+    hit: new Set(), images: [], born: s.tick, half: (P.angle || 0) * Math.PI / 360, w0: 1.5, w1: 4 });
+  const w = s.waves[s.waves.length - 1];
+  s.waveLog.push([s.tick, w]);
+  s.total.waves++;
+  sound(s, "wave");
+}
+const angDiff = (a, b) => ((a - b + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+function waveHit(s, w, e, d) {
+  w.hits = (w.hits || 0) + 1; s.total.hits++;
+  hurt(s, e, s.W.damage * fall(d, w.R, w.center, w.edge), "wave");
+}
+function updateArc(s, w) {
+  for (const e of s.enemies) {
+    if (e.dead || e.appear < 0.5 || w.hit.has(e.id)) continue;
+    const ex = e.x - w.x, ey = e.y - w.y, dist = Math.hypot(ex, ey), d = Math.max(0, dist - e.size);
+    if (d > w.r || d > w.R * TILE) continue;
+    const slack = dist > 1 ? Math.atan(e.size / dist) : Math.PI;
+    if (Math.abs(angDiff(Math.atan2(ey, ex), w.ang)) > w.half + slack) continue;
+    w.hit.add(e.id);
+    waveHit(s, w, e, d);
+  }
+}
+function surfFront(w) {
+  const ux = Math.cos(w.ang), uy = Math.sin(w.ang);
+  return { ux, uy, cx: w.x + ux * w.r, cy: w.y + uy * w.r, hw: (w.w0 + (w.w1 - w.w0) * clamp(w.r / (w.R * TILE), 0, 1)) * TILE / 2 };
+}
+function updateSurf(s, w) {
+  const { ux, uy, hw } = surfFront(w);
+  for (const e of s.enemies) {
+    if (e.dead || e.appear < 0.5) continue;
+    const ex = e.x - w.x, ey = e.y - w.y, along = ex * ux + ey * uy, lat = -ex * uy + ey * ux;
+    if (Math.abs(lat) > hw + e.size) continue;
+    if (!w.hit.has(e.id)) {
+      if (along - e.size > w.r || along + e.size < w.r - w.speed) continue;
+      w.hit.add(e.id);
+      waveHit(s, w, e, w.r);
+    }
+    if (!e.dead && Math.abs(along - w.r) < e.size + 8) {      // riding the crest
+      const v = w.speed * s.P.carry / e.mass, now = e.kvx * ux + e.kvy * uy;
+      if (now < v) { e.kvx += ux * (v - now); e.kvy += uy * (v - now); }
+    }
+  }
+}
+function rayLength(x, y, dx, dy, max) {
+  let t = max;
+  if (dx > 1e-6) t = Math.min(t, (ROOM.x1 - x) / dx); if (dx < -1e-6) t = Math.min(t, (ROOM.x0 - x) / dx);
+  if (dy > 1e-6) t = Math.min(t, (ROOM.y1 - y) / dy); if (dy < -1e-6) t = Math.min(t, (ROOM.y0 - y) / dy);
+  return Math.max(0, t);
+}
+function beamLines(s) {        // the wavy beams now, as origin, direction and length
+  const p = s.player, [dx, dy] = DIRV[p.beam], n = s.mode === "beam" ? s.W.multi : 1, out = [];
+  for (let i = 0; i < n; i++) {
+    const a = Math.atan2(dy, dx) + (i - (n - 1) / 2) * 0.12, ux = Math.cos(a), uy = Math.sin(a);
+    const ox = p.x + dx * 8, oy = p.y + dy * 8;
+    out.push({ i, ox, oy, ux, uy, a, L: rayLength(ox, oy, ux, uy, s.P.R * TILE) });
+  }
+  return out;
+}
+function beamOffset(s, along) {
+  const P = s.P;
+  return P.amp * TILE * Math.sin(2 * Math.PI * along / (P.wave * TILE) - s.player.phase);
+}
+const FRINGE_HALF = Math.PI / 3;
+function fringeLight(s, theta) {        // 0..1, 1 in the middle of a bright fringe
+  const q = (s.P.fringes - 1) / (2 * Math.sin(FRINGE_HALF));
+  const c = Math.cos(Math.PI * q * Math.sin(theta) - s.player.phase);
+  return Math.max(0, (c * c - 0.6) / 0.4);
+}
+function updateBeams(s) {
+  const p = s.player;
+  if (s.M.weapon === "beam") p.phase += 2 * Math.PI * (s.W.tears * 0.5) / 30;
+  else if (s.M.weapon === "fringe") p.phase += Math.PI * s.P.drift / 30;
+  if (!p.beam) return;
+  const cd = Math.max(1, Math.round(s.P.tick * fireInterval(s)));
+  for (const b of beamLines(s)) {
+    for (const e of s.enemies) {
+      if (e.dead || e.appear < 0.5) continue;
+      e.cd = e.cd || {};
+      const key = s.mode + b.i;
+      if ((e.cd[key] || 0) > s.tick) continue;
+      const ex = e.x - b.ox, ey = e.y - b.oy, along = ex * b.ux + ey * b.uy, lat = -ex * b.uy + ey * b.ux;
+      let dmg = 0;
+      if (s.mode === "beam") {
+        if (along < -e.size || along > b.L + e.size) continue;
+        if (Math.abs(lat - beamOffset(s, clamp(along, 0, b.L))) > e.size * 0.8 + 4) continue;
+        dmg = fall(Math.max(0, along - e.size), s.P.R, s.P.center, s.P.edge);
+      } else {
+        const dist = Math.hypot(ex, ey), theta = angDiff(Math.atan2(ey, ex), b.a);
+        if (dist - e.size > s.P.R * TILE || Math.abs(theta) > FRINGE_HALF) continue;
+        const span = Math.atan(e.size / Math.max(1, dist));     // a big body reaches across the stripes
+        let light = 0;
+        for (let k = -2; k <= 2; k++) light = Math.max(light, fringeLight(s, theta + span * k / 2));
+        if (light <= 0) continue;
+        dmg = fall(Math.max(0, dist - e.size), s.P.R, s.P.center, s.P.edge) * light;
+      }
+      e.cd[key] = s.tick + cd;
+      s.total.hits++;
+      hurt(s, e, s.W.damage * dmg, "wave");
+    }
+  }
+}
+
+function impact(s, t, e) {
+  t.dead = true;
+  fx(s, "poof", t.x, t.y, { z: t.z });
+  if (s.mode === "none") { if (e) hurt(s, e, s.W.damage, "tear"); return; }
+  if (s.mode === "ripple") {
+    s.puddles.push({ x: t.x, y: t.y, t: 0, n: 0 });
+    return;
+  }
+  addWave(s, t.x, t.y, s.mode);
+}
+
+function updateTears(s) {
+  for (const t of s.tears) {
+    t.x += t.vx; t.y += t.vy; t.life--;
+    if (t.life < 6) t.z += 4;
+    let hit = null;
+    for (const e of s.enemies) {
+      if (e.dead || e.appear < 0.5) continue;
+      if (Math.hypot(e.x - t.x, e.y - t.y) < e.size + 6) { hit = e; break; }
+    }
+    if (hit) { impact(s, t, hit); continue; }
+    if (!inRoom(t.x, t.y)) { t.x = clamp(t.x, ROOM.x0, ROOM.x1); t.y = clamp(t.y, ROOM.y0, ROOM.y1); impact(s, t, null); continue; }
+    if (t.life <= 0) impact(s, t, null);
+  }
+  s.tears = s.tears.filter(t => !t.dead);
+}
+
+function updateWaves(s) {
+  for (const w of s.waves) {
+    w.r += w.speed;
+    if (w.shape === "sonic") { updateArc(s, w); continue; }
+    if (w.shape === "surf") { updateSurf(s, w); continue; }
+    const Rw = w.R * TILE;
+    const sources = [{ x: w.x, y: w.y, order: 0, hit: w.hit }, ...w.images];
+    for (const src of sources) {
+      for (const e of s.enemies) {
+        if (e.dead || e.appear < 0.5 || src.hit.has(e.id)) continue;
+        const d = Math.max(0, Math.hypot(e.x - src.x, e.y - src.y) - e.size);
+        if (d > w.r || d > Rw) continue;
+        src.hit.add(e.id);
+        onWaveHit(s, w, src, e, d);
+      }
+    }
+  }
+  s.waves = s.waves.filter(w => w.r < w.R * TILE);
+  for (const pd of s.puddles) {
+    const gap = Math.max(1, Math.round(s.P.gap * 30));
+    if (pd.n < s.P.pulses && pd.t === pd.n * gap) {
+      addWave(s, pd.x, pd.y, "ripple", { amp: Math.pow(s.P.fade / 100, pd.n) });
+      fx(s, "ripple", pd.x, pd.y, { alpha: Math.pow(s.P.fade / 100, pd.n) });
+      pd.n++;
+    }
+    pd.t++;
+    pd.end = (s.P.pulses - 1) * gap + 24;
+  }
+  s.puddles = s.puddles.filter(p => p.t <= p.end);
+}
+
+function updateEnemies(s) {
+  const p = s.player;
+  for (const e of s.enemies) {
+    if (e.dead) continue;
+    e.t++;
+    if (e.flash > 0) e.flash--;
+    if (e.slamCD > 0) e.slamCD--;
+    if (e.shakeT > 0) e.shakeT--;
+    if (e.appear < 1) { e.appear = Math.min(1, e.appear + 1 / 15); continue; }
+    if (s.mode === "resonance" && e.stack > 0 && s.tick - e.stackT > s.P.decay * 30) { e.stack--; e.stackT = s.tick; }
+    const kv = Math.hypot(e.kvx, e.kvy);
+    if (kv > 0.05) {
+      e.x += e.kvx; e.y += e.kvy;
+      const lo = { x: ROOM.x0 + e.size * 0.6, y: ROOM.y0 + e.size * 0.6 }, hi = { x: ROOM.x1 - e.size * 0.6, y: ROOM.y1 - e.size * 0.6 };
+      if (e.x < lo.x || e.x > hi.x) { slam(s, e, Math.abs(e.kvx) + Math.abs(e.kvy) * 0.3, false); e.x = clamp(e.x, lo.x, hi.x); e.kvx = -e.kvx * 0.35; }
+      if (e.y < lo.y || e.y > hi.y) { slam(s, e, Math.abs(e.kvy) + Math.abs(e.kvx) * 0.3, false); e.y = clamp(e.y, lo.y, hi.y); e.kvy = -e.kvy * 0.35; }
+      e.kvx *= 0.84; e.kvy *= 0.84;
+    } else { e.kvx = 0; e.kvy = 0; }
+    if (kv < 1.5) {
+      const dx = p.x - e.x, dy = p.y - e.y, d = Math.hypot(dx, dy);
+      if (d > e.size + 8) { e.vx = dx / d * e.speed; e.vy = dy / d * e.speed; } else { e.vx = 0; e.vy = 0; }
+      e.x += e.vx; e.y += e.vy;
+    }
+  }
+  // enemies keep apart; a fast shove into another hurts both
+  const live = s.enemies.filter(e => !e.dead && e.appear >= 1);
+  for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+    const a = live[i], b = live[j];
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 0.01, min = (a.size + b.size) * 0.8;
+    if (d >= min) continue;
+    const rel = Math.hypot(a.kvx - b.kvx, a.kvy - b.kvy);
+    if ((s.mode === "push" || s.mode === "surf") && rel > 3) {
+      slam(s, a, rel, true); slam(s, b, rel, true);
+      const mx = (a.kvx * a.mass + b.kvx * b.mass) / (a.mass + b.mass), my = (a.kvy * a.mass + b.kvy * b.mass) / (a.mass + b.mass);
+      a.kvx = b.kvx = mx; a.kvy = b.kvy = my;
+    }
+    const push = (min - d) / 2;
+    a.x -= dx / d * push; a.y -= dy / d * push; b.x += dx / d * push; b.y += dy / d * push;
+  }
+  s.enemies = s.enemies.filter(e => !e.dead);
+  while (s.spawnQ.length && s.spawnQ[0] <= s.tick) { s.spawnQ.shift(); spawnEnemy(s, false); }
+}
+
+function update(s) {
+  s.tick++;
+  updatePlayer(s);
+  updateTears(s);
+  updateWaves(s);
+  updateBeams(s);
+  updateEnemies(s);
+  for (const f of s.effects) f.t++;
+  s.effects = s.effects.filter(f => f.t < (f.kind === "ring" ? 16 : f.kind === "star" ? 12 : 40));
+  for (const t of s.texts) t.t++;
+  s.texts = s.texts.filter(t => t.t < 24);
+  if (s.shake > 0) s.shake = Math.max(0, s.shake - 0.4);
+  const cut = s.tick - 300;
+  while (s.log.length && s.log[0][0] < cut) s.log.shift();
+  while (s.kills.length && s.kills[0] < cut) s.kills.shift();
+  while (s.waveLog.length && s.waveLog[0][0] < cut) s.waveLog.shift();
+}
+
+// ---------------------------------------------------------------- drawing
+const IMG = [];
+let ROOMIMG, ctx, canvas;
+function loadImage(src) { return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.src = src; }); }
+function frameAt(layer, t, anim) {
+  const total = anim.frames;
+  const tt = anim.loop ? t % total : Math.min(t, total - 1);
+  let acc = 0;
+  for (const f of layer.frames) { if (tt < acc + f[11]) return f; acc += f[11]; }
+  return anim.loop ? layer.frames[0] : layer.frames[layer.frames.length - 1];
+}
+function drawAnim(key, name, t, x, y, o = {}) {
+  const anim = DATA.anims[key][name];
+  if (!anim) return;
+  for (const L of anim.layers) {
+    const f = frameAt(L, t, anim);
+    if (!f || !f[12]) continue;
+    ctx.save();
+    ctx.translate(x, y);
+    const sc = o.scale || 1;
+    ctx.scale(sc * (o.flip ? -1 : 1), sc);
+    ctx.translate(f[6], f[7]);
+    if (f[10]) ctx.rotate(f[10] * Math.PI / 180);
+    ctx.scale(f[8], f[9]);
+    ctx.globalAlpha = (o.alpha ?? 1) * f[13];
+    if (o.flash) ctx.filter = "brightness(2.2)";
+    else if (o.filter) ctx.filter = o.filter;
+    ctx.drawImage(IMG[L.sheet], f[0], f[1], f[2], f[3], -f[4], -f[5], f[2], f[3]);
+    ctx.restore();
+  }
+}
+function shadow(x, y, w, h, a = 0.35) {
+  const [sx, sy] = px(x, y);
+  ctx.fillStyle = `rgba(0,0,0,${a})`;
+  ctx.beginPath(); ctx.ellipse(sx, sy, w, h, 0, 0, Math.PI * 2); ctx.fill();
+}
+function ringAt(cx, cy, r, a, color) {
+  if (r <= 0.5 || a <= 0.01) return;
+  const [x, y] = px(cx, cy), rr = r * S;
+  ctx.strokeStyle = `rgba(${color},${0.18 + 0.72 * a})`;
+  ctx.lineWidth = 0.5 + 2.6 * a;
+  ctx.beginPath(); ctx.arc(x, y, rr, 0, Math.PI * 2); ctx.stroke();
+  if (rr > 4) {
+    ctx.strokeStyle = `rgba(${color},${0.08 + 0.25 * a})`;
+    ctx.lineWidth = 0.6;
+    ctx.beginPath(); ctx.arc(x, y, rr - 3.5, 0, Math.PI * 2); ctx.stroke();
+  }
+}
+function arcAt(w, a, color) {
+  const [x, y] = px(w.x, w.y), rr = w.r * S;
+  if (rr < 1) return;
+  ctx.strokeStyle = `rgba(${color},${0.2 + 0.75 * a})`; ctx.lineWidth = 0.8 + 3 * a; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.arc(x, y, rr, w.ang - w.half, w.ang + w.half); ctx.stroke();
+  ctx.strokeStyle = `rgba(${color},${0.1 + 0.3 * a})`; ctx.lineWidth = 0.7;
+  for (const back of [4, 8]) if (rr > back) { ctx.beginPath(); ctx.arc(x, y, rr - back, w.ang - w.half, w.ang + w.half); ctx.stroke(); }
+  ctx.lineCap = "butt";
+}
+function surfAt(w, a) {
+  const f = surfFront(w), px1 = -f.uy, py1 = f.ux;
+  const pts = k => {
+    const bx = f.cx - f.ux * k, by = f.cy - f.uy * k;
+    return [px(bx + px1 * f.hw, by + py1 * f.hw), px(bx + f.ux * 8, by + f.uy * 8), px(bx - px1 * f.hw, by - py1 * f.hw)];
+  };
+  const draw = (k, style, width) => {
+    const [p0, c, p1] = pts(k);
+    ctx.strokeStyle = style; ctx.lineWidth = width;
+    ctx.beginPath(); ctx.moveTo(...p0); ctx.quadraticCurveTo(...c, ...p1); ctx.stroke();
+  };
+  draw(9, `rgba(60,120,200,${0.25 * (0.4 + a)})`, 7);
+  draw(4, `rgba(120,190,255,${0.35 * (0.4 + a)})`, 4);
+  draw(0, `rgba(235,248,255,${0.35 + 0.6 * a})`, 1.2 + 2 * a);
+}
+function drawWeapon(s) {
+  const p = s.player, P = s.P;
+  if (s.M.weapon === "charge" && p.charge > 0) {
+    const [x, y] = px(p.x, p.y), k = p.charge;
+    const r = (1 - ((s.tick % 15) / 15)) * 26 + 8;
+    ctx.strokeStyle = `rgba(${s.M.color},${0.25 + 0.5 * k})`; ctx.lineWidth = 1 + k;
+    ctx.beginPath(); ctx.arc(x, y, r * S, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([3, 3]); ctx.lineWidth = 0.8;
+    ctx.strokeStyle = `rgba(${s.M.color},${k >= 1 ? 0.55 : 0.22})`;
+    ctx.beginPath(); ctx.arc(x, y, P.R * (0.3 + 0.7 * k) * TILE * S, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (!p.beam) return;
+  for (const b of beamLines(s)) {
+    if (s.mode === "beam") {
+      const pts = [];
+      for (let d = 0; d <= b.L; d += 3) {
+        const off = beamOffset(s, d);
+        pts.push(px(b.ox + b.ux * d - b.uy * off, b.oy + b.uy * d + b.ux * off));
+      }
+      if (pts.length < 2) continue;
+      const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1];
+      for (const [width, a0, a1] of [[6, 0.25, 0.06], [1.8, 0.95, 0.3]]) {
+        const g = ctx.createLinearGradient(x0, y0, x1, y1);
+        g.addColorStop(0, `rgba(${s.M.color},${a0})`); g.addColorStop(1, `rgba(${s.M.color},${a1})`);
+        ctx.strokeStyle = g; ctx.lineWidth = width; ctx.lineJoin = "round";
+        ctx.beginPath(); pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
+      }
+    } else {
+      const [ox, oy] = px(b.ox, b.oy), R = P.R * TILE * S;
+      const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, R);
+      g.addColorStop(0, `rgba(${s.M.color},0.6)`); g.addColorStop(1, `rgba(${s.M.color},0.05)`);
+      ctx.fillStyle = g;
+      const N = 120, step = 2 * FRINGE_HALF / N;
+      for (let j = 0; j < N; j++) {
+        const th = -FRINGE_HALF + (j + 0.5) * step, light = fringeLight(s, th);
+        if (light <= 0.02) continue;
+        ctx.globalAlpha = light;
+        ctx.beginPath(); ctx.moveTo(ox, oy);
+        ctx.lineTo(ox + Math.cos(b.a + th - step / 2) * R, oy + Math.sin(b.a + th - step / 2) * R);
+        ctx.lineTo(ox + Math.cos(b.a + th + step / 2) * R, oy + Math.sin(b.a + th + step / 2) * R);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+function waveStrength(s, w, d) {     // 0..1 for drawing, relative to this idea's strongest hit
+  const top = Math.max(1, w.center, w.edge);
+  return clamp(fall(d, w.R, w.center, w.edge) * 100 / top * w.amp, 0, 1);
+}
+function star(x, y, size, a) {
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.fillStyle = "#fff6d8";
+  ctx.beginPath();
+  ctx.moveTo(x, y - size); ctx.lineTo(x + size * 0.28, y - size * 0.28); ctx.lineTo(x + size, y);
+  ctx.lineTo(x + size * 0.28, y + size * 0.28); ctx.lineTo(x, y + size); ctx.lineTo(x - size * 0.28, y + size * 0.28);
+  ctx.lineTo(x - size, y); ctx.lineTo(x - size * 0.28, y - size * 0.28); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function render(s) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const sx = (Math.random() * 2 - 1) * s.shake, sy = (Math.random() * 2 - 1) * s.shake;
+  ctx.setTransform(DS, 0, 0, DS, sx * DS, sy * DS);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(ROOMIMG, 0, 0);
+  // puddles on the floor
+  for (const pd of s.puddles) {
+    const [x, y] = px(pd.x, pd.y);
+    const life = clamp(Math.min(pd.t / 4, (pd.end - pd.t) / 12), 0, 1);
+    drawAnim("puddle", "Puddle", 0, x, y, { scale: 0.42, alpha: 0.75 * life });
+  }
+  // rings, kept inside the room
+  ctx.save();
+  ctx.beginPath(); ctx.rect(...ROOMPX); ctx.clip();
+  ctx.globalCompositeOperation = "lighter";
+  const color = s.M.color;
+  drawWeapon(s);
+  for (const w of s.waves) {
+    const a = waveStrength(s, w, w.r);
+    if (w.shape === "sonic") { arcAt(w, a, color); continue; }
+    if (w.shape === "surf") { surfAt(w, a); continue; }
+    ringAt(w.x, w.y, w.r, a, color);
+    for (const im of w.images) ringAt(im.x, im.y, w.r, a * Math.pow(s.P.loss / 100, im.order), color);
+  }
+  if (s.mode === "interference") {      // where two rings cross right now
+    for (let i = 0; i < s.waves.length; i++) for (let j = i + 1; j < s.waves.length; j++) {
+      const A = s.waves[i], B = s.waves[j];
+      const d = Math.hypot(B.x - A.x, B.y - A.y);
+      if (d < 1 || d >= A.r + B.r || d <= Math.abs(A.r - B.r)) continue;
+      const a = (A.r * A.r - B.r * B.r + d * d) / (2 * d), h = Math.sqrt(Math.max(0, A.r * A.r - a * a));
+      const mx = A.x + (B.x - A.x) * a / d, my = A.y + (B.y - A.y) * a / d;
+      const st = (waveStrength(s, A, A.r) + waveStrength(s, B, B.r)) / 2;
+      for (const sg of [-1, 1]) {
+        const ix = mx + sg * h * (B.y - A.y) / d, iy = my - sg * h * (B.x - A.x) / d;
+        if (!inRoom(ix, iy)) continue;
+        const [qx, qy] = px(ix, iy);
+        star(qx, qy, 1.5 + 2.5 * st, 0.5 + 0.5 * st);
+      }
+    }
+  }
+  for (const f of s.effects) if (f.kind === "ring") {
+    const k = f.t / 16;
+    ringAt(f.x, f.y, 8 + k * 30, (1 - k) * 0.9, f.color);
+  }
+  ctx.restore();
+  // everything standing, by depth
+  const list = [];
+  list.push({ y: s.player.y, draw: () => drawPlayer(s) });
+  for (const e of s.enemies) list.push({ y: e.y, draw: () => drawEnemy(s, e) });
+  for (const t of s.tears) list.push({ y: t.y, draw: () => drawTear(t) });
+  for (const f of s.effects) if (f.kind !== "ring") list.push({ y: f.y + 1, draw: () => drawEffect(f) });
+  list.sort((a, b) => a.y - b.y);
+  for (const it of list) it.draw();
+  // text on top, at display scale
+  ctx.setTransform(1, 0, 0, 1, sx * DS, sy * DS);
+  ctx.textAlign = "center";
+  for (const t of s.texts) {
+    const [x, y] = px(t.x, t.y - t.t * 0.8);
+    ctx.font = (t.big ? "bold 15px" : "bold 12px") + " 'Malgun Gothic', sans-serif";
+    ctx.globalAlpha = 1 - Math.max(0, t.t - 14) / 10;
+    ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.strokeText(t.s, x * DS, y * DS);
+    ctx.fillStyle = t.c; ctx.fillText(t.s, x * DS, y * DS);
+  }
+  ctx.globalAlpha = 1;
+  for (const e of s.enemies) {
+    if (e.appear < 1) continue;
+    const [x, y] = px(e.x, e.y);
+    if (UI.bars) {
+      const w = e.size > 20 ? 70 : 30;
+      ctx.fillStyle = "#000"; ctx.fillRect(x * DS - w / 2, y * DS - 40 - e.size * 2, w, 5);
+      ctx.fillStyle = "#e0423a"; ctx.fillRect(x * DS - w / 2 + 1, y * DS - 39 - e.size * 2, (w - 2) * Math.max(0, e.hp / e.max), 3);
+    }
+    if (s.mode === "resonance") {     // the stacked vibration, as pips
+      const n = s.P.stacks, gap = 7, x0 = x * DS - (n - 1) * gap / 2, yy = y * DS - 48 - e.size * 2;
+      for (let i = 0; i < n; i++) {
+        ctx.fillStyle = i < e.stack ? "#ff8fc8" : "rgba(0,0,0,0.55)";
+        ctx.beginPath(); ctx.arc(x0 + i * gap, yy, 2.6, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+  // the rule in force, at the bottom
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.textAlign = "left"; ctx.font = "bold 14px 'Malgun Gothic', sans-serif";
+  const line = `${s.M.name} · ${s.M.rule(s.P)}`;
+  ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.strokeText(line, 14, canvas.height - 14);
+  ctx.fillStyle = `rgb(${s.M.color})`; ctx.fillText(line, 14, canvas.height - 14);
+  if (paused) {
+    ctx.textAlign = "center";
+    ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 22px 'Malgun Gothic'"; ctx.fillText("일시정지 (P)", canvas.width / 2, canvas.height / 2);
+  }
+}
+function drawPlayer(s) {
+  const p = s.player;
+  shadow(p.x, p.y, 9, 3.5);
+  const [x, y] = px(p.x, p.y);
+  const moving = Math.hypot(p.vx, p.vy) > 0.4;
+  drawAnim("isaac", "Walk" + (moving ? p.dir : "Down"), moving ? p.walkT : 0, Math.round(x), Math.round(y));
+  drawAnim("isaac", "Head" + p.head, p.shootT < 3 ? 2 : 0, Math.round(x), Math.round(y));
+}
+function drawEnemy(s, e) {
+  const sc = e.size / 13;
+  shadow(e.x, e.y, 9 * sc, 3.5 * sc, 0.35 * e.appear);
+  let [x, y] = px(e.x, e.y);
+  if (s.mode === "resonance" && e.stack > 0) x += Math.sin(s.tick * 2.3 + e.id) * (0.4 + e.stack * 0.35);
+  const hori = Math.abs(e.vx) > Math.abs(e.vy);
+  const o = { alpha: e.appear, flip: hori && e.vx < 0, flash: e.flash > 0, scale: sc };
+  drawAnim("gaper", hori ? "WalkHori" : "WalkVert", e.t, Math.round(x), Math.round(y), o);
+  drawAnim("gaper", "Head", 0, Math.round(x), Math.round(y), { alpha: e.appear, flash: e.flash > 0, scale: sc });
+}
+function drawTear(t) {
+  shadow(t.x, t.y, 3, 1.3, 0.3);
+  const [x, y] = px(t.x, t.y);
+  drawAnim("tear", "RegularTear6", 0, x, y + t.z * S);
+}
+function drawEffect(f) {
+  const [x, y] = px(f.x, f.y);
+  if (f.kind === "poof") drawAnim("poof", "Poof", f.t, x, y + (f.z || 0) * S, { scale: f.scale || 1 });
+  else if (f.kind === "blood") drawAnim("blood", "Poof", f.t, x, y, { scale: f.scale || 1 });
+  else if (f.kind === "ripple") drawAnim("ripple", "Poof", f.t, x, y, { alpha: f.alpha ?? 1, scale: 0.8 });
+  else if (f.kind === "star") star(x, y, 4 + 3 * (1 - f.t / 12), 1 - f.t / 12);
+}
+
+// ---------------------------------------------------------------- sound (quiet, off by default)
+let audio = null;
+const lastSound = {};
+function ensureAudio() { if (!audio) try { audio = new AudioContext(); } catch (e) { audio = null; } }
+function playSounds(s) {
+  if (!UI.sound || !audio) { s.sounds.length = 0; return; }
+  const now = audio.currentTime;
+  for (const kind of new Set(s.sounds)) {
+    if (lastSound[kind] && now - lastSound[kind] < 0.07) continue;
+    lastSound[kind] = now;
+    const o = audio.createOscillator(), g = audio.createGain();
+    const spec = { wave: [180, 70, 0.05, 0.14], stomp: [110, 40, 0.12, 0.25], cross: [880, 1320, 0.05, 0.18],
+      burst: [220, 55, 0.12, 0.3], slam: [90, 45, 0.12, 0.12] }[kind];
+    if (!spec) continue;
+    o.type = kind === "cross" ? "triangle" : "sine";
+    o.frequency.setValueAtTime(spec[0], now); o.frequency.exponentialRampToValueAtTime(spec[1], now + spec[3]);
+    g.gain.setValueAtTime(spec[2], now); g.gain.exponentialRampToValueAtTime(0.0005, now + spec[3]);
+    o.connect(g).connect(audio.destination); o.start(now); o.stop(now + spec[3] + 0.02);
+  }
+  s.sounds.length = 0;
+}
+
+// ---------------------------------------------------------------- page
+const UI = { demo: true, numbers: true, bars: true, sound: false };
+const keys = new Set();
+let mode = "impact", scen = "mob", sim = null, paused = false;
+function restart() { sim = makeSim(mode, scen, (Math.random() * 1e9) | 0, false); }
+function sliderRow(obj, [key, label, min, max, step, fmt], onChange) {
+  const row = document.createElement("div"); row.className = "row";
+  row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}"><output></output>`;
+  const input = row.querySelector("input"), out = row.querySelector("output");
+  input.value = obj[key]; out.textContent = fmt(obj[key]);
+  input.addEventListener("input", () => { obj[key] = Number(input.value); out.textContent = fmt(obj[key]); onChange && onChange(); });
+  return row;
+}
+function buildParams() {
+  const box = document.getElementById("params");
+  box.innerHTML = "<h2>숫자</h2>";
+  const M = MODES[mode], P = PARAMS[mode];
+  if (!Object.keys(P).length) { box.insertAdjacentHTML("beforeend", '<div class="note">이 방식은 바꿀 숫자가 없습니다.</div>'); return; }
+  for (const r of [...COMMON, ...M.extra]) if (r[0] in P) box.appendChild(sliderRow(P, r, () => { if (sim) Object.assign(sim.P, P); drawGraph(); }));
+  const reset = document.createElement("button"); reset.textContent = "이 방식 숫자 되돌리기"; reset.style.marginTop = "6px";
+  reset.onclick = () => { Object.assign(P, JSON.parse(JSON.stringify(DEFAULT_P[mode]))); buildParams(); if (sim) Object.assign(sim.P, P); drawGraph(); };
+  box.appendChild(reset);
+}
+function buildWorld() {
+  const box = document.getElementById("world");
+  for (const r of WORLD) box.appendChild(sliderRow(W, r, () => { if (sim) Object.assign(sim.W, W); }));
+}
+function buildDesc() {
+  const M = MODES[mode];
+  document.getElementById("desc").innerHTML =
+    `<h2>${M.key}. ${M.name}<span class="tag">${M.tag}</span></h2>` +
+    `<p><span class="k">방식</span>${M.how}</p><p><span class="k">손맛</span>${M.good}</p>` +
+    `<p><span class="k">걱정</span>${M.worry}</p><p><span class="k">원본</span>${M.origin}</p>`;
+}
+function setMode(m) {
+  mode = m;
+  for (const k of ORDER) document.getElementById("mode-" + k).classList.toggle("on", k === m);
+  buildDesc(); buildParams(); drawGraph(); restart();
+}
+function setScen(k) {
+  scen = k;
+  for (const key in SCENARIOS) document.getElementById("scen-" + key).classList.toggle("on", key === k);
+  restart();
+}
+function drawGraph() {
+  const g = document.getElementById("graph"), x = g.getContext("2d");
+  const P = PARAMS[mode], M = MODES[mode];
+  x.clearRect(0, 0, g.width, g.height);
+  const L = 34, B = g.height - 18, Wd = g.width - L - 8, H = B - 10;
+  x.font = "11px 'Malgun Gothic'"; x.fillStyle = "#a89888"; x.strokeStyle = "#3a302a";
+  if (!("R" in P)) { x.fillText("눈물 1발 = 공격력 100% (거리와 무관)", L, B / 2); return; }
+  if (mode === "fringe") { drawFringeGraph(x, g, P, M); return; }
+  const lines = [];
+  const base = d => fall(d * TILE, P.R, P.center, P.edge) * 100;
+  const label = { sonic: "부채꼴 파면", beam: "줄기", surf: "물마루", charge: "다 모았을 때" }[mode] || "고리";
+  lines.push({ f: base, c: `rgb(${M.color})`, label });
+  if (mode === "charge") lines.push({ f: d => d <= P.R * 0.65 ? fall(d * TILE, P.R * 0.65, P.center * 0.5, P.edge * 0.5) * 100 : NaN,
+    c: "#b07a40", dash: [4, 3], label: "절반 모았을 때" });
+  if (mode === "interference") lines.push({ f: d => base(d) * 2 * P.bonus, c: "#f3d36a", dash: [4, 3], label: "같은 세기 둘이 겹침" });
+  if (mode === "echo") for (let o = 1; o <= P.bounces; o++) lines.push({ f: d => base(d) * Math.pow(P.loss / 100, o), c: "#4fb49a", dash: [4, 3], label: o + "번 반사" });
+  if (mode === "ripple") for (let n = 1; n < Math.min(P.pulses, 4); n++) lines.push({ f: d => base(d) * Math.pow(P.fade / 100, n), c: "#5a86b4", dash: [4, 3], label: (n + 1) + "번째" });
+  let top = 100;
+  for (const ln of lines) for (let i = 0; i <= 40; i++) { const v = ln.f(P.R * i / 40); if (!Number.isNaN(v)) top = Math.max(top, v); }
+  top = Math.ceil(top / 50) * 50;
+  for (let v = 0; v <= top; v += top > 300 ? 100 : 50) {
+    const y = B - v / top * H;
+    x.strokeStyle = v === 100 ? "#6b5a48" : "#2e2620"; x.beginPath(); x.moveTo(L, y); x.lineTo(L + Wd, y); x.stroke();
+    x.fillStyle = "#a89888"; x.textAlign = "right"; x.fillText(v + "%", L - 4, y + 4);
+  }
+  x.textAlign = "center";
+  const step = P.R > 5 ? 2 : P.R > 2.5 ? 1 : 0.5;
+  for (let d = 0; d <= P.R + 1e-6; d += step) x.fillText(d + "칸", L + d / P.R * Wd, B + 13);
+  let ly = 14;
+  for (const ln of lines) {
+    x.strokeStyle = ln.c; x.lineWidth = 2; x.setLineDash(ln.dash || []);
+    x.beginPath();
+    for (let i = 0; i <= 80; i++) {
+      const d = P.R * i / 80, v = ln.f(d), X = L + i / 80 * Wd, Y = B - v / top * H;
+      if (Number.isNaN(v)) continue;
+      i ? x.lineTo(X, Y) : x.moveTo(X, Y);
+    }
+    x.stroke(); x.setLineDash([]); x.lineWidth = 1;
+    x.fillStyle = ln.c; x.textAlign = "right"; x.fillText(ln.label, L + Wd, ly); ly += 13;
+  }
+}
+function drawFringeGraph(x, g, P, M) {
+  const L = 34, B = g.height - 18, Wd = g.width - L - 8, H = B - 10;
+  const fake = { P, player: { phase: 0 } };
+  const top = Math.ceil(Math.max(100, P.center) / 50) * 50;
+  x.textAlign = "right";
+  for (let v = 0; v <= top; v += 50) {
+    const y = B - v / top * H;
+    x.strokeStyle = v === 100 ? "#6b5a48" : "#2e2620"; x.beginPath(); x.moveTo(L, y); x.lineTo(L + Wd, y); x.stroke();
+    x.fillStyle = "#a89888"; x.fillText(v + "%", L - 4, y + 4);
+  }
+  x.textAlign = "center";
+  for (const deg of [-60, -30, 0, 30, 60]) x.fillText(deg + "°", L + (deg + 60) / 120 * Wd, B + 13);
+  x.strokeStyle = `rgb(${M.color})`; x.lineWidth = 2; x.beginPath();
+  for (let i = 0; i <= 240; i++) {
+    const th = -FRINGE_HALF + 2 * FRINGE_HALF * i / 240, v = fringeLight(fake, th) * P.center;
+    const X = L + i / 240 * Wd, Y = B - v / top * H;
+    i ? x.lineTo(X, Y) : x.moveTo(X, Y);
+  }
+  x.stroke(); x.lineWidth = 1;
+  x.fillStyle = `rgb(${M.color})`; x.textAlign = "right"; x.fillText("가까이에서, 각도별 (줄은 옆으로 흐름)", L + Wd, 14);
+}
+function stats(s) {
+  const secs = Math.min(10, Math.max(1, s.tick / 30));
+  let total = 0, n = 0;
+  const by = {};
+  for (const [, a, k] of s.log) { total += a; n++; by[k] = (by[k] || 0) + a; }
+  document.getElementById("s-dps").textContent = (total / secs).toFixed(1);
+  document.getElementById("s-kills").textContent = (s.kills.length / secs * 60).toFixed(0);
+  let hits = 0;
+  for (const [, w] of s.waveLog) hits += (w.hits || 0);
+  document.getElementById("s-per").textContent = s.waveLog.length ? (hits / s.waveLog.length).toFixed(2) + "명" : "-";
+  document.getElementById("s-avg").textContent = n ? Math.round(total / n / s.W.damage * 100) + "%" : "-";
+  const bar = document.getElementById("bar"), leg = document.getElementById("legend");
+  bar.innerHTML = ""; leg.innerHTML = "";
+  for (const k in KINDS) {
+    if (!by[k]) continue;
+    const sp = document.createElement("span"); sp.style.background = KINDS[k][1]; sp.style.width = (by[k] / total * 100) + "%";
+    bar.appendChild(sp);
+    leg.insertAdjacentHTML("beforeend", `<span><i style="background:${KINDS[k][1]}"></i>${KINDS[k][0]} ${Math.round(by[k] / total * 100)}%</span>`);
+  }
+}
+function compare() {
+  const out = [];
+  for (const k of ORDER) {
+    let dmg = 0, kills = 0, hits = 0, waves = 0;
+    for (let seed = 1; seed <= 3; seed++) {
+      const s = makeSim(k, scen, seed * 7919, true);
+      for (let i = 0; i < 900; i++) update(s);
+      dmg += s.total.dmg; kills += s.total.kills; hits += s.total.hits; waves += s.total.waves;
+    }
+    out.push({ k, dps: dmg / 90, kpm: kills / 90 * 60, per: waves ? hits / waves : null });
+  }
+  const base = out[0].dps, top = Math.max(...out.map(o => o.dps));
+  let html = `<table class="cmp"><tr><th>방식</th><th>초당 피해</th><th></th><th>아이템 없음 대비</th><th>분당 처치</th><th>파동당 맞힌 적</th></tr>`;
+  for (const o of out) {
+    const g = GROUPS.find(gr => gr[1][0] === o.k);
+    if (g) html += `<tr><td colspan="6" style="text-align:left;color:#a89888;padding-top:8px">${g[0]}</td></tr>`;
+    html += `<tr class="${o.k === mode ? "cur" : ""}"><td>${MODES[o.k].key}. ${MODES[o.k].name}</td><td>${o.dps.toFixed(1)}</td>`
+      + `<td class="meter"><span style="width:${(o.dps / top * 90).toFixed(0)}px"></span></td>`
+      + `<td>${o.k === "none" ? "-" : Math.round(o.dps / base * 100) + "%"}</td><td>${o.kpm.toFixed(0)}</td>`
+      + `<td>${o.per === null ? "-" : o.per.toFixed(2)}</td></tr>`;
+  }
+  html += `</table><div class="note" style="margin-top:4px">상대: ${SCENARIOS[scen].name} · 공격력 ${W.damage} · 연사 ${W.tears} · 눈물 ${W.multi}발 · 자동 조작이 같은 방식으로 움직입니다.</div>`;
+  document.getElementById("cmp").innerHTML = html;
+}
+
+addEventListener("keydown", ev => {
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"].includes(ev.code)) {
+    keys.add(ev.code); ev.preventDefault();
+    if (UI.demo) { UI.demo = false; document.getElementById("demo").checked = false; }
+  }
+  if (ev.code === "KeyR") restart();
+  if (ev.code === "KeyP") paused = !paused;
+  if (!ev.target.matches("input,select")) {
+    const k = ORDER.find(m => MODES[m].key === ev.key.toUpperCase());
+    if (k) setMode(k);
+  }
+});
+addEventListener("keyup", ev => keys.delete(ev.code));
+addEventListener("pointerdown", ensureAudio);
+
+(async function start() {
+  canvas = document.getElementById("c"); ctx = canvas.getContext("2d");
+  for (const src of DATA.sheets) IMG.push(await loadImage(src));
+  ROOMIMG = await loadImage(DATA.room);
+  const modes = document.getElementById("modes");
+  for (const [title, list] of GROUPS) {
+    modes.insertAdjacentHTML("beforeend", `<div class="note" style="width:100%;margin-top:4px">${title}</div>`);
+    for (const k of list) {
+      const b = document.createElement("button"); b.id = "mode-" + k;
+      b.innerHTML = `<span class="n">${MODES[k].key}</span>${MODES[k].name}`;
+      b.onclick = () => setMode(k); modes.appendChild(b);
+    }
+  }
+  const scens = document.getElementById("scens");
+  for (const k in SCENARIOS) {
+    const b = document.createElement("button"); b.id = "scen-" + k; b.textContent = SCENARIOS[k].name;
+    b.onclick = () => setScen(k); scens.appendChild(b);
+  }
+  for (const id of ["demo", "numbers", "bars", "sound"]) {
+    const el = document.getElementById(id);
+    el.addEventListener("change", () => { UI[id] = el.checked; if (id === "sound") ensureAudio(); });
+  }
+  document.getElementById("curve").addEventListener("change", ev => { curve = ev.target.value; drawGraph(); });
+  document.getElementById("compare").onclick = () => { document.getElementById("cmp").textContent = "도는 중..."; setTimeout(compare, 20); };
+  buildWorld();
+  setScen("mob");
+  setMode("impact");
+  let last = performance.now(), acc = 0, statT = 0;
+  function frame(now) {
+    acc += Math.min(250, now - last); last = now;
+    while (acc >= 1000 / 30) { if (!paused) update(sim); acc -= 1000 / 30; }
+    render(sim);
+    playSounds(sim);
+    if (now - statT > 250) { stats(sim); statT = now; }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__wave = { MODES, PARAMS, W, makeSim, update, fall, get sim() { return sim; }, compare };
+})();
+</script>
+</body>
+</html>

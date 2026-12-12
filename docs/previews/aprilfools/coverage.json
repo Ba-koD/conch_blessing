@@ -430,6 +430,11 @@
     "detail": "gfx/items/collectibles/void_dagger_af3d.png"
   },
   {
+    "source": "gfx/items/collectibles/wave.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Wave, added 2026-12-12)"
+  },
+  {
     "source": "gfx/items/pick ups/pickup_conch_cereal.png",
     "status": "pending",
     "detail": "3D model not built yet (Cereal number cereal, added 2026-11-24)"

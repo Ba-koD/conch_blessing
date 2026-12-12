@@ -51,8 +51,11 @@ function P.start()
     P.stop()
     wrapped, totals = {}, {}
     local named = names()
+    local seen = {}
     for _, id in pairs(ModCallbacks) do
-        if type(id) == "number" then
+        -- two names can share one id (REPENTOGON aliases): wrap its entries once
+        if type(id) == "number" and not seen[id] then
+            seen[id] = true
             local entries = Isaac.GetCallbacks(id, false)
             for index, entry in ipairs(entries or {}) do
                 if ours(entry.Mod) and type(entry.Function) == "function" then

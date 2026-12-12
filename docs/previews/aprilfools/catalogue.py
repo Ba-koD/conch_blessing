@@ -38,6 +38,7 @@ PENDING={
  'gfx/items/collectibles/patch_notes.png':'3D model not built yet (Patch Notes, added 2026-12-02)',
  'gfx/items/collectibles/plunder.png':'3D model not built yet (Plunder, added 2026-12-02)',
  'gfx/effects/conch_plunder_lock.png':'3D model not built yet (Plunder lock, added 2026-12-02)',
+ 'gfx/items/collectibles/wave.png':'3D model not built yet (Wave, added 2026-12-12)',
 }
 
 

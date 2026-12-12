@@ -830,6 +830,35 @@ return {
             },
         },
 
+        WAVE = {
+            name = "Wave",
+            description = "Let it resound",
+            eid = {
+                "Attacks become sound waves that spread in a fan as far as your range",
+                "#{{Damage}} x0.4 damage, {{Tears}} x2 tears, {{Range}} x2 range",
+                "#{{Damage}} The fan widens with your damage (up to 70°)",
+                "#A wave passes through every enemy it reaches, hitting each once",
+                "#Stronger up close, fading to nothing at the end of your range",
+                "#Every tear effect still applies",
+                "#{{Warning}} Requires REPENTOGON!",
+            },
+            synergies = {
+                brimstone = "Waves hit enemies again and again",
+                technology = "Waves don't weaken",
+                tech_x = "Rings become waves",
+                technology_zero = "Electric fields form between waves",
+                ludovico_technique = "The tear ball sends out waves",
+                monstros_lung = "Every tear sends a wave",
+                spoon_bender = "Waves diffract",
+                tiny_planet = "Waves spread in a ring",
+                tractor_beam = "Waves gather into one line",
+                rubber_cement = "Waves bounce off walls",
+                continuum = "Waves pass through the wall and come back from the opposite wall",
+                my_reflection = "Waves come back",
+                lost_contact = "Waves erase enemy shots",
+            },
+        },
+
         -- Familiars
         TIME_MONEY = {
             name = "Time = Money",

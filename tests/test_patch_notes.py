@@ -101,7 +101,7 @@ class PatchNotesTests(unittest.TestCase):
 
     def test_registry_row_and_text(self):
         registry = (ROOT / 'scripts/conch_blessing_items.lua').read_text(encoding='utf-8')
-        row = registry[registry.index('    PATCH_NOTES = {'):registry.index('    -- The twelve zodiac items')]
+        row = registry[registry.index('    PATCH_NOTES = {'):registry.index('    PLUNDER = {')]
         self.assertIn('origin = { id = CollectibleType.COLLECTIBLE_DATAMINER, type = "collectible" }', row)
         self.assertIn('flag = "neutral"', row)
         self.assertNotIn('stackable', row)

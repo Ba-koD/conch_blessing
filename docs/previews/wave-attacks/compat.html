@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>파동 호환표</title>
+<style>
+  :root {
+    --bg: #f6f6f4; --card: #ffffff; --text: #1f1f1f; --sub: #6b6b6b; --line: #e3e3df;
+    --ok: #1f8a4c; --ok-bg: #e5f4ea; --no: #7a7a7a; --no-bg: #eeeeec; --bad: #c0392b; --bad-bg: #fbe7e4;
+    --hold: #a86b00; --hold-bg: #fdf1dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #1b1b1d; --card: #242427; --text: #ececec; --sub: #a0a0a0; --line: #36363a;
+      --ok-bg: #18301f; --no-bg: #2e2e31; --bad-bg: #3a1f1c; --hold-bg: #3a2e18; --ok: #5cc98a; --bad: #ef7b6e;
+      --hold: #e6b45a; --no: #b0b0b0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif; }
+  header { padding: 20px 24px 8px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .lead { color: var(--sub); margin: 0; font-size: 13px; }
+  .cards { display: flex; flex-wrap: wrap; gap: 10px; padding: 12px 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
+    min-width: 120px; cursor: pointer; user-select: none; }
+  .card.on { outline: 2px solid var(--text); }
+  .card b { display: block; font-size: 22px; }
+  .card span { font-size: 13px; color: var(--sub); }
+  .card.ok b { color: var(--ok); } .card.no b { color: var(--no); } .card.bad b { color: var(--bad); }
+  .card.hold b { color: var(--hold); }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 0 24px 12px; }
+  .bar input { flex: 1; min-width: 200px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); font: inherit; }
+  .chip { padding: 5px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--card);
+    cursor: pointer; font-size: 13px; color: var(--text); }
+  .chip.on { background: var(--text); color: var(--bg); }
+  main { padding: 0 24px 40px; }
+  section { margin-top: 18px; }
+  h2 { font-size: 17px; margin: 0 0 6px; display: flex; gap: 8px; align-items: center; }
+  h2 small { font-weight: normal; color: var(--sub); font-size: 13px; }
+  h3 { font-size: 14px; margin: 14px 0 6px; color: var(--sub); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--sub); font-weight: 600; background: var(--bg); }
+  tr:last-child td { border-bottom: 0; }
+  td.n { width: 44px; color: var(--sub); font-variant-numeric: tabular-nums; }
+  td.k { width: 64px; }
+  td.name { width: 24%; font-weight: 600; }
+  td.name .item { display: block; font-weight: normal; color: var(--sub); font-size: 13px; }
+  td.note { color: var(--sub); font-size: 13px; width: 26%; }
+  .kind { font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--bg); border: 1px solid var(--line);
+    color: var(--sub); white-space: nowrap; }
+  .badge { font-size: 12px; padding: 1px 8px; border-radius: 999px; font-weight: 600; }
+  .badge.ok { color: var(--ok); background: var(--ok-bg); } .badge.no { color: var(--no); background: var(--no-bg); }
+  .badge.bad { color: var(--bad); background: var(--bad-bg); } .badge.hold { color: var(--hold); background: var(--hold-bg); }
+  .empty { color: var(--sub); padding: 20px; text-align: center; }
+  .legend { color: var(--sub); font-size: 13px; padding: 0 24px; }
+  .legend b { color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>파동 호환표</h1>
+  <p class="lead">2026-12-12 게임 안 측정. 눈물 플래그 108개, 변형 50개, 공격 방식 아이템 52종, Astro 눈물 생성 아이템 9종, 캐릭터 34명. 번호로 지시하시면 됩니다 (예: "#3은 이렇게").</p>
+</header>
+<div class="cards" id="cards"></div>
+<p class="legend"><b>고장</b> 파동 자체가 잘못 동작 · <b>시너지 없음</b> 파동은 정상이지만 그 효과가 사라짐 · <b>자동</b> 효과가 파동에 그대로 실림 · <b>보류</b> 결론이 안 났거나 미측정</p>
+<div class="bar">
+  <input id="q" placeholder="이름·아이템·설명으로 찾기">
+  <span class="chip on" data-kind="">전체</span>
+  <span class="chip" data-kind="플래그">플래그</span>
+  <span class="chip" data-kind="변형">변형</span>
+  <span class="chip" data-kind="아이템">아이템</span>
+  <span class="chip" data-kind="캐릭터">캐릭터</span>
+</div>
+<main id="main"></main>
+<script>
+// [verdict, group, kind, name, item, what happens in a wave, measurement]
+const BAD = "bad", NO = "no", OK = "ok", HOLD = "hold";
+const ROWS = [
+  // ---------------------------------------------------------------- broken
+  [BAD, "고장", "플래그", "EXPLOSIVE", "Ipecac", "첫 타격에서 운반 눈물이 터져 사라짐 → 두 번째 대상부터는 눈물 효과 없는 피해만", "대상 2개: 2번째 대상 대체 피해 1회 / Ipecac 실물: 6타 중 3타가 대체 피해"],
+  [BAD, "고장", "플래그", "ECOLI", "E. Coli", "첫 대상을 똥으로 바꾼 뒤 그 똥을 때리며 운반 눈물이 사라짐 → 이후 대상 효과 없음", "대상 2개: 2번째 대상 대체 피해 1회"],
+  [BAD, "고장", "아이템", "편측 무시", "우리 아이템", "막힌 왼눈 눈물도 파동으로 때림 → 왼눈 차단이 무력화", "왼눈 눈물 5발이 대체 피해 5타"],
+  [BAD, "고장", "아이템", "지뢰", "우리 아이템", "지뢰가 안 뿌려짐(운반 눈물이 안 보여서). 사거리 +40 때문에 파동이 방 밖으로 9초 가까이 퍼짐", "3초 뒤에도 파동 9개 진행 중"],
+
+  // ---------------------------------------------------------------- no synergy: weapons
+  [NO, "무기가 눈물로 고정됨", "아이템", "Mom's Knife", "", "일반 파동만 나감", "고정을 풀면: 원래 무기 그대로, 파동 없음"],
+  [NO, "무기가 눈물로 고정됨", "아이템", "Dr. Fetus", "", "일반 파동만 나감", "고정을 풀면: 원래 무기 그대로, 파동 없음"],
+  [NO, "무기가 눈물로 고정됨", "아이템", "Epic Fetus", "", "일반 파동만 나감", "고정을 풀면: 원래 무기 그대로, 파동 없음"],
+  [NO, "무기가 눈물로 고정됨", "아이템", "Spirit Sword", "", "일반 파동만 나감", "고정을 풀면: 원래 무기 그대로, 파동 없음"],
+  [NO, "무기가 눈물로 고정됨", "아이템", "C Section", "", "일반 파동만 나감", "고정을 풀면: 태아 눈물(3발)이 파동으로 바뀌고 태아 행동은 사라짐"],
+  [NO, "무기가 눈물로 고정됨", "캐릭터", "The Forgotten / T.Forgotten", "", "뼈 몽둥이 대신 일반 파동", "고정을 풀면 원래 무기 그대로"],
+
+  // ---------------------------------------------------------------- no synergy: death
+  [NO, "죽을 때 생기는 효과가 사라짐", "플래그", "QUAD_SPLIT", "Cricket's Body", "4갈래 분열이 안 나옴", "운반 눈물은 죽지 않고 지워지기 때문"],
+  [NO, "죽을 때 생기는 효과가 사라짐", "플래그", "BURST_SPLIT", "Haemolacria", "터지는 분열이 안 나옴", ""],
+  [NO, "죽을 때 생기는 효과가 사라짐", "아이템", "Haemolacria", "", "터지는 분열이 안 나옴", "피해 95.8 → 16.5"],
+  [NO, "죽을 때 생기는 효과가 사라짐", "플래그", "MYSTERIOUS_LIQUID_CREEP", "Mysterious Liquid", "장판이 안 생김", ""],
+  [NO, "죽을 때 생기는 효과가 사라짐", "변형", "BOBS_HEAD", "Bob's Rotten Head", "맞으면 폭발하던 것이 사라짐", "액티브로 던진 머리는 폭발 유지(자동 쪽 참고)"],
+
+  // ---------------------------------------------------------------- no synergy: sticky
+  [NO, "달라붙는 효과가 사라짐", "플래그", "STICKY", "Explosivo", "붙었다 터지는 효과 없음", "처음엔 파동 피해 0 → 이번에 고침"],
+  [NO, "달라붙는 효과가 사라짐", "플래그", "BOOGER", "Sinus Infection", "붙어서 지속 피해 없음", "처음엔 파동 피해 0 → 이번에 고침"],
+  [NO, "달라붙는 효과가 사라짐", "플래그", "SPORE", "포자 눈물", "붙었다 포자 터짐 없음", "처음엔 파동 피해 0 → 이번에 고침"],
+  [NO, "달라붙는 효과가 사라짐", "플래그", "FETUS", "C Section", "태아가 붙어서 공격하지 않음", ""],
+
+  // ---------------------------------------------------------------- no synergy: movement
+  ...[
+    ["WIGGLE", "Wiggle Worm"], ["SPIRAL", ""],
+    ["BIG_SPIRAL", "Ouroboros Worm"], ["SQUARE", "Hook Worm"], ["TURN_HORIZONTAL", "Brain Worm"], ["FLAT", ""],
+    ["OCCULT", "Eye of the Occult"],
+    ["CHAIN", "Akeldama"], ["LUDOVICO", "Ludovico"], ["WAIT", "Anti-Gravity"],
+    ["BOUNCE_WALLS_ONLY", ""], ["HYDRO_BOUNCE", "Flat Stone"],
+    ["TEAR_ACCELERATE", ""], ["TEAR_DECELERATE", ""],
+  ].map(([n, i]) => [NO, "이동 방식이 사라짐 (파동은 곧게 퍼짐)", "플래그", n, i, "궤적 효과 없음", ""]),
+  [NO, "이동 방식이 사라짐 (파동은 곧게 퍼짐)", "아이템", "Eye of the Occult", "", "눈물 조종이 사라짐", ""],
+  [NO, "이동 방식이 사라짐 (파동은 곧게 퍼짐)", "아이템", "Tractor Beam", "", "빔을 따라가는 효과 사라짐", ""],
+  [NO, "이동 방식이 사라짐 (파동은 곧게 퍼짐)", "아이템", "Immaculate Heart", "", "추가 궤도 눈물이 파동으로 바뀌어 궤도가 사라짐", "파동 11 → 14개"],
+
+  // ---------------------------------------------------------------- no synergy: pierce / size / flight
+  ...[["SPECTRAL", "Ouija Board"], ["PIERCING", "Cupid's Arrow"], ["NO_GRID_DAMAGE", ""], ["PERSISTENT", "Polyphemus"],
+      ["BELIAL", "Eye of Belial"]].map(([n, i]) => [NO, "파동은 원래 관통함", "플래그", n, i,
+      n === "BELIAL" ? "관통 눈물 2배 피해가 안 들어옴" : "의미 없음", ""]),
+  ...[["GROW", "Lump of Coal"], ["SHRINK", "Proptosis"], ["PULSE", ""]].map(([n, i]) =>
+      [NO, "크기·거리 피해 (파동의 거리 감쇠가 대신함)", "플래그", n, i, "파동 감쇠가 우선", ""]),
+  ...[["ATTRACTOR", "Strange Attractor", "끌어당김 없음"],
+      ["CREEP_TRAIL", "Bob's Bladder", "장판 자국 없음"],
+      ["POP", "Pop!", "눈물끼리 튕김 없음"], ["ABSORB", "Lachryphagy", "눈물 흡수 없음"],
+      ["ACID", "Sulfuric Acid", "바위 파괴 없음"], ["ROCK", "Terra", "바위 파괴 없음"], ["GISH", "Gish", "검게 칠하기 없음"]]
+      .map(([n, i, w]) => [NO, "날아가는 동안의 효과가 사라짐", "플래그", n, i, w, "운반 눈물이 안 보이고 파동 중심에 고정돼 있어서"]),
+
+  // ---------------------------------------------------------------- no synergy: familiars, meaningless, looks
+  [NO, "Astro 눈물 생성 아이템", "아이템", "낙태 (Abortion)", "Astro", "눈물이 태아로 변하지 않음 (운반 눈물이 매 업데이트 옮겨져서 태아가 붙지 못하는 것으로 보임)", "196 → 63"],
+  [NO, "패밀리어", "아이템", "Brother Bobby 등 패밀리어", "T.Apollyon 메뚜기, Bethany 위습 포함", "패밀리어 눈물은 일반 눈물 그대로", "소유자를 따라가다 패밀리어에서 멈춤"],
+  [NO, "원래 눈물에는 의미 없음", "플래그", "폭탄 전용 12개", "SAD_BOMB, BUTT_BOMB, GLITTER_BOMB, SCATTER_BOMB, CROSS_BOMB, BLOOD_BOMB, BRIMSTONE_BOMB, GHOST_BOMB, GIGA_BOMB, GOLDEN_BOMB, FAST_BOMB, DETONATE", "일반 눈물에서도 효과 없음", ""],
+  [NO, "원래 눈물에는 의미 없음", "플래그", "태아 전용 7개", "FETUS_SWORD, FETUS_BONE, FETUS_KNIFE, FETUS_TECH_X, FETUS_TECH, FETUS_BRIMSTONE, FETUS_BOMBER", "일반 눈물에서도 효과 없음", ""],
+  [NO, "원래 눈물에는 의미 없음", "플래그", "위습·표식용 3개", "REROLL_ROCK_WISP, DARK_MATTER, RAINBOW", "일반 눈물에서도 효과 없음", ""],
+  [NO, "외형·파편만 사라짐", "변형", "변형 46개", "BLUE, BLOOD, TOOTH, METALLIC, FIRE_MIND, DARK_MATTER, MYSTERIOUS, SCHYTHE, LOST_CONTACT, CUPID_BLUE, CUPID_BLOOD, NAIL, NAIL_BLOOD, PUPULA, PUPULA_BLOOD, GODS_FLESH, GODS_FLESH_BLOOD, DIAMOND, EXPLOSIVO, COIN, MULTIDIMENSIONAL, STONE, GLAUCOMA, GLAUCOMA_BLOOD, BOOGER, EGG, RAZOR, BONE, BLACK_TOOTH, NEEDLE, BELIAL, EYE, EYE_BLOOD, BALLOON, BALLOON_BRIMSTONE, BALLOON_BOMB, HUNGRY, FIST, ICE, ROCK, KEY, KEY_BLOOD, FIRE, SWORD_BEAM, SPORE, TECH_SWORD_BEAM, FETUS", "겉모습과 맞을 때 파편이 안 보임 (운반 눈물이 숨겨져 있음)", "실제 효과는 플래그 쪽에서 처리됨"],
+
+  // ---------------------------------------------------------------- automatic: flags
+  ...[
+    ["SLOW", "Spider Bite", "감속"], ["POISON", "Common Cold, Scorpio", "독과 지속 피해"], ["FREEZE", "Mom's Contacts", "빙결"],
+    ["CHARM", "Mom's Eyeshadow", "매혹"], ["CONFUSION", "Iron Bar", "혼란"], ["FEAR", "Mom's Perfume", "공포"],
+    ["BURN", "Fire Mind", "화상과 지속 피해"], ["GODS_FLESH", "God's Flesh", "축소"], ["MIDAS", "Midas' Touch", "황금 빙결"],
+    ["MAGNETIZE", "Lodestone", "자성"], ["BAIT", "Rotten Tomato", "미끼"], ["PERMANENT_CONFUSION", "Glaucoma", "영구 혼란"],
+    ["PUNCH", "Knockout Drops", "밀침과 혼란"], ["ICE", "Uranus", "얼음"], ["HORN", "Little Horn", "손이 나와 처치"],
+    ["LIGHT_FROM_HEAVEN", "Holy Light", "빛기둥"], ["JACOBS", "Jacob's Ladder", "번개"], ["LASER_SHOT", "Trisagion", "레이저"],
+    ["BONE", "Compound Fracture", "뼈 조각 2개"], ["NEEDLE", "Euthanasia", "즉사와 바늘 10개"],
+    ["RIFT", "Ocular Rift", "균열 (파동 9타, 일반 5타)"], ["EGG", "Parasitoid", "장판과 거미·파리"],
+    ["SPLIT", "The Parasite", "분열 (일반 2개 → 파동 6개, 원인 미확인)"], ["GLOW", "Godhead", "오라가 파동 중심을 따라감"],
+    ["TELEPORT", "", "적 순간이동"], ["ENEMY_TO_WISP", "위습", "적을 위습으로"], ["REROLL_ENEMY", "D10 위습", "적 리롤"],
+    ["MOM_STOMP_WISP", "위습", "엄마 발"], ["COIN_DROP", "Bumbo", "동전"], ["COIN_DROP_DEATH", "Reverse Hanged Man", "처치 시 동전"],
+    ["CARD_DROP_DEATH", "", "처치 시 카드"], ["RUNE_DROP_DEATH", "", "처치 시 룬"], ["EXTRA_GORE", "Donkey Jawbone", "고어 증가"],
+  ].map(([n, i, w]) => [OK, "플래그 효과가 그대로 실림", "플래그", n, i, w, ""]),
+  [OK, "플래그 효과가 그대로 실림", "변형", "CHAOS_CARD", "Chaos Card", "즉사 유지", ""],
+  [OK, "플래그 효과가 그대로 실림", "플래그", "BOUNCE", "Rubber Cement", "파동이 벽에서 반사됨", "cb test wave bounce"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "아이템", "Brimstone", "", "붉고 굵은 파동, 닿아 있는 동안 2업데이트마다 계속 타격 (첫 타만 눈물 효과)", "cb test wave weapons: 탄속 1에서 5타, 간격 2"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "캐릭터", "Azazel / T.Azazel", "", "Brimstone과 같은 붉은 다단히트 파동", "무기 종류로 판정"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "아이템", "Technology", "", "전기가 지지직하는 얇은 파동, 거리 감쇠 없음", "가까이 3.50 = 멀리 3.50"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "아이템", "Tech X", "", "Tech X 무기 유지, 차지한 링을 같은 크기·위치·속도·피해의 원형 파동으로 바꿈 (Brimstone이면 붉은 띠, Technology면 전기)", "짧은 차지 반지름 33.4 / 완충 53.9, 각 링의 폭만큼 타격, 레이저는 화면에 0"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "아이템", "Monstro's Lung", "", "무기 유지, 한 번에 나가는 눈물이 각각 부채꼴", "파동 14개, 14타"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "아이템", "Ludovico Technique", "", "무기 유지, 구체가 주기적으로 원형 파동", "발신 2회, 3타"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "아이템", "Ludovico + Brimstone / Technology / Tech X", "", "레이저 고리 대신 눈물 공으로 고정, 공이 그 무기 모양(붉은 띠·전기)의 원형 파동을 냄", "공을 통한 타격 1회씩, 레이저 0"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "플래그", "ORBIT / ORBIT_ADVANCED", "Tiny Planet, Saturnus", "부채꼴 대신 모든 방향(원형)", "뒤쪽 대상 1타"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "플래그", "HOMING", "Spoon Bender", "추적 대신 회절: 끝이 있는 벽 조각의 모서리와 적 몸의 가장자리에서만 그림자 쪽으로 휘어 들어감", "벽 뒤 표적 1타 (없으면 0타), 적 몸 주변 회절, 비스듬한 벽 0개"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "플래그", "TRACTOR_BEAM", "Tractor Beam", "일자로 응집, 거리 감소 없음. 실제 빔처럼 플레이어를 따라 움직이고 조준을 따라 회전", "선 위 1타, 40 옆 0타 / 60 내려가면 따라가 눈물 피해 그대로 1타 / 조준 위로 → 위 표적 타격"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "플래그", "CONTINUUM", "Continuum", "벽을 넘어 반대쪽 벽에서 이어짐", "오른쪽 벽 → 왼쪽 대상 1타"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "플래그", "BOOMERANG", "My Reflection", "사거리 끝(또는 벽)에서 되돌아와 모임. 갈 때 감쇠 없음, 돌아오는 시점부터 감쇠", "갈 때 8.78, 올 때 3.25"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "플래그", "SHIELDED", "Lost Contact", "파동마다 적 탄 1발만 막고 계속 진행", "첫 탄 막음, 둘째 탄 남음"],
+  [OK, "파동 모양이 바뀜 (2026-12-13)", "플래그", "LASER", "Technology Zero", "두 파동 사이 영역 전체가 전기장. 공격력 30%를 2업데이트마다 (진짜 테크 제로 레이저와 같은 피해·간격)", "1.05 × 12타"],
+
+  // ---------------------------------------------------------------- automatic: attacks
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Technology 2", "", "레이저 유지 + 눈물만 파동", "레이저 60타 → 60타"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Tech.5", "", "무작위 레이저 유지", "10발 → 9발"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Trisagion", "", "빛 레이저 유지", "피해 61.2 → 86.5"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "다중 발사 7종", "20/20, Inner Eye, Mutant Spider, The Wiz, Loki's Horns, Mom's Eye, Eye Sore", "눈물 하나당 파동 하나, 방향도 눈물을 따름", "20/20 파동 22개. The Wiz는 대각선이라 정면 대상 0타(일반도 0타)"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "발사 방식 7종", "Chocolate Milk, Cursed Eye, Soy Milk, Almond Milk, Neptunus, Kidney Stone, Marked", "발사 패턴대로 파동, 피해는 그 눈물의 피해", "Soy Milk 파동 60개, Kidney Stone 51개"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Lead Pencil", "", "묶음 눈물도 각각 파동", ""],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Tammy's Head / Isaac's Tears", "액티브", "사방 눈물이 각각 파동", "파동 21개 / 19개"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Bob's Rotten Head", "액티브", "던진 머리 폭발·독구름 유지", ""],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Ghost Pepper / Bird's Eye", "", "불꽃 유지", ""],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Evil Eye", "", "눈의 눈물도 파동", ""],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "진", "우리 아이템", "번개 유지", ""],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "살아있는 눈", "우리 아이템", "파동 타격을 명중으로 셈", "피해 54.2 → 61.6"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "아이템", "Incubus", "", "인큐버스 눈물도 파동", "파동 22개"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "캐릭터", "Lilith", "", "인큐버스 눈물이 파동", ""],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "캐릭터", "T.Eve", "", "핏덩이 눈물도 파동", "파동 18개"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "캐릭터", "Keeper / T.Keeper", "", "다중 발사가 각각 파동", ""],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "캐릭터", "T.Lilith", "", "파동과 Gello 공격 모두 들어감", "49.0 → 61.9"],
+  [OK, "공격이 그대로 남거나 파동으로 잘 바뀜", "캐릭터", "일반 캐릭터 24명", "Isaac, Magdalene, Cain, Judas, ???, Eve, Samson, Lazarus, Eden, The Lost, Apollyon, Bethany, Jacob & Esau와 Tainted 대부분", "정상적으로 파동", ""],
+
+  // ---------------------------------------------------------------- automatic: emitters
+  [OK, "발신 눈물로 동작 (눈물은 그대로, 주기적으로 파동 발신)", "아이템", "Anti-Gravity", "", "떠 있는 눈물이 발신", "발신 68회, 피해 10.5 → 76.7"],
+  [OK, "발신 눈물로 동작 (눈물은 그대로, 주기적으로 파동 발신)", "아이템", "Copernicus", "Astro", "적을 도는 고리 눈물이 보이는 채로 남아 발신", "발신 눈물 45개, 81회. 세 대상 합계 96 → 255"],
+  [OK, "발신 눈물로 동작 (눈물은 그대로, 주기적으로 파동 발신)", "아이템", "Ptolemaeus", "Astro", "위성이 발신하고 직접 타격도 유지", "발신 눈물 14개, 14회. 68 → 96"],
+  [OK, "Astro 눈물 생성 아이템", "아이템", "초 물병자리 (Aquarius EX)", "Astro", "적이 뿜는 눈물이 전부 파동이 됨. 파동이 뿜은 적 자신도 0거리 150%로 때림 → 세 대상 모두 표식이 붙어 계속 뿜음", "파동 108개. 세 대상 합계 161 → 666 (약 4배). 너무 강해짐"],
+  [OK, "Astro 눈물 생성 아이템", "아이템", "하트 꽃 (Heart Bloom)", "Astro", "씨앗 폭발 유지, 꽃잎 눈물이 파동이 됨", "꽃잎 파동 +26개. 191 → 584 (약 3배)"],
+  [OK, "Astro 눈물 생성 아이템", "아이템", "신기술 (Godtech)", "Astro", "레이저 고리가 운반 눈물을 따라가 정면 대상을 오래 지짐", "고리 12타 → 44타. 80 → 204"],
+  [OK, "Astro 눈물 생성 아이템", "아이템", "딸기 우유 (Strawberry Milk)", "Astro", "대각선 눈물이 대각선 파동으로 바뀜 (유도는 사라짐)", "54 → 74"],
+  [OK, "Astro 눈물 생성 아이템", "아이템", "스켈레톤 구피 (Skeleton Guppy)", "Astro", "뼈 파리 유지, 뼈 눈물이 파동이 됨", "87 → 113"],
+  [OK, "발신 눈물로 동작 (눈물은 그대로, 주기적으로 파동 발신)", "아이템", "레인메이커의 장미", "우리 아이템", "빗방울이 발신 눈물이 됨", "빗방울 3개, 이번엔 범위 안에 적이 없어 발신 0회"],
+
+  // ---------------------------------------------------------------- hold
+  [HOLD, "판정 보류", "플래그", "HP_DROP / BLACK_HP_DROP", "", "처치 시 확률 드롭", "표본 하나라 판정 불가"],
+  [HOLD, "판정 보류", "플래그", "MULLIGAN", "The Mulligan", "확률 파리", "일반 눈물에서도 안 나옴"],
+  [HOLD, "판정 보류", "플래그", "GREED_COIN", "Head of the Keeper", "확률 동전", "일반·파동 모두 안 나옴"],
+  [HOLD, "판정 보류", "플래그", "KNOCKBACK", "", "넉백", "대상을 고정해 둬서 확인 불가"],
+  [HOLD, "판정 보류", "플래그", "BACKSTAB", "Backstabber", "뒤치기", "측정끼리 결과가 다름"],
+  [HOLD, "미측정", "변형", "ERASER", "Eraser", "", "일반 눈물이 대상 종류를 방에서 지워서 파동 쪽을 못 잼"],
+  [HOLD, "미측정", "변형", "GRIDENT", "", "", "격자 개체가 필요해서 제외"],
+  [HOLD, "미측정", "아이템", "Saturnus", "", "", "궤도 눈물이 방 입장 때 생기는데 같은 방에서 측정함"],
+  [HOLD, "판정 보류", "아이템", "고백 편지 (Love Letter)", "Astro", "", "편지가 대상을 아군으로 만들어 일반·파동 모두 피해 0. 편지는 발신 눈물이 됨"],
+];
+
+const VERDICT = { bad: "고장", no: "시너지 없음", ok: "자동", hold: "보류" };
+const ORDER = ["bad", "no", "ok", "hold"];
+ROWS.forEach((r, i) => r.n = i + 1);
+
+let filter = { verdict: "", kind: "", q: "" };
+
+function counts() {
+  const c = { bad: 0, no: 0, ok: 0, hold: 0 };
+  ROWS.forEach(r => c[r[0]]++);
+  return c;
+}
+
+function drawCards() {
+  const c = counts();
+  const el = document.getElementById("cards");
+  el.innerHTML = ORDER.map(v => `<div class="card ${v} ${filter.verdict === v ? "on" : ""}" data-v="${v}">
+    <b>${c[v]}</b><span>${VERDICT[v]}</span></div>`).join("");
+  el.querySelectorAll(".card").forEach(card => card.onclick = () => {
+    filter.verdict = filter.verdict === card.dataset.v ? "" : card.dataset.v;
+    draw();
+  });
+}
+
+function esc(s) { return String(s).replace(/[&<>]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[ch])); }
+
+function draw() {
+  drawCards();
+  const q = filter.q.trim().toLowerCase();
+  const rows = ROWS.filter(r => (!filter.verdict || r[0] === filter.verdict) && (!filter.kind || r[2] === filter.kind)
+    && (!q || r.slice(1, 7).join(" ").toLowerCase().includes(q)));
+  const main = document.getElementById("main");
+  if (!rows.length) { main.innerHTML = '<div class="empty">맞는 항목이 없습니다</div>'; return; }
+  let html = "";
+  for (const v of ORDER) {
+    const part = rows.filter(r => r[0] === v);
+    if (!part.length) continue;
+    html += `<section><h2><span class="badge ${v}">${VERDICT[v]}</span><small>${part.length}개 항목</small></h2>`;
+    const groups = [...new Set(part.map(r => r[1]))];
+    for (const g of groups) {
+      if (groups.length > 1 || g !== VERDICT[v]) html += `<h3>${esc(g)}</h3>`;
+      html += `<table><tr><th>#</th><th>종류</th><th>이름</th><th>파동에서</th><th>측정·메모</th></tr>`;
+      for (const r of part.filter(x => x[1] === g)) {
+        html += `<tr><td class="n">#${r.n}</td><td class="k"><span class="kind">${r[2]}</span></td>
+          <td class="name">${esc(r[3])}${r[4] ? `<span class="item">${esc(r[4])}</span>` : ""}</td>
+          <td>${esc(r[5])}</td><td class="note">${esc(r[6])}</td></tr>`;
+      }
+      html += `</table>`;
+    }
+    html += `</section>`;
+  }
+  main.innerHTML = html;
+}
+
+document.getElementById("q").oninput = e => { filter.q = e.target.value; draw(); };
+document.querySelectorAll(".chip").forEach(chip => chip.onclick = () => {
+  document.querySelectorAll(".chip").forEach(c => c.classList.toggle("on", c === chip));
+  filter.kind = chip.dataset.kind;
+  draw();
+});
+draw();
+</script>
+</body>
+</html>

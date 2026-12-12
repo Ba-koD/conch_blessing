@@ -50,4 +50,38 @@
 	<sound name="Conch Plunder Mega Blast End">
 		<sample weight="1" path="v2/blood laser long end.wav" />
 	</sound>
+	<!-- 파동's firing sound; docs/previews/wave-attacks/sound.py writes the samples. -->
+	<sound name="Conch Wave">
+		<sample weight="1" path="conch_wave_1.wav" />
+		<sample weight="1" path="conch_wave_2.wav" />
+		<sample weight="1" path="conch_wave_3.wav" />
+		<sample weight="1" path="conch_wave_4.wav" />
+	</sound>
+	<!-- The same four takes as separate sounds: the engine keeps one voice per
+	     sound, so playing one again cuts it off mid-swell with a click ("지직",
+	     user report 2026-12-13); 파동 turns through these eight instead. -->
+	<sound name="Conch Wave 1">
+		<sample weight="1" path="conch_wave_1.wav" />
+	</sound>
+	<sound name="Conch Wave 2">
+		<sample weight="1" path="conch_wave_2.wav" />
+	</sound>
+	<sound name="Conch Wave 3">
+		<sample weight="1" path="conch_wave_3.wav" />
+	</sound>
+	<sound name="Conch Wave 4">
+		<sample weight="1" path="conch_wave_4.wav" />
+	</sound>
+	<sound name="Conch Wave 5">
+		<sample weight="1" path="conch_wave_1.wav" />
+	</sound>
+	<sound name="Conch Wave 6">
+		<sample weight="1" path="conch_wave_2.wav" />
+	</sound>
+	<sound name="Conch Wave 7">
+		<sample weight="1" path="conch_wave_3.wav" />
+	</sound>
+	<sound name="Conch Wave 8">
+		<sample weight="1" path="conch_wave_4.wav" />
+	</sound>
 </sounds>
