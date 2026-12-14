@@ -446,7 +446,7 @@ Core subsystem map:
 ## Commit And Changelog Style
 
 - Follow `https://git.intp.me/` for commit messages: `Type: English title` on the first line, one blank line, then Korean `- ` bullet body lines.
-- Commit titles must use one of the allowed capitalized types from the guideline, keep the English title near 25-30 characters, and omit a trailing period.
+- Commit titles must use one of the allowed capitalized types from the guideline, keep the English title after `Type: ` at 25-30 characters, and omit a trailing period.
 - Commit body bullets must explain what and why in Korean, start with `- `, avoid blank lines between bullets, and end with a noun-style phrase such as `추가`, `수정`, `제거`, `전환`, `적용`, or `정리`.
 - Before any `dev` to `main` merge, push, or release-version decision, run `git fetch origin` and compare against `origin/main` and `origin/dev`. Do not decide from stale local branch state.
 - Do not change `metadata.xml` versions during `dev` to `main` merges, release-merge requests, pushes, or ordinary dev commits unless the user explicitly requests a version change.
@@ -457,6 +457,7 @@ Core subsystem map:
 - With empty `version`, if committed `metadata.xml` is equal to or lower than the downloaded Steam Workshop version, stage and upload the next patch version after the downloaded Workshop version.
 - The Steam publish workflow may edit `metadata.xml` in the workflow workspace before staging the upload package, but it must commit and push that resolved version only after SteamCMD upload succeeds.
 - Steam Workshop changenotes should match the existing workshop style: one or more English typed summary lines such as `Fix: Fix EID Bug`, then a blank line, then short Korean summary lines without `-` bullets.
+- `커푸창` means commit the requested changes, push them to GitHub, run the `Steam Workshop Publish` GitHub Actions workflow with the formatted changenote, and verify that the upload succeeds.
 - Keep Steam changenotes concise and player-facing. Mention generated assets, upload automation, or tooling only when those changes affect the published mod package or release process.
 - When asked to prepare a `dev` to `main` merge request or release-merge request, include a Steam Workshop changenote draft in the response. Provide the GitHub Actions-ready `changenote` value with literal `\n` line breaks so it can be pasted directly into the manual workflow input.
 - When asked for a changelog draft, either return the text directly in chat or create it under the ignored `.tmp/` directory. Do not leave changelog drafts as tracked files unless the user explicitly requests that.
