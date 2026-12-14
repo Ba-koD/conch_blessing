@@ -10,6 +10,7 @@ EXCEPTIONS={
  'gfx/characters/costumes/conch_neglect_toggle.png':'transparent wardrobe control',
  'gfx/effects/conch_upgrade_pixel.png':'1px drawing primitive, tint/scale supplied by renderer',
  'gfx/effects/conch_upgrade_spotlight.png':'light falloff, not a physical object',
+ 'gfx/effects/conch_wave_brimstone_wall.png':'seamless animated beam segments sized by the Wave renderer',
  'gfx/font/Kkubulim_0.png':'font atlas; preserve text readability',
  'gfx/items/shop/conch_giveaway_free.png':'price-tag lettering (FREE!), like the engine price font; preserve text readability',
  'gfx/ui/conch_patch_notes_eid.png':"EID text icons (Patch Notes special patches), drawn like EID's own inline icons; preserve legibility in description lines",

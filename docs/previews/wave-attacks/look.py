@@ -9,7 +9,9 @@ the engine draws each segment as a rotated, scaled 1-pixel sprite.
     python docs/previews/wave-attacks/look.py   -> docs/previews/wave-attacks/look.png
 """
 import math
+from functools import lru_cache
 from pathlib import Path
+from xml.etree import ElementTree
 from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
@@ -21,10 +23,12 @@ BASE = dict(outline=(0.37, 0.47, 0.69), body=(0.73, 0.81, 0.99), core=(1, 1, 1),
             outlineAlpha=0.5, bodyAlpha=0.8, bodyWidth=4, coreWidth=2, spread=0.7, taper=0.35, solid=0.7, ripples=2,
             rippleGap=12, rippleFade=0.55, pulse=0, swirl=0, swirlColor=(0.61, 0, 0), zap=0, forks=0, forkLength=14, flicker=0, ringRadius=16,
             arc=(0.84, 0.95, 1.0), arcOutline=(0.37, 0.47, 0.69))
+QUIET = dict(outlineAlpha=0.15, bodyAlpha=0.53, core=(0.72, 0.79, 0.88), coreAlpha=0.28, bodyWidth=3,
+             coreWidth=1, spread=0.32, solid=0.48, ripples=1, rippleFade=0.45)
 LAYERS = {
     'brimstone': dict(outline=(0.33, 0, 0), body=(1, 0, 0), core=(1, 1, 0.75), rippleBody=(0.61, 0, 0),
                       outlineAlpha=0.6, bodyAlpha=0.85, bodyWidth=9, coreWidth=3, spread=0.5, pulse=0.14, swirl=3, ripples=3, rippleGap=9,
-                      rippleFade=0.75, ringRadius=22, arc=(1, 1, 0.75), arcOutline=(0.33, 0, 0)),
+                      rippleFade=0.75, ringRadius=22, arc=(1, 1, 0.75), arcOutline=(0.33, 0, 0), beamWall=True),
     'laser': dict(outline=(0.06, 0.16, 0.35), body=(0.37, 0.78, 1.0), core=(0.84, 0.95, 1.0),
                   rippleBody=(0.25, 0.5, 0.8), outlineAlpha=0.5, bodyWidth=2, coreWidth=1, zap=4, forks=0.35, forkLength=14,
                   flicker=0.3),
@@ -32,8 +36,10 @@ LAYERS = {
 }
 
 
-def style(key):
+def style(key, ring=False):
     st = dict(BASE)
+    if key == 'sonic' and not ring:
+        st.update(QUIET)
     for name in key.split('+')[1:]:
         st.update(LAYERS[name])
     return st
@@ -60,6 +66,39 @@ class Canvas:
         layer = Image.new('RGBA', self.base.size)
         ImageDraw.Draw(layer).line(pts, fill=color, width=max(1, int(width)))
         self.base.alpha_composite(layer)
+
+
+@lru_cache(maxsize=12)
+def beam_tile(frame_number):
+    effects = ROOT / 'resources' / 'gfx' / 'effects'
+    try:
+        actor = ElementTree.parse(effects / 'conch_wave_brimstone_wall.anm2')
+        frames = actor.findall('.//LayerAnimation[@LayerId="0"]/Frame')
+        frame = frames[frame_number // 2]
+        sheet = actor.find('.//Spritesheet').get('Path')
+        x, y, w, h = (int(frame.get(key)) for key in ('XCrop', 'YCrop', 'Width', 'Height'))
+        with Image.open(effects / sheet) as image:
+            tile = image.convert('RGBA').crop((x, y, x + w, y + h))
+    except FileNotFoundError:
+        return None
+    tinted = [
+        channel.point(lambda value: value * int(frame.get(name)) // 255)
+        for channel, name in zip(tile.split(), ('RedTint', 'GreenTint', 'BlueTint', 'AlphaTint'))
+    ]
+    return Image.merge('RGBA', tinted)
+
+
+def beam_stretch(canvas, tile, a, b, width, alpha):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dy)
+    if length < 1:
+        return
+    piece = tile.resize((max(1, round(width)), round(length) + 1), Image.Resampling.NEAREST)
+    piece.putalpha(piece.getchannel('A').point(lambda value: round(value * alpha)))
+    piece = piece.rotate(90 - math.degrees(math.atan2(dy, dx)), expand=True)
+    canvas.base.alpha_composite(piece, (
+        round((a[0] + b[0] - piece.width) / 2), round((a[1] + b[1] - piece.height) / 2)
+    ))
 
 
 def bolt(c, a, b, seed, amp, steps, color, width, tick):
@@ -94,6 +133,12 @@ def rays_ring(ox, oy, aim, radius, spacing=5):
 
 def front(c, rays, spacing, closed, s, travel, st, k, ox, tick=0):
     """drawFront for crest k of a wave whose crest is at s (world units)."""
+    tile = beam_tile(tick % 12) if st.get('beamWall') else None
+    width = min(s, 40)
+    if tile is not None:
+        if k > 0:
+            return
+        s -= width / 2
     x01 = s / travel
     # smooth fade and a fade-in over the first 16 units, as wave.lua draws it
     bright = min(1, (1 - x01) / max(0.01, 1 - st['solid'])) * st['rippleFade'] ** k * min(1, s / 16)
@@ -113,7 +158,13 @@ def front(c, rays, spacing, closed, s, travel, st, k, ox, tick=0):
     n = len(pts)
     passes = [(st['outline'], 2, st['outlineAlpha']), (st['rippleBody'] if k else st['body'], 0, st['bodyAlpha'])]
     if k == 0:
-        passes.append((st['core'], 0, st['bodyAlpha']))
+        passes.append((st['core'], 0, st.get('coreAlpha', st['bodyAlpha'])))
+    if tile is not None:
+        for i in range(n if closed else n - 1):
+            j = (i + 1) % n
+            tm = (pts[i][2] + pts[j][2]) / 2
+            beam_stretch(c, tile, pts[i][:2], pts[j][:2], width * SCALE * (1 - 0.4 * tm * tm), bright)
+        passes = []
     for pi, (tint, pad, alpha) in enumerate(passes):
         color = rgba(tint, alpha * bright)
         for i in range(n if closed else n - 1):
@@ -150,7 +201,7 @@ def front(c, rays, spacing, closed, s, travel, st, k, ox, tick=0):
 
 
 def wave(c, key, origin, s, travel, half=math.radians(16.5), ring=None, tick=3):
-    st = style(key)
+    st = style(key, ring=ring is not None)
     if ring:
         rays, spacing, closed = rays_ring(ring, 0, 0, ring)
     elif half >= math.pi:

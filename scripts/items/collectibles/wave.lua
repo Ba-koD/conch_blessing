@@ -7,15 +7,16 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- striking each target it reaches once, harder near the source and fading to
 -- nothing at the end of its reach (the tear's damage x (1 - (distance /
 -- reach)^2)). While held: damage x0.4, tears x2 and range x2 (user decision
--- 2026-12-13). Attacks are locked to tears (REPENTOGON), like Landmine.
+-- 2026-12-13). The weapon lock is an optional REPENTOGON enhancement.
 --
--- Every tear effect still applies, because the strike IS the tear: the real
+-- Where ForceCollide is available, the strike is an actual tear hit: the real
 -- tear the engine fired (with every chance flag it rolled and whatever other
 -- mods wrote on it) is kept as an unseen carrier riding the wavefront, and on
 -- each strike it is set down in front of the target with the falloff damage,
 -- made piercing for the moment and pushed into it through REPENTOGON's
 -- Entity:ForceCollide, so the engine applies its own tear collision: damage,
--- statuses, splits, Holy Light, Jacob's Ladder and the rest. When the wave has
+-- statuses, splits, Holy Light, Jacob's Ladder and the rest. Base Lua applies
+-- the same wave damage with the tear as its source. When the wave has
 -- run its course the carrier is removed (no splash, no death effects).
 --
 -- Only a shot becomes a wave: a tear the engine reports fired
@@ -93,8 +94,8 @@ M.data = {
     -- player's damage, 9 hits a beam). No cap on the hits: the band's depth and
     -- speed decide how long a target is touched.
     brimstoneGap = 2,    -- updates between strikes
-    brimstoneTick = 1,   -- each at this share of an ordinary strike
     brimstoneBand = 40,  -- world units of red band behind the front (its crest and the three trailing it)
+    brimTechDamage = 1.5, -- Brimstone + Technology's damage multiplier
     flatShare = 1.0,     -- Technology: every strike at this share of the tear, near or far
     techXRadius = 0.2,   -- Tech X: the travelling ring's radius, as a share of the reach
     lineWidth = 10,      -- Tractor Beam: how far either side of its one ray a line wave strikes
@@ -201,10 +202,25 @@ M.styles = {
         arc = { 0.84, 0.95, 1.0 },     -- d6f3ff: Technology Zero's field
         arcOutline = { 0.37, 0.47, 0.69 },
     },
-    -- Brimstone: a thick blood-red band like its beam (user request
-    -- 2026-12-13: more Brimstone): a pale core, dark streaks swirling along
-    -- it, throbbing fast, darker crests trailing it
+    quiet = {
+        outlineAlpha = 0.15,
+        bodyAlpha = 0.53,
+        core = { 0.72, 0.79, 0.88 },
+        coreAlpha = 0.28,
+        bodyWidth = 3,
+        coreWidth = 1,
+        spread = 0.32,
+        solid = 0.48,
+        ripples = 1,
+        rippleFade = 0.45,
+        wobble = 0.22,
+        breathe = 0.04,
+        flash = { 0.67, 0.75, 0.87 },
+    },
+    -- A repeating beam body makes the wall. Fall back to the installed
+    -- vanilla beam and then to lines if neither animation can be loaded.
     brimstone = {
+        beamWall = true,
         outline = { 0.33, 0.0, 0.0 },  -- 530000
         body = { 1.0, 0.0, 0.0 },      -- fe0000
         core = { 1.0, 1.0, 0.75 },     -- ffffbe
@@ -314,10 +330,34 @@ for _, name in ipairs({ "THICK_RED", "GIANT_RED", "THICKER_RED", "THICKER_BRIM_T
     if type(value) == "number" then BRIM_RINGS[value] = true end
 end
 local RING_SUBTYPE = LaserSubType and LaserSubType.LASER_SUBTYPE_RING_PROJECTILE or 2
+local nativeLaser = { pending = {}, linear = LaserSubType and LaserSubType.LASER_SUBTYPE_LINEAR or 0 }
 -- The weapons each holder's own evaluation had before the wave locked them
 -- ([GetPtrHash(player)] = { brimstone, laser, techX, lung, ludovico }); a
 -- wave takes its look and traits from them. Runtime only.
 local weaponsOf = {}
+local function hadWeapon(player, name)
+    local value = WeaponType and WeaponType[name]
+    return type(value) == "number" and type(player.HasWeaponType) == "function" and player:HasWeaponType(value)
+        or false
+end
+
+local function canLockWeapons(player)
+    return WEAPON_CACHE ~= nil and type(TEARS_WEAPON) == "number" and type(player.EnableWeaponType) == "function"
+end
+
+function nativeLaser.holds(player, item)
+    return item ~= nil and type(player.HasCollectible) == "function" and player:HasCollectible(item)
+end
+
+function nativeLaser.weapons(player)
+    return {
+        brimstone = hadWeapon(player, "WEAPON_BRIMSTONE") or nativeLaser.holds(player, BRIMSTONE_ITEM),
+        laser = hadWeapon(player, "WEAPON_LASER") or nativeLaser.holds(player, TECHNOLOGY_ITEM),
+        techX = hadWeapon(player, "WEAPON_TECH_X"),
+        lung = hadWeapon(player, "WEAPON_MONSTROS_LUNGS"),
+        ludovico = hadWeapon(player, "WEAPON_LUDOVICO_TECHNIQUE"),
+    }
+end
 -- Targets a tear hits besides enemies: they take tear damage without being
 -- "vulnerable enemies".
 local PROPS = {}
@@ -350,7 +390,6 @@ local makingCarrier = false
 local waves = {}
 -- Whether each player (GetPtrHash) held the item when last seen.
 local holding, sweep = {}, true
-local warnedNoForce = false
 
 -- Runtime evidence for cb test wave; never saved.
 local evidence
@@ -456,10 +495,10 @@ local function pointAt(ray, s)
         local v = path[i]
         if v.s <= s then
             local k = s - v.s
-            return v.x + v.dx * k, v.y + v.dy * k
+            return v.x + v.dx * k, v.y + v.dy * k, v
         end
     end
-    return path[1].x, path[1].y
+    return path[1].x, path[1].y, path[1]
 end
 
 -- How far either side of a ray it still strikes, `s` along: half the gap to
@@ -481,7 +520,7 @@ end
 local grid = { ready = false, width = 0, height = 0, x0 = 0, y0 = 0, walls = {} }
 
 local function loadGrid()
-    local room = Game():GetRoom()
+    local room = grid.updateRoom or Game():GetRoom()
     local first = room:GetGridPosition(0)
     grid.width, grid.height = room:GetGridWidth(), room:GetGridHeight()
     grid.x0, grid.y0 = first.X - 20, first.Y - 20
@@ -503,13 +542,14 @@ local function isWall(x, y)
     return wall
 end
 
--- The last point short of the wall between a free point and a walled one.
+-- The last point short of the wall between a free point and a walled one,
+-- and the walled point just across the boundary.
 local function boundary(ax, ay, bx, by)
     for _ = 1, 6 do
         local mx, my = (ax + bx) / 2, (ay + by) / 2
         if isWall(mx, my) then bx, by = mx, my else ax, ay = mx, my end
     end
-    return ax, ay
+    return ax, ay, bx, by
 end
 
 -- ------------------------------------------------------------------ targets
@@ -551,14 +591,21 @@ local function carrierOf(wave)
 end
 
 -- Wall flashes and strike rings, drawn for a few updates; never saved.
-local sparks, rings = {}, {}
+local sparks, rings = {}, { first = 1, count = 0 }
 local function addSpark(x, y, dx, dy, frame, style)
     if #sparks >= 48 then table.remove(sparks, 1) end
     sparks[#sparks + 1] = { x = x, y = y, dx = dx, dy = dy, born = frame, style = style }
 end
 local function addRing(x, y, frame, style, size)
-    if #rings >= 24 then table.remove(rings, 1) end
-    rings[#rings + 1] = { x = x, y = y, born = frame, style = style, size = size or 1 }
+    local slot = (rings.first + rings.count - 1) % 24 + 1
+    if rings.count == 24 then
+        rings.first = rings.first % 24 + 1
+    else
+        rings.count = rings.count + 1
+    end
+    local ring = rings[slot] or {}
+    rings[slot] = ring
+    ring.x, ring.y, ring.born, ring.style, ring.size = x, y, frame, style, size or 1
 end
 
 -- Where the front's middle is (the carrier rides there).
@@ -574,7 +621,7 @@ end
 
 -- Keeps a carrier unseen, untouchable and aloft at the front's middle.
 local function park(wave, tear)
-    local room = Game():GetRoom()
+    local room = grid.updateRoom or Game():GetRoom()
     local x, y = frontPoint(wave)
     tear.Position = room:GetClampedPosition(Vector(x, y), 10)
     tear.Velocity = Vector.Zero
@@ -599,24 +646,25 @@ local function shareOf(wave, at)
     return falloff(at, wave.reach)
 end
 
--- One strike: the carrier hits `target` as itself with the falloff damage
--- (times `scale`), coming in along the ray (nx, ny) that reached it. A
+-- One strike: the carrier hits `target` as itself with the wave's damage,
+-- coming in along the ray (nx, ny) that reached it. A
 -- `plain` strike is damage from the holder alone: the engine lets a tear hit
 -- an enemy only once (Brimstone's later strikes through the carrier dealt
 -- nothing, measured 2026-12-13), so those come without tear effects.
-local function strike(wave, target, at, nx, ny, scale, plain)
+local function strike(wave, target, at, nx, ny, plain, frame)
     local hash = GetPtrHash(target)
     -- the same carrier cannot hit the same enemy twice: a second strike of
-    -- this wave on it (Brimstone's later ones, My Reflection's way back) is plain
+    -- this wave on it (for example after a wrap or a turn) is plain
     wave.carrierHit = wave.carrierHit or {}
     if wave.carrierHit[hash] then plain = true end
-    local share = shareOf(wave, at) * (scale or 1)
+    local share = shareOf(wave, at) * (wave.damageMultiplier or 1)
     local amount = wave.base * share
     local tear = carrierOf(wave)
     evidence.hits = evidence.hits + 1
-    local frame = Game():GetFrameCount()
-    local record = { target = GetPtrHash(target), at = at, share = share, amount = amount, forced = false, frame = frame }
-    addRing(target.Position.X, target.Position.Y, frame, wave.style)
+    if wave.multiNext then wave.multiNext[hash] = frame + wave.multi.gap end
+    local record = { target = hash, at = at, share = share, amount = amount, forced = false, frame = frame }
+    local position = target.Position
+    addRing(position.X, position.Y, frame, wave.renderStyle)
     if PROPS[target.Type] and tear then
         -- A fireplace, TNT barrel, poop or shopkeeper stops a tear: forced into
         -- one, the carrier died there with a splash and the rest of the wave
@@ -628,7 +676,7 @@ local function strike(wave, target, at, nx, ny, scale, plain)
     elseif plain then
         local owner = wave.owner and wave.owner.Ref
         target:TakeDamage(amount, 0, owner and EntityRef(owner) or EntityRef(nil), 0)
-    elseif tear then
+    elseif tear and type(tear.ForceCollide) == "function" then
         local hadPiercing = TEAR_PIERCING and tear:HasTearFlags(TEAR_PIERCING)
         local kept
         if wave.borrowed then
@@ -637,7 +685,7 @@ local function strike(wave, target, at, nx, ny, scale, plain)
                 damage = tear.CollisionDamage }
         end
         if TEAR_PIERCING and not hadPiercing then tear:AddTearFlags(TEAR_PIERCING) end
-        if not wave.borrowed then wave.carrierHit[hash] = true end
+        wave.carrierHit[hash] = true
         local laid = {}
         for _, flag in ipairs(STICKING) do
             if tear:HasTearFlags(flag) then
@@ -647,7 +695,8 @@ local function strike(wave, target, at, nx, ny, scale, plain)
         end
         tear.CollisionDamage = amount
         local back = target.Size + 4
-        tear.Position = Vector(target.Position.X - nx * back, target.Position.Y - ny * back)
+        position = target.Position
+        tear.Position = Vector(position.X - nx * back, position.Y - ny * back)
         tear.Velocity = Vector(nx * wave.speed, ny * wave.speed)
         striking = true
         local ok, skipped = pcall(tear.ForceCollide, tear, target, true)
@@ -670,6 +719,14 @@ local function strike(wave, target, at, nx, ny, scale, plain)
             still.CollisionDamage = kept.damage
         end
         if not still then evidence.lost = evidence.lost + 1 end
+    elseif tear then
+        local damage = tear.CollisionDamage
+        tear.CollisionDamage = amount
+        wave.carrierHit[hash] = true
+        target:TakeDamage(amount, 0, EntityRef(tear), 0)
+        local still = carrierOf(wave)
+        if still then still.CollisionDamage = damage end
+        evidence.direct = (evidence.direct or 0) + 1
     else
         -- The carrier is gone (another effect removed it, or an emitter died
         -- on its own): the wave still strikes, with the holder as the source
@@ -693,48 +750,50 @@ local function gatherCandidates(wave, r0, r1, frame)
     local slack = tolerance(wave, r1)
     for i, target in ipairs(roomTargets(frame)) do
         local hash = targetHash[i]
-        if not wave.hit[hash] then
-            local dx, dy = targetX[i] - wave.ox, targetY[i] - wave.oy
-            local dist = math.sqrt(dx * dx + dy * dy)
-            local size = targetSize[i] + slack + (wave.offset or 0)
-            if (wave.anywhere or (dist <= r1 + size and (wave.loose or dist >= r0 - size - 1)))
-                and target:Exists() and not target:IsDead() then
+        if (wave.wrap or wave.hit[hash] == nil) and (not wave.multiNext or frame >= (wave.multiNext[hash] or 0)) then
+            local nearby = wave.anywhere
+            if not nearby then
+                local dx, dy = targetX[i] - wave.ox, targetY[i] - wave.oy
+                local d2 = dx * dx + dy * dy
+                local size = targetSize[i] + slack + (wave.offset or 0)
+                local inner, outer = math.max(0, r0 - size - 1), r1 + size
+                nearby = d2 <= outer * outer and (wave.loose or d2 >= inner * inner)
+            end
+            if nearby and target:Exists() and not target:IsDead() then
                 n = n + 1
                 candidates[n], candidateHashes[n] = target, hash
                 candidateX[n], candidateY[n], candidateSize[n] = targetX[i], targetY[i], targetSize[i]
             end
         end
     end
-    for k = n + 1, #candidates do candidates[k], candidateHashes[k] = nil, nil end
+    for k = n + 1, #candidateHashes do candidates[k], candidateHashes[k] = nil, nil end
     return n
 end
 
 -- The ray that passed each candidate closest this update strikes it, once
--- every ray has moved. A ray's piece from s0 to s1 along its path reaches a
+-- every ray has moved. Each wrap opens another pass without resetting the
+-- other rays' contact history or the target's multi-hit interval. A ray's
+-- piece from s0 to s1 along its path reaches a
 -- target when the front has come up to the target's near edge (as a ring of
 -- that radius would) and the target lies within half the gap to the next ray
 -- to its side; it is struck as far away as its edge is along the path.
-local bestDist, bestAt, bestDx, bestDy, bestRay = {}, {}, {}, {}, {}
--- With `block` (a diffracting wave's own rays) a target's body stops the ray:
--- the first entry into one along this piece is returned with its index.
-local function strikeAlong(wave, ray, ax, ay, s0, s1, count, block)
+-- Waves always pierce monsters and non-wall obstacles; only walls stop them.
+local bestDist, bestAt, bestDx, bestDy, bestPass = {}, {}, {}, {}, {}
+local function strikeAlong(wave, ray, ax, ay, s0, s1, count)
     local dx, dy = ray.dx, ray.dy
-    local blockAt, blockK
+    local pass = ray.wraps or 0
     for k = 1, count do
         local tx, ty = candidateX[k] - ax, candidateY[k] - ay
         local u = s0 + tx * dx + ty * dy
-        local side = math.abs(tx * dy - ty * dx)
         local size = candidateSize[k]
-        if u >= s0 - size and u <= s1 + size and side <= size + tolerance(wave, u) and side < bestDist[k] then
-            bestDist[k], bestDx[k], bestDy[k], bestRay[k] = side, dx, dy, ray
-            bestAt[k] = math.max(0, math.sqrt(u * u + side * side) - size)
-        end
-        if block and side < size then
-            local entry = u - math.sqrt(size * size - side * side)
-            if entry >= s0 and entry <= s1 and (not blockAt or entry < blockAt) then blockAt, blockK = entry, k end
+        if u >= s0 - size and u <= s1 + size and (not wave.wrap or pass > (wave.hit[candidateHashes[k]] or -1)) then
+            local side = math.abs(tx * dy - ty * dx)
+            if side < bestDist[k] and side <= size + tolerance(wave, u) then
+                bestDist[k], bestDx[k], bestDy[k], bestPass[k] = side, dx, dy, pass
+                bestAt[k] = math.max(0, math.sqrt(u * u + side * side) - size)
+            end
         end
     end
-    return blockAt, blockK
 end
 
 -- Grid entities (poop, TNT, fireplaces) take one tear's hit from each wave
@@ -760,7 +819,7 @@ local function hitGrid(wave, x, y)
     local index = row * grid.width + col
     if wave.gridHit[index] then return end
     wave.gridHit[index] = true
-    local room = Game():GetRoom()
+    local room = grid.updateRoom or Game():GetRoom()
     local entity = room:GetGridEntity(index)
     if not entity or SKIP_GRIDS[entity:GetType()] then return end
     if room:DamageGrid(index, 1) then evidence.gridHits = evidence.gridHits + 1 end
@@ -790,16 +849,21 @@ local function moveWrapRay(wave, ray, distance, count)
         if wx >= box.x1 then wx = wx - (box.x1 - box.x0) elseif wx < box.x0 then wx = wx + (box.x1 - box.x0) end
         if wy >= box.y1 then wy = wy - (box.y1 - box.y0) elseif wy < box.y0 then wy = wy + (box.y1 - box.y0) end
         if wx ~= nx or wy ~= ny then
+            -- The drawing needs the side of each wrap as well as its hit pass.
+            if wx ~= nx then ray.wrapX = (ray.wrapX or 0) + (wx < nx and 1 or -1) end
+            if wy ~= ny then ray.wrapY = (ray.wrapY or 0) + (wy < ny and 1 or -1) end
             ray.x, ray.y = wx, wy
-            ray.path[#ray.path + 1] = { x = wx, y = wy, s = ray.s, dx = ray.dx, dy = ray.dy }
+            ray.wraps = (ray.wraps or 0) + 1
+            ray.path[#ray.path + 1] = { x = wx, y = wy, s = ray.s, dx = ray.dx, dy = ray.dy,
+                wrapX = ray.wrapX, wrapY = ray.wrapY }
             evidence.wrapped = evidence.wrapped + 1
         end
     end
 end
 
 -- Moves one ray `distance` on: it stops at a wall, or bounces off it when the
--- wave bounces, and strikes what it passes.
-local function moveRay(wave, ray, distance, count, frame)
+-- wave bounces, and strikes what it passes (always piercing monsters and obstacles).
+local function moveRay(wave, ray, distance, count, frame, silent)
     if wave.wrap then return moveWrapRay(wave, ray, distance, count) end
     local step = M.data.step
     local left = distance
@@ -807,62 +871,41 @@ local function moveRay(wave, ray, distance, count, frame)
         if left <= 1e-6 or ray.dead then break end
         local d = math.min(step, left)
         local nx, ny = ray.x + ray.dx * d, ray.y + ray.dy * d
-        local moved, walled = d, false
+        local moved, walled, wx, wy = d, false, nil, nil
         if isWall(nx, ny) then
-            nx, ny = boundary(ray.x, ray.y, nx, ny)
+            nx, ny, wx, wy = boundary(ray.x, ray.y, nx, ny)
             moved = math.sqrt((nx - ray.x) ^ 2 + (ny - ray.y) ^ 2)
             walled = true
         end
-        if count > 0 then
-            local at, k = strikeAlong(wave, ray, ray.x, ray.y, ray.s, ray.s + moved, count,
-                wave.diffract and not ray.wavelet)
-            if at then
-                -- a diffracting wave's ray stops at the body it meets (it is
-                -- struck all the same), and the front bends round its sides
-                local d2 = at - ray.s
-                ray.x, ray.y, ray.s = ray.x + ray.dx * d2, ray.y + ray.dy * d2, at
-                ray.dead, ray.stopS = true, at
-                ray.obstacle = { x = candidateX[k], y = candidateY[k], r = candidateSize[k] }
-                evidence.bodyStops = (evidence.bodyStops or 0) + 1
-                break
-            end
-        end
+        if count > 0 then strikeAlong(wave, ray, ray.x, ray.y, ray.s, ray.s + moved, count) end
         ray.x, ray.y, ray.s = nx, ny, ray.s + moved
-        hitGrid(wave, nx, ny)
+        if not silent then hitGrid(wave, nx, ny) end
         left = left - math.max(moved, walled and 0.5 or d)
         if walled and wave.diffract then
-            -- the cell the ray ran into and the one it came from
-            ray.hitCol = math.floor((nx + ray.dx * 2 - grid.x0) / 40)
-            ray.hitRow = math.floor((ny + ray.dy * 2 - grid.y0) / 40)
-            -- whether it met a face across its travel (moving along its main
-            -- axis alone runs into the wall) rather than grazing one along it
-            if math.abs(ray.dx) >= math.abs(ray.dy) then
-                ray.frontHit = isWall(nx + ray.dx * 3, ny)
-            else
-                ray.frontHit = isWall(nx, ny + ray.dy * 3)
-            end
+            -- the exact wall cell the ray entered
+            ray.hitCol = math.floor((wx - grid.x0) / 40)
+            ray.hitRow = math.floor((wy - grid.y0) / 40)
         end
         if walled then
             -- a few flashes a wave are enough to show where it meets the wall
-            if (wave.sparked or 0) < 4 then
+            if not silent and (wave.sparked or 0) < 4 then
                 wave.sparked = (wave.sparked or 0) + 1
-                addSpark(nx, ny, ray.dx, ray.dy, frame, wave.style)
+                addSpark(nx, ny, ray.dx, ray.dy, frame, wave.renderStyle)
             end
             if wave.bounce then
-                local wx = isWall(nx + ray.dx * 3, ny)
-                local wy = isWall(nx, ny + ray.dy * 3)
-                if wx then ray.dx = -ray.dx end
-                if wy then ray.dy = -ray.dy end
-                if not wx and not wy then ray.dx, ray.dy = -ray.dx, -ray.dy end
+                local bwx = isWall(nx + ray.dx * 3, ny)
+                local bwy = isWall(nx, ny + ray.dy * 3)
+                if bwx then ray.dx = -ray.dx end
+                if bwy then ray.dy = -ray.dy end
+                if not bwx and not bwy then ray.dx, ray.dy = -ray.dx, -ray.dy end
                 ray.path[#ray.path + 1] = { x = nx, y = ny, s = ray.s, dx = ray.dx, dy = ray.dy }
-                evidence.bounced = evidence.bounced + 1
+                if not silent then evidence.bounced = evidence.bounced + 1 end
             else
                 ray.dead, ray.stopS = true, ray.s
-                wave.walledRays = (wave.walledRays or 0) + 1
-                if not wave.closed and not ray.wavelet and math.abs(ray.t) <= M.data.wallCore then
-                    wave.walledCore = true
+                if not silent then
+                    wave.walledRays = (wave.walledRays or 0) + 1
+                    evidence.walled = evidence.walled + 1
                 end
-                evidence.walled = evidence.walled + 1
             end
         end
     end
@@ -871,33 +914,75 @@ end
 -- One update of a wave. Once its front is spent (at the end of its reach or
 -- against the walls) the carrier goes and the trailing fronts are let finish
 -- before the wave is dropped.
--- Brimstone's later strikes on what its band still touches: the ray that
--- struck a target goes on past it, and the target is touched while it lies
--- within the band's depth behind that ray's front (and no farther to its
--- side than the ray reaches). A stopped ray, or one past the band, lets go.
-local function followUp(wave, frame)
-    local list = wave.followups
-    if not list or #list == 0 then return end
-    local multi = wave.multi
-    local kept = {}
-    for _, f in ipairs(list) do
-        local target, ray = f.ptr.Ref, f.ray
-        if target and target:Exists() and not target:IsDead() and ray and not ray.dead then
-            local tx, ty = target.Position.X - ray.x, target.Position.Y - ray.y
-            local u = tx * ray.dx + ty * ray.dy
-            local side = math.abs(tx * ray.dy - ty * ray.dx)
-            local size = target.Size
-            if u >= -(multi.band + size) and u <= size and side <= size + tolerance(wave, ray.s) then
-                if frame >= f.next then
-                    strike(wave, target, f.at, f.dx, f.dy, multi.tick, true)
-                    evidence.multi = evidence.multi + 1
-                    f.next = frame + multi.gap
+-- Later strikes on what a Brimstone band or a Tech X ring still touches: any ray whose
+-- active band segment [s0, min(s1, ray.stopS)] touches the target hits once
+-- per interval (`multi.gap`), across wraps, bounces, turns and wall stops.
+local function bandTouches(wave, ray, s0, s1, tx, ty, size)
+    local endS = math.min(s1, ray.stopS or s1)
+    if endS <= s0 then return false end
+    local path = ray.path
+    local nextS = endS
+    for p = #path, 1, -1 do
+        local v = path[p]
+        if v.s < endS then
+            local segStart = math.max(s0, v.s)
+            local segEnd = math.min(endS, nextS)
+            if segEnd > segStart and (v.dx ~= 0 or v.dy ~= 0) then
+                local len = segEnd - segStart
+                local ax, ay = v.x + v.dx * (segStart - v.s), v.y + v.dy * (segStart - v.s)
+                local rx, ry = tx - ax, ty - ay
+                local proj = rx * v.dx + ry * v.dy
+                if proj >= -size and proj <= len + size then
+                    local side = math.abs(rx * v.dy - ry * v.dx)
+                    local sMid = segStart + math.max(0, math.min(len, proj))
+                    if side <= size + tolerance(wave, sMid) then
+                        return true, math.max(0, sMid - size), v.dx, v.dy
+                    end
                 end
-                kept[#kept + 1] = f
+            end
+        end
+        nextS = v.s
+        if nextS <= s0 then break end
+    end
+    return false
+end
+
+local function bandMulti(wave, frame)
+    local multi = wave.multi
+    if not multi then return false end
+    local s1 = math.min(wave.r, wave.spentAt or wave.travel)
+    local s0 = math.max(wave.returning and wave.turnAt or 0, wave.r - multi.band)
+    if s0 >= s1 then return false end
+    local rays = wave.rays
+    local straight = not wave.loose and not wave.wrap
+    local slack = straight and tolerance(wave, s1)
+    for i, target in ipairs(roomTargets(frame)) do
+        local hash = targetHash[i]
+        if frame >= (wave.multiNext[hash] or 0) and target:Exists() and not target:IsDead() then
+            local tx, ty, tSize = targetX[i], targetY[i], targetSize[i]
+            local nearby = true
+            if straight then
+                -- The exact hit test allows the target's radius past both ends
+                -- and the ray's tolerance on the side. Keep those corner hits.
+                local dx, dy = tx - wave.ox, ty - wave.oy
+                local d2 = dx * dx + dy * dy
+                local inner = math.max(0, s0 - tSize)
+                local endCap, side = s1 + tSize, slack + tSize
+                nearby = d2 >= inner * inner - 1e-6 and d2 <= endCap * endCap + side * side + 1e-6
+            end
+            if nearby then
+                for _, ray in ipairs(rays) do
+                    local hit, at, dx, dy = bandTouches(wave, ray, s0, s1, tx, ty, tSize)
+                    if hit then
+                        strike(wave, target, at, dx, dy, true, frame)
+                        evidence.multi = evidence.multi + 1
+                        break
+                    end
+                end
             end
         end
     end
-    wave.followups = kept
+    return true
 end
 
 -- Lost Contact: the first enemy shot the front meets is destroyed; the wave
@@ -924,19 +1009,50 @@ local function shieldOff(wave)
 end
 
 -- My Reflection: the front turns back along its own rays and gathers where
--- it began; it may strike everything once more on the way.
+-- it began; it may strike everything once more on the way. When doubled range
+-- carries the whole front into the far wall before `travel`, those wall-stopped
+-- rays turn back from the wall instead of dropping the return sweep.
 local function turnBack(wave, r1)
     wave.returning, wave.turnAt, wave.travel = true, r1, r1 * 2
-    wave.hit, wave.walledCore, wave.walledRays = {}, false, 0
+    wave.hit, wave.walledRays = {}, 0
     local any = false
     for _, ray in ipairs(wave.rays) do
         if not ray.dead then
             ray.dx, ray.dy = -ray.dx, -ray.dy
-            ray.path[#ray.path + 1] = { x = ray.x, y = ray.y, s = ray.s, dx = ray.dx, dy = ray.dy }
+            ray.path[#ray.path + 1] = { x = ray.x, y = ray.y, s = ray.s, dx = ray.dx, dy = ray.dy,
+                wrapX = ray.wrapX, wrapY = ray.wrapY }
             any = true
         end
     end
-    evidence.turned = evidence.turned + 1
+    if not any then
+        for _, ray in ipairs(wave.rays) do
+            if ray.dead and not ray.wavelet and (ray.stopS or 0) > 0 then
+                local stopS = ray.stopS
+                ray.dead, ray.stopS, ray.s = false, nil, r1
+                ray.dx, ray.dy = -ray.dx, -ray.dy
+                if stopS < r1 then
+                    ray.path[#ray.path + 1] = { x = ray.x, y = ray.y, s = stopS, dx = 0, dy = 0 }
+                end
+                ray.path[#ray.path + 1] = { x = ray.x, y = ray.y, s = r1, dx = ray.dx, dy = ray.dy }
+                any = true
+            end
+        end
+    end
+    if wave.center then
+        local c = wave.center
+        if c.dead and any and (c.stopS or 0) > 0 then
+            local stopS = c.stopS
+            c.dead, c.stopS, c.s = false, nil, r1
+            if stopS < r1 then
+                c.path[#c.path + 1] = { x = c.x, y = c.y, s = stopS, dx = 0, dy = 0 }
+            end
+        end
+        if not c.dead then
+            c.dx, c.dy = -c.dx, -c.dy
+            c.path[#c.path + 1] = { x = c.x, y = c.y, s = r1, dx = c.dx, dy = c.dy }
+        end
+    end
+    if any then evidence.turned = evidence.turned + 1 end
     return any
 end
 
@@ -975,65 +1091,65 @@ local function alongNear(near, x, y)
     return v.s + (x - v.x) * near.dx + (y - v.y) * near.dy
 end
 
--- The edge of the piece of wall a ray ran into, if it has one between this
--- ray and the live one with room behind it: walking from the cell it hit
--- toward the live ray the wall must give way within 6 cells, and walking along
--- the travel it must end within 6 cells with free cells beside and behind it
--- and room in its shadow. A ray that only grazed a wall's side (came in
--- through the face along its travel) finds none.
+-- The edge of the piece of wall a ray ran into, if it has a convex corner
+-- between this ray and the live one with room behind it: walking from the hit
+-- cell toward the live ray the wall must give way within 6 cells, and walking
+-- along the travel (trying the live ray's dominant axis first, then its other
+-- axis for diagonal approaches to an L-shaped room's inner corner) it must end
+-- within 6 cells with free cells beside and behind it and room in its shadow.
+-- Flat outer walls, concave corners and doorways have no shadow behind them.
 local function wallEdge(dead, near, sign)
     local hc, hr = dead.hitCol, dead.hitRow
-    if not hc then return nil end
-    local horizontal = math.abs(dead.dx) >= math.abs(dead.dy)
-    if not dead.frontHit then return nil end
-    local tc, tr = 0, 0
-    if horizontal then tc = dead.dx > 0 and 1 or -1 else tr = dead.dy > 0 and 1 or -1 end
-    local px, py = towardDead(near, sign)
-    -- the live ray's side of the hit cell, across the travel
-    local sc, sr = 0, 0
-    if horizontal then sr = (-py) > 0 and 1 or -1 else sc = (-px) > 0 and 1 or -1 end
-    local k = 0
-    while k < 6 and wallCell(hc + (k + 1) * sc, hr + (k + 1) * sr) do k = k + 1 end
-    if k >= 6 then return nil end
-    local ec, er = hc + k * sc, hr + k * sr
-    local m = 0
-    while m < 6 and wallCell(ec + (m + 1) * tc, er + (m + 1) * tr) do m = m + 1 end
-    if m >= 6 then return nil end
-    for j = 0, m + 1 do
-        if wallCell(ec + sc + j * tc, er + sr + j * tr) then return nil end
-    end
-    -- and the shadow behind its end, on the stopped ray's side, must be room
-    -- (an open door in a wall is a gap with nothing behind it)
-    if wallCell(ec + (m + 1) * tc - sc, er + (m + 1) * tr - sr) then return nil end
-    local x, y
-    if horizontal then
-        x = grid.x0 + (ec + m * tc + (tc > 0 and 1 or 0)) * 40
-        y = grid.y0 + (er + (sr > 0 and 1 or 0)) * 40
-    else
-        x = grid.x0 + (ec + (sc > 0 and 1 or 0)) * 40
-        y = grid.y0 + (er + m * tr + (tr > 0 and 1 or 0)) * 40
-    end
-    -- a little off the corner, out into the free side and behind
-    x, y = x - px * 3 + tc * 3, y - py * 3 + tr * 3
-    -- the live ray must pass the corner on its free side
-    local lx, ly = pointAt(near, dead.stopS)
-    if (x - lx) * px + (y - ly) * py < -2 then return nil end
-    return x, y
-end
-
--- The edge of the body a ray stopped at, on the live ray's side, when the
--- live ray passes clear of it.
-local function bodyEdge(dead, near, sign)
-    local o = dead.obstacle
-    if type(o) ~= "table" then return nil end
+    if not hc or not wallCell(hc, hr) then return nil end
     local px, py = towardDead(near, sign)
     local lx, ly = pointAt(near, dead.stopS)
-    local d = (o.x - lx) * px + (o.y - ly) * py
-    if d <= o.r then return nil end
-    return o.x - px * (o.r + 3), o.y - py * (o.r + 3)
+    local function tryAxis(horizontal)
+        local tc, tr, sc, sr = 0, 0, 0, 0
+        if horizontal then
+            if math.abs(near.dx) < 0.15 then return nil end
+            tc = near.dx > 0 and 1 or -1
+            sr = (-py) > 0 and 1 or -1
+        else
+            if math.abs(near.dy) < 0.15 then return nil end
+            tr = near.dy > 0 and 1 or -1
+            sc = (-px) > 0 and 1 or -1
+        end
+        local k = 0
+        while k < 6 and wallCell(hc + (k + 1) * sc, hr + (k + 1) * sr) do k = k + 1 end
+        if k >= 6 then return nil end
+        local ec, er = hc + k * sc, hr + k * sr
+        local m = 0
+        while m < 6 and wallCell(ec + (m + 1) * tc, er + (m + 1) * tr) do m = m + 1 end
+        if m >= 6 then return nil end
+        for j = 0, m + 1 do
+            if wallCell(ec + sc + j * tc, er + sr + j * tr) then return nil end
+        end
+        -- and the shadow behind its end, on the stopped ray's side, must be room
+        -- (an open door in a wall is a gap with nothing behind it)
+        if wallCell(ec + (m + 1) * tc - sc, er + (m + 1) * tr - sr) then return nil end
+        local cx, cy
+        if horizontal then
+            cx = grid.x0 + (ec + m * tc + (tc > 0 and 1 or 0)) * 40
+            cy = grid.y0 + (er + (sr > 0 and 1 or 0)) * 40
+        else
+            cx = grid.x0 + (ec + (sc > 0 and 1 or 0)) * 40
+            cy = grid.y0 + (er + m * tr + (tr > 0 and 1 or 0)) * 40
+        end
+        -- the live ray must pass the actual corner vertex on its free side
+        if (cx - lx) * px + (cy - ly) * py < -4 then return nil end
+        if alongNear(near, cx, cy) < dead.stopS - 40 then return nil end
+        -- a little off the corner, out into the free side and behind
+        local x, y = cx - px * 3 + tc * 3, cy - py * 3 + tr * 3
+        if isWall(x, y) then return nil end
+        return x, y
+    end
+    local primary = math.abs(near.dx) >= math.abs(near.dy)
+    local x, y = tryAxis(primary)
+    if x then return x, y end
+    return tryAxis(not primary)
 end
 
-local function diffract(wave)
+local function diffract(wave, targetCount, frame)
     local rays = wave.rays
     local n = #rays
     wave.corners = wave.corners or {}
@@ -1047,13 +1163,15 @@ local function diffract(wave)
                 if wave.closed then j = (j - 1) % n + 1 end
                 local near = rays[j]
                 if near and j ~= i and not near.dead and not near.wavelet then
-                    -- the stopped ray's side of the live one
-                    local sign = (near.dx * dead.dy - near.dy * dead.dx) >= 0 and 1 or -1
-                    local x, y
-                    if dead.obstacle then x, y = bodyEdge(dead, near, sign) else x, y = wallEdge(dead, near, sign) end
+                    -- the stopped ray's side of the live one (by position, so parallel Tech X rings work too)
+                    local lx, ly = pointAt(near, dead.stopS)
+                    local cross = (-near.dy) * (dead.x - lx) + near.dx * (dead.y - ly)
+                    if math.abs(cross) < 1e-4 then cross = near.dx * dead.dy - near.dy * dead.dx end
+                    local sign = cross >= 0 and 1 or -1
+                    local x, y = wallEdge(dead, near, sign)
                     if x then
                         corners[#corners + 1] = { dead = dead, near = near, sign = sign, x = x, y = y,
-                            at = alongNear(near, x, y) }
+                            at = math.max(0, alongNear(near, x, y)) }
                     end
                 end
             end
@@ -1074,8 +1192,10 @@ local function diffract(wave)
                     local angle = c.sign * spread * k / count
                     local cs, sn = math.cos(angle), math.sin(angle)
                     local dx, dy = near.dx * cs - near.dy * sn, near.dx * sn + near.dy * cs
-                    made[k] = { x = c.x + dx * gone, y = c.y + dy * gone, dx = dx, dy = dy, s = near.s, t = near.t,
+                    local ray = { x = c.x, y = c.y, dx = dx, dy = dy, s = c.at, t = near.t,
                         wavelet = true, path = { { x = c.x, y = c.y, s = c.at, dx = dx, dy = dy } } }
+                    if gone > 0 then moveRay(wave, ray, gone, targetCount or 0, frame or 0) end
+                    made[k] = ray
                 end
                 local iNear, iDead = indexOf(rays, near), indexOf(rays, c.dead)
                 if iNear and iDead then
@@ -1105,9 +1225,8 @@ local function finish(wave)
 end
 
 -- Tractor Beam (measured 2026-12-13, `tractor_probe`): its tears sit on a beam
--- from the player along the current aim, as far out as they have flown; the
--- beam moves with the player and turns with the aim at once, and keeps its
--- last direction once the shooting stops. A line wave rides it the same way.
+-- along the current aim. Carry the front sideways with the beam and keep
+-- its forward progress when the player walks along it or retreats.
 local function rideBeam(wave)
     local ray = wave.rays[1]
     local player = wave.owner and wave.owner.Ref and wave.owner.Ref:ToPlayer()
@@ -1119,23 +1238,24 @@ local function rideBeam(wave)
         if length > 0.01 then dx, dy = aim.X / length, aim.Y / length end
     end
     local px, py = player.Position.X, player.Position.Y
-    local x, y = px + dx * wave.r, py + dy * wave.r
+    local ahead = wave.r > 0 and ((ray.x - px) * ray.dx + (ray.y - py) * ray.dy) or 0
+    local x, y = px + dx * ahead, py + dy * ahead
+    local ox, oy = x - dx * wave.r, y - dy * wave.r
     if math.abs(x - ray.x) > 0.01 or math.abs(y - ray.y) > 0.01 then evidence.beamed = evidence.beamed + 1 end
-    ray.path = { { x = px, y = py, s = 0, dx = dx, dy = dy } }
+    ray.path = { { x = ox, y = oy, s = 0, dx = dx, dy = dy } }
     ray.x, ray.y, ray.dx, ray.dy = x, y, dx, dy
-    wave.ox, wave.oy, wave.ux, wave.uy = px, py, dx, dy
+    wave.ox, wave.oy, wave.ux, wave.uy = ox, oy, dx, dy
 end
 
 local function advance(wave, frame)
-    followUp(wave, frame)
-    if wave.beam and not wave.returning and not wave.spent then rideBeam(wave) end
+    if wave.beam and not wave.returning and not wave.spent and #wave.rays[1].path == 1 then rideBeam(wave) end
     local r0 = wave.r
     if wave.spent then
         wave.r = r0 + wave.speed
-        local st = styleOf(wave.style)
-        local pendingHits = wave.followups and #wave.followups > 0
-        if not pendingHits and not wave.carrierGone then finish(wave) end
-        return pendingHits or wave.r - st.ripples * st.rippleGap < wave.spentAt
+        local st = styleOf(wave.renderStyle)
+        local bandActive = bandMulti(wave, frame)
+        if not bandActive and not wave.carrierGone then finish(wave) end
+        return bandActive or wave.r - st.ripples * st.rippleGap < wave.spentAt
     end
     local r1 = math.min(wave.travel, r0 + wave.speed)
     local count = gatherCandidates(wave, r0, r1, frame)
@@ -1147,37 +1267,28 @@ local function advance(wave, frame)
             if not ray.dead then alive = true end
         end
     end
-    if wave.diffract and alive then diffract(wave) end
+    if wave.center and not wave.center.dead then
+        moveRay(wave, wave.center, r1 - r0, 0, frame, true)
+    end
+    if wave.diffract and alive then diffract(wave, count, frame) end
     for k = 1, count do
-        if bestDist[k] < math.huge and not wave.hit[candidateHashes[k]] then
-            wave.hit[candidateHashes[k]] = true
-            local multi = wave.multi
-            strike(wave, candidates[k], bestAt[k], bestDx[k], bestDy[k], multi and multi.tick or nil)
-            if multi then
-                wave.followups = wave.followups or {}
-                local list = wave.followups
-                list[#list + 1] = { ptr = EntityPtr(candidates[k]), ray = bestRay[k], at = bestAt[k], dx = bestDx[k],
-                    dy = bestDy[k], next = frame + multi.gap }
-            end
+        if bestDist[k] < math.huge then
+            wave.hit[candidateHashes[k]] = bestPass[k]
+            strike(wave, candidates[k], bestAt[k], bestDx[k], bestDy[k], false, frame)
         end
     end
     if wave.shield and not wave.shieldUsed then shieldOff(wave) end
     wave.r = r1
-    -- a wall takes the whole wave once it meets its middle, or enough of it
-    -- (a diffracting wave goes on round the walls while any of it runs)
-    if wave.walledCore or (not wave.diffract and (wave.walledRays or 0) > #wave.rays * M.data.wallShare) then
-        if alive then evidence.wallEnded = (evidence.wallEnded or 0) + 1 end
-        alive = false
-    end
+    local bandActive = bandMulti(wave, frame)
     local tear = carrierOf(wave)
     if wave.boomerang and not wave.returning and (r1 >= wave.travel or not alive) and turnBack(wave, r1) then
         if tear and not wave.borrowed then park(wave, tear) end
         return true
     end
     if r1 >= wave.travel or not alive then
-        if not (wave.followups and #wave.followups > 0) then finish(wave) end
-        evidence.ended = evidence.ended + 1
         wave.spent, wave.spentAt = true, r1
+        if not bandActive then finish(wave) end
+        evidence.ended = evidence.ended + 1
         evidence.spentAt = r1
         return true
     end
@@ -1195,6 +1306,10 @@ local function newWave(fields, ox, oy, ux, uy, half, frame)
         rays, spacing, closed = makeRingRays(ox, oy, ux, uy, fields.ringRadius, fields.raySpacing)
         fields.offset = fields.ringRadius
         fields.tol = math.max(6, fields.ringRadius * spacing / 2)
+        -- A plain Tech X ring can tick again while its swept edge is in contact.
+        fields.multi = fields.multi or { gap = M.data.brimstoneGap, band = fields.speed }
+        fields.center = { x = ox, y = oy, dx = ux, dy = uy, s = 0,
+            path = { { x = ox, y = oy, s = 0, dx = ux, dy = uy } } }
     else
         rays, spacing, closed = makeRays(ox, oy, ux, uy, half, fields.raySpacing)
         if half <= 0 then fields.tol = M.data.lineWidth end
@@ -1205,9 +1320,17 @@ local function newWave(fields, ox, oy, ux, uy, half, frame)
     fields.loose = fields.bounce or fields.boomerang or fields.diffract or fields.ringRadius ~= nil
     fields.anywhere = fields.wrap
     fields.r, fields.hit, fields.gridHit, fields.born = 0, {}, {}, frame
+    if fields.multi then fields.multiNext = {} end
     fields.style = fields.style or M.data.style
-    if isWall(ox, oy) then
-        for _, ray in ipairs(rays) do ray.dead, ray.stopS = true, 0 end
+    fields.renderStyle = fields.style == "sonic" and not fields.ringRadius and "sonic+quiet" or fields.style
+    if not fields.wrap then
+        if fields.ringRadius then
+            for _, ray in ipairs(rays) do
+                if isWall(ray.x, ray.y) then ray.dead, ray.stopS = true, 0 end
+            end
+        elseif isWall(ox, oy) then
+            for _, ray in ipairs(rays) do ray.dead, ray.stopS = true, 0 end
+        end
     end
     waves[#waves + 1] = fields
     return fields
@@ -1313,17 +1436,20 @@ end
 -- never fall off (both: the red band crackles), Continuum's wrapping, My
 -- Reflection's return, Lost Contact's one block, Technology Zero's field,
 -- Rubber Cement's bounces.
-local function traitsOf(tear, player)
+local function traitsOf(tear, player, laserVariant)
     tear = tear and type(tear.ToTear) == "function" and tear:ToTear() or nil
-    local w = player and weaponsOf[GetPtrHash(player)] or {}
+    local w = player and (weaponsOf[GetPtrHash(player)] or nativeLaser.weapons(player)) or {}
+    local brimstone = w.brimstone or BRIM_RINGS[laserVariant]
     local style = "sonic"
-    if w.brimstone then style = style .. "+brimstone" end
-    if w.laser then style = style .. (w.brimstone and "+zap" or "+laser") end
+    if brimstone then style = style .. "+brimstone" end
+    if w.laser then style = style .. (brimstone and "+zap" or "+laser") end
     local t = { style = style, flat = w.laser or nil, wrap = hasFlag(tear, "wrap") or nil,
         boomerang = hasFlag(tear, "boomerang") or nil, shield = hasFlag(tear, "shield") or nil,
         zero = hasFlag(tear, "zero") or nil, bounce = bounces(tear) or nil, diffract = hasFlag(tear, "homing") or nil }
-    if w.brimstone then
-        t.multi = { gap = M.data.brimstoneGap, tick = M.data.brimstoneTick, band = M.data.brimstoneBand }
+    if brimstone then
+        t.multi = { gap = M.data.brimstoneGap, band = M.data.brimstoneBand }
+        -- The engine already includes the bonus in the native laser's damage.
+        if w.laser and laserVariant == nil then t.damageMultiplier = M.data.brimTechDamage end
     end
     return t, w
 end
@@ -1389,13 +1515,6 @@ function M.onFireTear(_, tear)
     local spawner = tear.SpawnerEntity
     local player = spawner and spawner:ToPlayer()
     if not player or player:GetCollectibleNum(ID) <= 0 or not isActingPlayer(player) then return end
-    if type(tear.ForceCollide) ~= "function" then
-        if not warnedNoForce then
-            warnedNoForce = true
-            ConchBlessing.printError("Wave: Entity:ForceCollide is missing; REPENTOGON is required")
-        end
-        return
-    end
     tear:GetData()[M.CARRIER] = true
     pending[#pending + 1] = { ref = EntityPtr(tear), owner = EntityPtr(player), x = tear.Position.X,
         y = tear.Position.Y, vx = tear.Velocity.X, vy = tear.Velocity.Y,
@@ -1463,13 +1582,13 @@ local function settlePending(frame)
                 -- go one way: a line; Tech X gathers the wave into a ring
                 -- that travels whole
                 local half = math.rad(angleOf(player)) / 2
-                if hasFlag(tear, "orbit") or hasFlag(tear, "orbit2") then
-                    half = math.pi
-                elseif hasFlag(tear, "tractor") then
+                if hasFlag(tear, "tractor") then
                     -- gathered into one line that rides the beam, at full strength all the
                     -- way (user request 2026-12-13: Tractor Beam concentrates the wave)
                     half = 0
                     fields.beam, fields.flat = true, true
+                elseif hasFlag(tear, "orbit") or hasFlag(tear, "orbit2") then
+                    half = math.pi
                 end
                 if weapons.techX then fields.ringRadius = reachOf(player) * M.data.techXRadius end
                 local wave = newWave(fields, p.x, p.y, vx / speed, vy / speed, half, frame)
@@ -1573,45 +1692,90 @@ end
 -- the charge: radius 33.4 and damage 1.95 at a third, 55.9 and 3.26 full, at
 -- 3.5 damage, measured 2026-12-13). A tear the player fires there carries the
 -- strikes, so the ring's tear effects come along.
-local function ringWave(laser, player, frame)
-    local radius = tonumber(laser.Radius) or 0
-    if radius <= 0 then radius = reachOf(player) * M.data.techXRadius end
-    local vx, vy = laser.Velocity.X, laser.Velocity.Y
-    local speed = math.sqrt(vx * vx + vy * vy)
-    local ux, uy = 1, 0
-    if speed > 0.01 then ux, uy = vx / speed, vy / speed else speed = speedOf(player) end
+function nativeLaser.convert(laser, player, frame, mode)
+    local speed, ux, uy = speedOf(player), 1, 0
+    local radius
+    if mode == "ring" then
+        radius = tonumber(laser.Radius) or 0
+        if radius <= 0 then radius = reachOf(player) * M.data.techXRadius end
+        local vx, vy = laser.Velocity.X, laser.Velocity.Y
+        local motion = math.sqrt(vx * vx + vy * vy)
+        if motion > 0.01 then speed, ux, uy = motion, vx / motion, vy / motion end
+    else
+        local angle = tonumber(laser.AngleDegrees)
+        if not angle then return false end
+        ux, uy = math.cos(math.rad(angle)), math.sin(math.rad(angle))
+    end
     local x, y = laser.Position.X, laser.Position.Y
     makingCarrier = true
-    local ok, tear = pcall(player.FireTear, player, laser.Position, laser.Velocity, false, true, false)
+    local velocity = radius and laser.Velocity or Vector(ux * speed, uy * speed)
+    local ok, tear = pcall(player.FireTear, player, laser.Position, velocity, false, true, false)
     makingCarrier = false
     tear = ok and tear or nil
     if tear then
         local data = tear:GetData()
         data[M.CARRIER], data[SEEN] = true, true
+        if not radius and laser.TearFlags then tear:AddTearFlags(laser.TearFlags) end
     end
-    local traits = traitsOf(tear, player)
-    if BRIM_RINGS[laser.Variant] and not traits.multi then
-        local w = weaponsOf[GetPtrHash(player)]
-        if w then w.brimstone = true end
-        traits = traitsOf(tear, player)
-    end
+    local traits = traitsOf(tear, player, laser.Variant)
     -- a ring that only travels needs rays only as close as its circumference
     -- asks (72 rays 5 degrees apart were 5 units apart on a 54 ring)
-    local count = math.max(16, math.min(72, math.ceil(2 * math.pi * radius / M.data.ringGap)))
     local fields = withTraits({ carrier = tear and EntityPtr(tear) or nil, owner = EntityPtr(player),
-        base = laser.CollisionDamage, reach = reachOf(player), speed = speed, ringRadius = radius,
-        raySpacing = 360 / count }, traits)
-    -- newWave puts the ring's back edge at the point it is given
-    local wave = newWave(fields, x - ux * radius, y - uy * radius, ux, uy, 0, frame)
+        base = laser.CollisionDamage, reach = reachOf(player), speed = speed, ringRadius = radius }, traits)
+    local half = math.rad(angleOf(player)) / 2
+    if radius then
+        local count = math.max(16, math.min(72, math.ceil(2 * math.pi * radius / M.data.ringGap)))
+        fields.raySpacing = 360 / count
+        -- newWave puts the ring's back edge at the point it is given
+        x, y, half = x - ux * radius, y - uy * radius, 0
+        evidence.techRings = evidence.techRings + 1
+        evidence.ringRadius = radius
+    elseif hasFlag(tear, "orbit") or hasFlag(tear, "orbit2") then
+        half = math.pi
+    end
+    local wave = newWave(fields, x, y, ux, uy, half, frame)
     if tear then park(wave, tear) end
     laser:Remove()
     evidence.fired = evidence.fired + 1
-    evidence.techRings = evidence.techRings + 1
-    evidence.ringRadius = radius
     playWave("fan", laser.InitSeed)
+    return true
 end
 
-local function scanRings(frame)
+function nativeLaser.mode(laser, player)
+    if not player or player:GetCollectibleNum(ID) <= 0 or not isActingPlayer(player) then return nil end
+    local enhanced = canLockWeapons(player)
+    if laser.SubType == RING_SUBTYPE then
+        local had = enhanced and weaponsOf[GetPtrHash(player)]
+        if (had and had.techX) or (not enhanced and hadWeapon(player, "WEAPON_TECH_X")) then return "ring" end
+        return nil
+    end
+    -- Base Lua cannot change the primary weapon. Convert the player's own
+    -- linear attack here and leave secondary and child lasers alone.
+    if enhanced or laser.SubType ~= nativeLaser.linear or laser.IsActiveRotating then return nil end
+    if laser.Parent and GetPtrHash(laser.Parent) ~= GetPtrHash(player) then return nil end
+    local variant = laser.Variant
+    if (BRIM_RINGS[variant] or (LaserVariant and variant == LaserVariant.BRIM_TECH))
+        and hadWeapon(player, "WEAPON_BRIMSTONE") then return "beam" end
+    if LaserVariant and variant == LaserVariant.THIN_RED and hadWeapon(player, "WEAPON_LASER") then return "beam" end
+end
+
+function nativeLaser.restore(entry)
+    local laser = entry.ref.Ref
+    if laser and laser:Exists() then laser.Visible = entry.visible end
+end
+
+function nativeLaser.track(laser, player)
+    local hash = GetPtrHash(laser)
+    if not nativeLaser.pending[hash] then
+        nativeLaser.pending[hash] = { ref = EntityPtr(laser), owner = EntityPtr(player),
+            visible = laser.Visible ~= false, blockDamage = not canLockWeapons(player) }
+        laser:GetData()[SEEN] = nil
+        laser.Visible = false
+    end
+    return nativeLaser.pending[hash]
+end
+
+local function scanLasers(frame)
     for _, entity in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
         local data = entity:GetData()
         if not data[SEEN] then
@@ -1619,25 +1783,62 @@ local function scanRings(frame)
             local laser = entity:ToLaser()
             local spawner = entity.SpawnerEntity or entity.Parent
             local player = spawner and spawner:ToPlayer()
-            local had = player and weaponsOf[GetPtrHash(player)]
-            if laser and had and had.techX and entity.SubType == RING_SUBTYPE and laser:IsCircleLaser()
-                and player:GetCollectibleNum(ID) > 0 and isActingPlayer(player) then
-                ringWave(laser, player, frame)
+            local hash = GetPtrHash(entity)
+            local entry = nativeLaser.pending[hash]
+            local mode = laser and nativeLaser.mode(laser, player)
+            -- Native shots are hidden on init. For an enhanced ring, also
+            -- retain the existing scan path for providers without an init event.
+            local newborn = laser and (tonumber(laser.FrameCount) or 2) <= 1
+            if entry or (mode and (newborn or (mode == "ring" and canLockWeapons(player)))) then
+                local ready = mode and (tonumber(laser.CollisionDamage) or 0) > 0
+                    and (mode ~= "ring" or laser:IsCircleLaser())
+                if ready and nativeLaser.convert(laser, player, frame, mode) then
+                    nativeLaser.pending[hash] = nil
+                elseif mode and newborn then
+                    data[SEEN] = nil
+                elseif entry then
+                    nativeLaser.pending[hash] = nil
+                    nativeLaser.restore(entry)
+                end
             end
         end
     end
+    for hash, entry in pairs(nativeLaser.pending) do
+        if not entry.ref.Ref or not entry.ref.Ref:Exists() then nativeLaser.pending[hash] = nil end
+    end
 end
 
--- A holder's Tech X ring never shows or sounds: it becomes a wave on the update.
+-- Hide the laser at init and read its finalized damage, direction and radius
+-- during the update. Base lasers cannot also land a native hit in between.
 function M.onLaserInit(_, laser)
     if ID <= 0 or not laser then return end
     local spawner = laser.SpawnerEntity or laser.Parent
     local player = spawner and spawner:ToPlayer()
-    local had = player and weaponsOf[GetPtrHash(player)]
-    if not (had and had.techX and laser.SubType == RING_SUBTYPE and player:GetCollectibleNum(ID) > 0) then return end
-    laser.Visible = false
+    local mode = nativeLaser.mode(laser, player)
+    if not mode then return end
+    nativeLaser.track(laser, player)
     if type(laser.SetInitSound) == "function" and SoundEffect and SoundEffect.SOUND_NULL then
         laser:SetInitSound(SoundEffect.SOUND_NULL)
+    end
+end
+
+function nativeLaser.onDamage(_, _, _, _, source)
+    local entity = source and source.Entity
+    local laser = entity and entity.Type == EntityType.ENTITY_LASER and entity:ToLaser()
+    if laser then
+        local entry = nativeLaser.pending[GetPtrHash(laser)]
+        -- Some base laser properties are finalized after the init callback.
+        if not entry and (tonumber(laser.FrameCount) or 2) <= 1 then
+            local spawner = laser.SpawnerEntity or laser.Parent
+            local player = spawner and spawner:ToPlayer()
+            if player and not canLockWeapons(player) and nativeLaser.mode(laser, player) then
+                entry = nativeLaser.track(laser, player)
+            end
+        end
+        if entry and entry.blockDamage and entry.ref.Ref then
+            local player = entry.owner.Ref and entry.owner.Ref:ToPlayer()
+            if player and player:GetCollectibleNum(ID) > 0 and isActingPlayer(player) then return false end
+        end
     end
 end
 
@@ -1685,35 +1886,19 @@ function M.onSplitTear(_, tear, source)
 end
 
 -- ------------------------------------------------------------------ stats
-local function hadWeapon(player, name)
-    local value = WeaponType and WeaponType[name]
-    return type(value) == "number" and type(player.HasWeaponType) == "function" and player:HasWeaponType(value)
-        or false
-end
-
 local function lockTears(player)
-    if type(player.EnableWeaponType) ~= "function" or type(TEARS_WEAPON) ~= "number" then return false end
-    local had = {
-        brimstone = hadWeapon(player, "WEAPON_BRIMSTONE"),
-        laser = hadWeapon(player, "WEAPON_LASER"),
-        techX = hadWeapon(player, "WEAPON_TECH_X"),
-        lung = hadWeapon(player, "WEAPON_MONSTROS_LUNGS"),
-        ludovico = hadWeapon(player, "WEAPON_LUDOVICO_TECHNIQUE"),
-    }
+    if not canLockWeapons(player) then return false end
+    local had = nativeLaser.weapons(player)
     -- When weapons overlap the engine reports only the one that wins (Mom's
     -- Knife over Brimstone, Dr. Fetus over Tech X, Brimstone over Monstro's
     -- Lung), and those winners are locked away; so the items held decide what
     -- shapes the wave (user check 2026-12-13): Brimstone and Technology its
     -- look, and Ludovico, Tech X and Monstro's Lung, in that order, the
     -- weapon kept.
-    local function holding(item)
-        return item ~= nil and type(player.HasCollectible) == "function" and player:HasCollectible(item)
-    end
-    if holding(BRIMSTONE_ITEM) then had.brimstone = true end
-    if holding(TECHNOLOGY_ITEM) then had.laser = true end
-    local ball = type(LUDOVICO_WEAPON) == "number" and (had.ludovico or holding(LUDOVICO_ITEM))
-    local keepTechX = not ball and type(TECHX_WEAPON) == "number" and (had.techX or holding(TECHX_ITEM))
-    local keepLung = not ball and not keepTechX and type(LUNG_WEAPON) == "number" and (had.lung or holding(LUNG_ITEM))
+    local ball = type(LUDOVICO_WEAPON) == "number" and (had.ludovico or nativeLaser.holds(player, LUDOVICO_ITEM))
+    local keepTechX = not ball and type(TECHX_WEAPON) == "number" and (had.techX or nativeLaser.holds(player, TECHX_ITEM))
+    local keepLung = not ball and not keepTechX and type(LUNG_WEAPON) == "number"
+        and (had.lung or nativeLaser.holds(player, LUNG_ITEM))
     had.techX, had.lung = keepTechX or nil, keepLung or nil
     weaponsOf[GetPtrHash(player)] = had
     local kept = (ball and LUDOVICO_WEAPON) or (keepTechX and TECHX_WEAPON) or (keepLung and LUNG_WEAPON) or TEARS_WEAPON
@@ -1786,21 +1971,38 @@ local function frontPointAt(wave, q)
         or math.max(1, math.min(n, math.floor(q * (n - 1) + 1.5)))
     local ray = rays[index]
     if not ray or ray.dead then return nil end
-    return ray.x, ray.y
+    return ray.x, ray.y, ray.wraps or 0, ray.wrapX or 0, ray.wrapY or 0
 end
 
--- The field's corners: { ax, ay, bx, by } per edge across it, older front
--- first; twice as many strips round a ring, so it stays round.
-local function fieldEdges(older, newer)
+local function fieldEdge(older, newer, q, maxPair2, drawing)
+    local ax, ay, aw, wrapX, wrapY = frontPointAt(older, q)
+    local bx, by, bw, bxWrap, byWrap = frontPointAt(newer, q)
+    if not ax or not bx or aw ~= bw then return false end
+    if drawing and (wrapX ~= bxWrap or wrapY ~= byWrap) then return false end
+    local dx, dy = ax - bx, ay - by
+    if dx * dx + dy * dy > maxPair2 then return false end
+    local edge = { ax, ay, bx, by, aw }
+    if drawing then edge[6], edge[7] = wrapX, wrapY end
+    return edge
+end
+
+-- Each edge goes from the older front to the newer one. Rendering also
+-- checks the signed wrap on both axes so equally numbered passes stay apart.
+local function fieldEdges(older, newer, drawing)
     local edges = {}
-    local strips = (older.closed or newer.closed) and M.data.zeroStrips * 2 or M.data.zeroStrips
-    for k = 0, strips do
-        local q = k / strips
-        local ax, ay = frontPointAt(older, q)
-        local bx, by = frontPointAt(newer, q)
-        edges[k + 1] = ax and bx and { ax, ay, bx, by } or false
+    if #older.rays <= 1 and #newer.rays <= 1 then
+        local edge = fieldEdge(older, newer, 0, 280 * 280, drawing)
+        if edge then edges[1] = edge end
+        return edges, 0
     end
-    return edges
+    local strips = (older.closed or newer.closed) and M.data.zeroStrips * 2 or M.data.zeroStrips
+    local maxPair = math.min(260, math.abs(older.r - newer.r) + 140)
+    local maxPair2 = maxPair * maxPair
+    local maxSpan = math.max(64, (math.max(older.r, newer.r) * (older.closed and 2 * math.pi or (older.half or 1) * 2) / strips) * 2.2 + 48)
+    for k = 0, strips do
+        edges[k + 1] = fieldEdge(older, newer, k / strips, maxPair2, drawing)
+    end
+    return edges, maxSpan * maxSpan
 end
 
 local function nearSegment(px, py, ax, ay, bx, by, reach)
@@ -1829,20 +2031,42 @@ local function inQuad(px, py, quad, reach)
     return false
 end
 
-local function inField(edges, px, py, reach)
+local zeroHit = {}
+
+function zeroHit.strips(edges, maxSpan2)
+    local strips = {}
     for k = 1, #edges - 1 do
         local e, f = edges[k], edges[k + 1]
-        if e and f and inQuad(px, py, { { e[1], e[2] }, { f[1], f[2] }, { f[3], f[4] }, { e[3], e[4] } }, reach) then
-            return true
+        if e and f and e[5] == f[5] then
+            local da = (f[1] - e[1]) ^ 2 + (f[2] - e[2]) ^ 2
+            local db = (f[3] - e[3]) ^ 2 + (f[4] - e[4]) ^ 2
+            if da <= maxSpan2 and db <= maxSpan2 then
+                strips[#strips + 1] = { { e[1], e[2] }, { f[1], f[2] }, { f[3], f[4] }, { e[3], e[4] },
+                    minX = math.min(e[1], f[1], f[3], e[3]), maxX = math.max(e[1], f[1], f[3], e[3]),
+                    minY = math.min(e[2], f[2], f[4], e[4]), maxY = math.max(e[2], f[2], f[4], e[4]) }
+            end
         end
+    end
+    return strips
+end
+
+function zeroHit.contains(strips, edge, px, py, reach)
+    if edge then return nearSegment(px, py, edge[1], edge[2], edge[3], edge[4], reach + M.data.lineWidth) end
+    for _, strip in ipairs(strips) do
+        if px + reach >= strip.minX and px - reach <= strip.maxX and py + reach >= strip.minY and py - reach <= strip.maxY
+            and inQuad(px, py, strip, reach) then return true end
     end
     return false
 end
 
--- Where a Tech X ring wave's centre is: it set off from (ox, oy) and goes its
--- way whole.
+-- Where a Tech X ring wave's centre is: follows its virtual centre ray across
+-- wraps, bounces and My Reflection turns.
 local function ringCentre(wave, ahead)
     local r = wave.r + (ahead or 0)
+    if wave.center then
+        if wave.center.dead and wave.center.stopS then r = math.min(r, wave.center.stopS) end
+        return pointAt(wave.center, r)
+    end
     return wave.ox + wave.ux * r, wave.oy + wave.uy * r
 end
 
@@ -1881,26 +2105,31 @@ local function zeroFields(frame)
             -- an EntityPtr gives back a plain Entity: its player's Damage needs ToPlayer
             local owner = wave.owner.Ref
             owner = owner and owner:ToPlayer() or nil
-            local key = owner and GetPtrHash(owner)
+            local key = owner and (tostring(GetPtrHash(owner)) .. (wave.closed and "C" or "F") .. (wave.borrowed and "E" or "S"))
             local before = key and last[key]
-            if before then
+            if before and before.born ~= wave.born and math.abs(before.r - wave.r) <= 240 then
                 wave.field = before
                 if frame >= (wave.zeroNext or 0) then
                     wave.zeroNext = frame + M.data.zeroGap
-                    local edges = fieldEdges(before, wave)
-                    local amount = (tonumber(owner.Damage) or 3.5) * M.data.zeroShare
-                    local flags = DamageFlag and DamageFlag.DAMAGE_LASER or 0
-                    for _, target in ipairs(roomTargets(frame)) do
-                        if target:Exists() and not target:IsDead()
-                            and inField(edges, target.Position.X, target.Position.Y, target.Size) then
-                            target:TakeDamage(amount, flags, EntityRef(owner), 0)
-                            evidence.zeroHits = evidence.zeroHits + 1
-                            evidence.zeroAmount = amount
+                    local targets = roomTargets(frame)
+                    if #targets > 0 then
+                        local edges, maxSpan2 = fieldEdges(before, wave)
+                        local edge = #edges == 1 and edges[1]
+                        local strips = not edge and zeroHit.strips(edges, maxSpan2)
+                        local amount = (tonumber(owner.Damage) or 3.5) * M.data.zeroShare
+                        local flags = DamageFlag and DamageFlag.DAMAGE_LASER or 0
+                        for _, target in ipairs(targets) do
+                            if target:Exists() and not target:IsDead()
+                                and zeroHit.contains(strips, edge, target.Position.X, target.Position.Y, target.Size) then
+                                target:TakeDamage(amount, flags, EntityRef(owner), 0)
+                                evidence.zeroHits = evidence.zeroHits + 1
+                                evidence.zeroAmount = amount
+                            end
                         end
                     end
                 end
             end
-            if key then last[key] = wave end
+            if key and (not before or before.born ~= wave.born) then last[key] = wave end
         end
     end
 end
@@ -1912,9 +2141,9 @@ end
 
 function M.onUpdate()
     lastUpdateRender = type(Isaac.GetFrameCount) == "function" and Isaac.GetFrameCount() or 0
+    local game = Game()
     local anyHolder = false
     if ID > 0 and saveLoaded() then
-        local game = Game()
         for i = 0, game:GetNumPlayers() - 1 do
             local player = Isaac.GetPlayer(i)
             if player then
@@ -1926,15 +2155,16 @@ function M.onUpdate()
         end
         sweep = false
     end
-    local frame = Game():GetFrameCount()
+    local frame = game:GetFrameCount()
+    if anyHolder or #waves > 0 then grid.updateRoom = game:GetRoom() end
     local timed = M.timeSections and os and os.clock
     local t0 = timed and os.clock()
     settlePending(frame)
     settleFalling(frame)
     if anyHolder then
         scan(frame)
-        scanRings(frame)
     end
+    if anyHolder or next(nativeLaser.pending) then scanLasers(frame) end
     local t1 = timed and os.clock()
     if #emitters > 0 then
         local kept = {}
@@ -1943,7 +2173,10 @@ function M.onUpdate()
         end
         emitters = kept
     end
-    if #waves == 0 then return end
+    if #waves == 0 then
+        grid.updateRoom = nil
+        return
+    end
     local t2 = timed and os.clock()
     local still = {}
     for _, wave in ipairs(waves) do
@@ -1952,6 +2185,7 @@ function M.onUpdate()
     waves = still
     local t3 = timed and os.clock()
     zeroFields(frame)
+    grid.updateRoom = nil
     if timed then
         local t4 = os.clock()
         local sec = evidence.sections
@@ -1968,7 +2202,9 @@ local drawPos, drawScale = Vector(0, 0), Vector(1, 1)
 -- the pen's KColor, `kcolors` maps tinted's Colors to KColors and `colors` holds
 -- tinted's Colors by brightness (one table:
 -- the module's main chunk is at Lua's 200-local limit)
-local ink = { stop = Vector(0, 0), line = nil, k = nil, kcolors = {}, colors = {} }
+local ink = { stop = Vector(0, 0), line = nil, k = nil, kcolors = {}, colors = {},
+    crestWrapX = {}, crestWrapY = {}, crestGain = {}, crestPositions = {}, boltOffsets = {}, ringVertices = {},
+    ringSelection = {} }
 local sx0, sy0, scale = 0, 0, 0.65
 local zapTick = 0
 local vxs, vys, wxs, wys, oks = {}, {}, {}, {}, {}
@@ -2022,6 +2258,43 @@ local function pixelSprite()
     return pixel or nil
 end
 
+-- Draw only the animated body along the front without spawning a laser.
+function ink.beamSprite()
+    if ink.beam == nil then
+        for _, look in ipairs({
+            { path = "gfx/effects/conch_wave_brimstone_wall.anm2", animation = "Wall", frames = 12, layer = 0 },
+            { path = "gfx/007.001_thick red laser.anm2", animation = "LargeRedLaser", frames = 4, layer = 1 },
+        }) do
+            local ok, sprite = pcall(function()
+                local s = Sprite()
+                s:Load(look.path, true)
+                if not s:IsLoaded() or type(s.RenderLayer) ~= "function" or type(s.SetFrame) ~= "function" then return nil end
+                s:Play(look.animation, true)
+                return s
+            end)
+            if ok and sprite then
+                ink.beam, ink.beamLook = sprite, look
+                break
+            end
+        end
+        ink.beam = ink.beam or false
+    end
+    return ink.beam or nil
+end
+
+function ink.drawBeamBody(sprite, ax, ay, bx, by, width)
+    local dx, dy = bx - ax, by - ay
+    local length = math.sqrt(dx * dx + dy * dy)
+    if length < 0.01 then return end
+    -- Both beam bodies use a 32 x 64 frame at 80% XScale. Their YPosition
+    -- minus its YPivot is 16, a quarter of its 64-pixel tile.
+    drawScale.X, drawScale.Y = width / 25.6, (length + 1) / 64
+    drawPos.X, drawPos.Y = ax - dx * 0.25, ay - dy * 0.25
+    sprite.Scale = drawScale
+    sprite.Rotation = math.deg(math.atan(dy, dx)) - 90
+    sprite:RenderLayer(ink.beamLook.layer, drawPos)
+end
+
 local function isReflectionPass()
     local room = Game():GetRoom()
     return RenderMode ~= nil and type(room.GetRenderMode) == "function"
@@ -2030,20 +2303,22 @@ end
 
 -- Colours by brightness step, made once: drawing makes no Color a segment.
 local LEVELS = 20
-local function tinted(rgb, alpha)
-    local level = math.floor(math.max(0, math.min(1, alpha)) * LEVELS + 0.5)
+local function tinted(rgb, alpha, fine)
+    local steps = fine and 100 or LEVELS
+    local level = math.floor(math.max(0, math.min(1, alpha)) * steps + 0.5)
     if level <= 0 then return nil end
     local row = ink.colors[rgb]
     if not row then
         row = {}
         ink.colors[rgb] = row
     end
-    local color = row[level]
+    local slot = fine and -level or level
+    local color = row[slot]
     if not color then
-        color = Color(rgb[1], rgb[2], rgb[3], level / LEVELS, 0, 0, 0)
-        row[level] = color
+        color = Color(rgb[1], rgb[2], rgb[3], level / steps, 0, 0, 0)
+        row[slot] = color
         if KColor ~= nil then
-            local ok, k = pcall(KColor, rgb[1], rgb[2], rgb[3], level / LEVELS)
+            local ok, k = pcall(KColor, rgb[1], rgb[2], rgb[3], level / steps)
             if ok then ink.kcolors[color] = k end
         end
     end
@@ -2096,10 +2371,21 @@ local function bolt(sprite, ax, ay, bx, by, seed, amp, steps, color, width)
     if length < 1 then return end
     local nx, ny = -dy / length, dx / length
     local px, py = ax, ay
+    local offsets = ink.boltOffsets
+    if not offsets then offsets = {}; ink.boltOffsets = offsets end
     pen(sprite, color)
     for i = 1, steps do
         local f = i / steps
-        local off = i < steps and amp * jitter(seed + i, zapTick) or 0
+        local off = 0
+        if i < steps then
+            local key = seed + i
+            local unit = offsets[key]
+            if not unit then
+                unit = jitter(key, zapTick)
+                offsets[key] = unit
+            end
+            off = amp * unit
+        end
         local qx, qy = ax + dx * f + nx * off, ay + dy * f + ny * off
         line(sprite, px, py, qx, qy, width)
         px, py = qx, qy
@@ -2110,7 +2396,7 @@ end
 -- 2 the body, 3 the bright core. Trailing crests have no core, in their own shade.
 local function passStyle(st, pass, k)
     if pass == 1 then return st.outline, 2, st.outlineAlpha end
-    if pass == 3 then return st.core, 0, st.bodyAlpha end
+    if pass == 3 then return st.core, 0, st.coreAlpha or st.bodyAlpha end
     return k > 0 and st.rippleBody or st.body, 0, st.bodyAlpha
 end
 
@@ -2150,13 +2436,14 @@ end
 -- breaking where a ray has stopped or two rays have parted (a gap of more
 -- than maxGap); stA/stB hold them, the count is returned.
 local stA, stB = {}, {}
-local function buildStretches(n, closed, maxGap, minLength)
+local function buildStretches(n, closed, maxGap, minLength, wrapping)
     local count, from = 0, nil
     local min2 = minLength * minLength
     local edges = closed and n or n - 1
     for e = 1, edges do
         local i, j = e, e % n + 1
         local linked = oks[i] and oks[j]
+            and (not wrapping or (ink.crestWrapX[i] == ink.crestWrapX[j] and ink.crestWrapY[i] == ink.crestWrapY[j]))
         if linked then
             local gx, gy = wxs[j] - wxs[i], wys[j] - wys[i]
             linked = gx * gx + gy * gy <= maxGap
@@ -2180,15 +2467,43 @@ local function buildStretches(n, closed, maxGap, minLength)
     return count
 end
 
-local function drawFront(sprite, wave, st, k, layers, phase, lead)
-    local s = math.min(wave.r + (lead or 0) * wave.speed, wave.travel) - k * st.rippleGap
+-- A crest uses its own distance along the path; render interpolation may
+-- cross the boundary before the next update records that wrap.
+function ink.wrapCrest(x, y, segment, box)
+    local width, height = box.x1 - box.x0, box.y1 - box.y0
+    local dx, dy = math.floor((x - box.x0) / width), math.floor((y - box.y0) / height)
+    return x - dx * width, y - dy * height, (segment.wrapX or 0) + dx, (segment.wrapY or 0) + dy
+end
+
+local function drawFront(sprite, wave, st, k, layers, phase, lead, crestCells, id, simple)
+    local head = wave.r + (lead or 0) * wave.speed
+    local s = math.min(head, wave.travel) - k * st.rippleGap
+    local beam, beamWidth
+    if st.beamWall and scale > 0 then
+        beam = ink.beamSprite()
+        if beam then
+            if k > 0 then return end
+            local start = math.max(wave.returning and wave.turnAt or 0, head - M.data.brimstoneBand)
+            local stop = math.min(head, wave.spentAt or wave.travel)
+            if start >= stop then return end
+            s, beamWidth = (start + stop) / 2, (stop - start) * scale
+        end
+    end
     if s <= 0 or s > wave.travel or (wave.spent and s > wave.spentAt) then return end
     local x01 = s / wave.travel
     local bright = math.min(1, (1 - x01) / math.max(0.01, 1 - st.solid)) * st.rippleFade ^ k
         * math.min(1, s / BIRTH_FADE)
     if st.flicker > 0 then bright = bright * (1 - st.flicker * 0.5 + st.flicker * 0.5 * jitter(k + 3, zapTick)) end
     if bright <= 0.01 then return end
+    if beam then
+        ink.beamWhite = ink.beamWhite or { 1, 1, 1 }
+        local color = tinted(ink.beamWhite, bright)
+        if not color then return end
+        beam.Color = color
+        beam:SetFrame(ink.beamLook.animation, zapTick % ink.beamLook.frames)
+    end
     local rays, n = wave.rays, #wave.rays
+    local wrapBox = wave.wrap and wave.box
     local grow = (1 + st.spread * x01) * (1 + st.breathe * math.sin(phase * 1.7 + k))
         * (1 + st.pulse * math.sin(Isaac.GetFrameCount() * st.pulseSpeed + k))
     local bodyW = math.max(1, round(st.bodyWidth * grow * (k > 0 and 0.6 or 1)))
@@ -2197,10 +2512,16 @@ local function drawFront(sprite, wave, st, k, layers, phase, lead)
         -- a line wave (Tractor Beam): a short crest across its one ray
         local ray = rays[1]
         if ray.dead and s > ray.stopS then return end
-        local x, y = pointAt(ray, s)
+        local x, y, segment = pointAt(ray, s)
+        if wrapBox then x, y = ink.wrapCrest(x, y, segment, wrapBox) end
         local half = (8 + 6 * (1 - x01)) * scale
         local px, py = sx0 + x * scale, sy0 + y * scale
-        for pass = layers, 3 do
+        if beam then
+            ink.drawBeamBody(beam, px - ray.dy * half, py + ray.dx * half,
+                px + ray.dy * half, py - ray.dx * half, beamWidth)
+            return
+        end
+        for pass = simple and 2 or layers, simple and 2 or 3 do
             if not (k > 0 and pass == 3) then
                 local tint, pad, alpha = passStyle(st, pass, k)
                 local color = tinted(tint, alpha * bright)
@@ -2216,21 +2537,32 @@ local function drawFront(sprite, wave, st, k, layers, phase, lead)
     end
     local closed = wave.closed
     local cycles = (closed and 4 or 1) * st.wobbleCycles * 2 * math.pi
-    local swell = k == 0 and st.wobble * (1 - x01) / math.max(scale, 0.01) or 0
+    local screenScale = math.max(scale, 0.01)
+    local swell = k == 0 and st.wobble * (1 - x01) / screenScale or 0
+    local zap = st.zap / screenScale
+    local projected = k == 0 and ink.crestPositions[id]
+    if projected and (projected.pass ~= ink.crestPass or projected.distance ~= s) then projected = nil end
     for i = 1, n do
         local ray = rays[i]
         if ray.dead and s > ray.stopS then
             oks[i] = false
         else
-            local x, y = pointAt(ray, s)
-            local w = swell * math.sin(phase + cycles * i / n)
-            if st.zap > 0 then w = w + st.zap / math.max(scale, 0.01) * jitter(i + k * 31, zapTick) end
+            local x, y, segment
+            if projected then
+                x, y = projected.x[i], projected.y[i]
+                ink.crestWrapX[i], ink.crestWrapY[i] = projected.wrapX[i], projected.wrapY[i]
+            else
+                x, y, segment = pointAt(ray, s)
+                if wrapBox then x, y, ink.crestWrapX[i], ink.crestWrapY[i] = ink.wrapCrest(x, y, segment, wrapBox) end
+            end
+            local w = swell ~= 0 and swell * math.sin(phase + cycles * i / n) or 0
+            if zap > 0 then w = w + zap * jitter(i + k * 31, zapTick) end
             wxs[i], wys[i] = x, y
             vxs[i], vys[i] = sx0 + (x + ray.dx * w) * scale, sy0 + (y + ray.dy * w) * scale
             oks[i] = true
         end
     end
-    local maxGap = s * wave.spacing * 3 + 14
+    local maxGap = (wave.ringRadius or s) * wave.spacing * 3 + 14
     maxGap = maxGap * maxGap
     local smooth = n <= smoothRays
     local length, fewest = frontLength(wave, s)
@@ -2239,13 +2571,36 @@ local function drawFront(sprite, wave, st, k, layers, phase, lead)
     -- (0.85: a chord is a little shorter than its arc, and the crest swells)
     local most = length / edges * math.max(1, math.floor(edges / fewest)) * 0.85
     local minLength = math.max(2, math.min(stretchFor((wave.ringRadius or s) * scale) * crowd, most))
-    local count = buildStretches(n, closed, maxGap, minLength)
-    for pass = (bodyOnly and 2 or (k > 0 and math.max(layers, trailLayer) or layers)), (bodyOnly and 2 or 3) do
+    local count = buildStretches(n, closed, maxGap, minLength, wrapBox)
+    local dimWrapped = crestCells and wrapBox and wave.zero and not beam
+    if dimWrapped then
+        for q = 1, count do
+            local a, b = stA[q], stB[q]
+            local gain = 1
+            if ink.crestWrapX[a] ~= 0 or ink.crestWrapY[a] ~= 0 then
+                local density, rank = ink.overlapAt(crestCells, id, wxs[a], wys[a], wxs[b], wys[b])
+                if density > 2 and rank > 2 then gain = math.max(0.065, 0.6 / (density - 2)) end
+            end
+            ink.crestGain[q] = gain
+        end
+    end
+    if beam then
+        for q = 1, count do
+            local a, b = stA[q], stB[q]
+            local t = (rays[a].t + rays[b].t) / 2
+            local width = beamWidth * (0.6 + 0.4 * (1 - t * t))
+            ink.drawBeamBody(beam, vxs[a], vys[a], vxs[b], vys[b], width)
+        end
+    end
+    local firstPass = beam and 4 or ((bodyOnly or simple) and 2 or (k > 0 and math.max(layers, trailLayer) or layers))
+    local lastPass = (bodyOnly or simple) and 2 or 3
+    for pass = firstPass, lastPass do
         if not (k > 0 and pass == 3) then
             local tint, pad, alpha = passStyle(st, pass, k)
             local color = tinted(tint, alpha * bright)
             if color then
                 pen(sprite, color)
+                local active = color
                 for q = 1, count do
                     local a, b = stA[q], stB[q]
                     local tm = (rays[a].t + rays[b].t) / 2
@@ -2254,10 +2609,20 @@ local function drawFront(sprite, wave, st, k, layers, phase, lead)
                         or math.max(1, round(bodyW * body)) + pad
                     local h = q > 1 and stB[q - 1] == a and stA[q - 1] or nil
                     local l = q < count and stA[q + 1] == b and stB[q + 1] or nil
-                    stretch(sprite, h, a, b, l, w, smooth)
+                    local shade = color
+                    if dimWrapped and ink.crestGain[q] < 1 then
+                        shade = tinted(tint, alpha * bright * ink.crestGain[q], true)
+                    end
+                    if shade then
+                        if shade ~= active then
+                            pen(sprite, shade)
+                            active = shade
+                        end
+                        stretch(sprite, h, a, b, l, w, smooth)
+                    end
                 end
                 -- Brimstone's swirl: dark streaks slanting across the band, running along it
-                if pass == 2 and k == 0 and st.swirl > 0 then
+                if pass == 2 and k == 0 and not simple and st.swirl > 0 then
                     local streak = tinted(st.swirlColor, st.bodyAlpha * bright)
                     local shift = math.floor(Isaac.GetFrameCount() * st.swirlSpeed)
                     pen(sprite, streak or color)
@@ -2281,7 +2646,7 @@ local function drawFront(sprite, wave, st, k, layers, phase, lead)
         end
     end
     -- forks of lightning thrown off the leading crest, forward or back
-    if k == 0 and st.forks > 0 and forkBudget > 0 then
+    if k == 0 and not simple and st.forks > 0 and forkBudget > 0 then
         local core, edge = tinted(st.core, bright), tinted(st.outline, st.outlineAlpha * bright)
         for i = 1, n do
             if forkBudget > 0 and oks[i] and jitter(i * 3.7, zapTick) > 1 - 2 * st.forks then
@@ -2300,71 +2665,245 @@ local function drawFront(sprite, wave, st, k, layers, phase, lead)
     end
 end
 
--- Technology Zero's field: crackling bolts from one front to the other and
--- currents running across between them, over a faint glow, all jittering.
+-- Technology Zero's drawn bands and disks share a room-space overlap map.
+-- Count each field once per cell so a single field keeps its usual appearance.
+local zeroInk = {
+    cell = 64,
+    strokes = {},
+    band = { fill = 10, amp = 4, steps = 4, edge = 3, core = 1 },
+    link = { amp = 6, steps = 6, edge = 4, core = 2 },
+    disk = { amp = 5, steps = 7, edge = 3, core = 1 },
+    diskFill = { fill = 8 },
+}
 
--- A Tech X ring's own field: a faint fill across the ring and bolts arcing
--- through it, turning a little every other frame.
-local function drawDisk(sprite, wave, st, lead)
-    local cx, cy = ringCentre(wave, (lead or 0) * wave.speed)
-    local px, py, radius = sx0 + cx * scale, sy0 + cy * scale, wave.ringRadius * scale
-    if radius < 2 then return end
-    local flick = stepped(0.75 + 0.25 * jitter(wave.born, zapTick))
-    local core, edge = tinted(st.arc, 0.85 * flick), tinted(st.arcOutline, 0.5 * flick)
-    local fill = tinted(st.arc, 0.1)
-    if fill then
-        pen(sprite, fill)
-        local rows = math.max(1, math.floor(radius / 8))
-        for k = -rows, rows do
-            local y = k * radius / (rows + 1)
-            local half = math.sqrt(math.max(0, radius * radius - y * y))
-            line(sprite, px - half, py + y, px + half, py + y, 8)
+function ink.markCoverage(cells, id, ax, ay, bx, by, length)
+    local dx, dy = bx - ax, by - ay
+    local size = zeroInk.cell
+    local pieces = math.max(1, math.ceil(length / (size / 2)))
+    for j = 0, pieces do
+        local x = math.floor((ax + dx * j / pieces) / size)
+        local y = math.floor((ay + dy * j / pieces) / size)
+        local row = cells[y]
+        if not row then row = {}; cells[y] = row end
+        local cell = row[x]
+        if not cell then
+            row[x] = { count = 1, newest = id, last = id }
+        elseif cell.last ~= id then
+            cell.count, cell.last = cell.count + 1, id
+            if cell.count == 2 then cell.second = id end
+            if cell.count == 3 then cell.third = id end
         end
+    end
+end
+
+function zeroInk.add(scene, id, ax, ay, bx, by, form, seed, primary, steps)
+    local length = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+    if length < 0.01 then return end
+    scene.count = scene.count + 1
+    local stroke = zeroInk.strokes[scene.count] or {}
+    zeroInk.strokes[scene.count] = stroke
+    stroke.ax, stroke.ay, stroke.bx, stroke.by = ax, ay, bx, by
+    stroke.length, stroke.form, stroke.seed = length, form, seed
+    stroke.primary, stroke.steps = primary, steps or form.steps
+    ink.markCoverage(scene.cells, id, ax, ay, bx, by, length)
+end
+
+-- Once a ring has wrapped, some visible arcs can have no adjacent electric
+-- band. Count those arcs directly so they do not cover the recent currents.
+function ink.wrappedCrestCoverage(lead)
+    local cells
+    ink.crestPass = (ink.crestPass or 0) + 1
+    for i = #waves, 1, -1 do
+        local wave = waves[i]
+        local rays, box = wave.rays, wave.wrap and wave.box
+        if wave.zero and box and #rays > 1 then
+            local distance = math.min(wave.r + lead * wave.speed, wave.spentAt or wave.travel)
+            local projected = ink.crestPositions[i] or { x = {}, y = {}, wrapX = {}, wrapY = {} }
+            ink.crestPositions[i] = projected
+            projected.pass, projected.distance = ink.crestPass, distance
+            local ax, ay, wrapX, wrapY
+            for j = 1, #rays + (wave.closed and 1 or 0) do
+                local index = (j - 1) % #rays + 1
+                local ray = rays[index]
+                if not ray.dead or distance <= ray.stopS then
+                    local x, y, segment = pointAt(ray, distance)
+                    local bx, by, nextX, nextY = ink.wrapCrest(x, y, segment, box)
+                    projected.x[index], projected.y[index] = bx, by
+                    projected.wrapX[index], projected.wrapY[index] = nextX, nextY
+                    if ax and wrapX == nextX and wrapY == nextY and (wrapX ~= 0 or wrapY ~= 0) then
+                        cells = cells or {}
+                        local length = math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2)
+                        ink.markCoverage(cells, i, ax, ay, bx, by, length)
+                    end
+                    ax, ay, wrapX, wrapY = bx, by, nextX, nextY
+                else
+                    ax = nil
+                end
+            end
+        end
+    end
+    return cells
+end
+
+-- A Tech X ring's own field uses the same local visibility rules as the bands.
+function zeroInk.addDisk(scene, id, wave, lead)
+    local cx, cy = ringCentre(wave, (lead or 0) * wave.speed)
+    local radius = wave.ringRadius
+    if radius * scale < 2 then return end
+    local rows = math.max(1, math.floor(radius * scale / 8))
+    for k = -rows, rows do
+        local y = k * radius / (rows + 1)
+        local half = math.sqrt(math.max(0, radius * radius - y * y))
+        zeroInk.add(scene, id, cx - half, cy + y, cx + half, cy + y, zeroInk.diskFill)
     end
     local turn = zapTick * 0.37 + wave.born
     for k = 0, 3 do
         local a = turn + k * math.pi / 4
         local dx, dy = math.cos(a) * radius, math.sin(a) * radius
-        if edge then bolt(sprite, px - dx, py - dy, px + dx, py + dy, wave.born + k * 11, 5, 7, edge, 3) end
-        if core then bolt(sprite, px - dx, py - dy, px + dx, py + dy, wave.born + k * 11, 5, 7, core, 1) end
+        zeroInk.add(scene, id, cx - dx, cy - dy, cx + dx, cy + dy, zeroInk.disk, wave.born + k * 11, k == 0)
     end
 end
 
-local function drawField(sprite, wave, st, lead)
-    local older = wave.field
-    if not older then return end
-    if older == "disk" then return drawDisk(sprite, wave, st, lead) end
-    local edges = fieldEdges(older, wave)
-    local flick = stepped(0.75 + 0.25 * jitter(wave.born, zapTick))
-    local core, edge = tinted(st.arc, 0.85 * flick), tinted(st.arcOutline, 0.5 * flick)
-    local fill = tinted(st.arc, 0.1)
-    local screen = {}
-    for k, e in ipairs(edges) do
-        screen[k] = e and { round(sx0 + e[1] * scale), round(sy0 + e[2] * scale), round(sx0 + e[3] * scale),
-            round(sy0 + e[4] * scale) } or false
+function zeroInk.addBand(scene, id, wave)
+    local edges, maxSpan2 = fieldEdges(wave.field, wave, true)
+    if #edges == 1 then
+        local e = edges[1]
+        local length = math.sqrt((e[1] - e[3]) ^ 2 + (e[2] - e[4]) ^ 2)
+        local steps = math.max(2, math.min(6, math.floor(length * scale / 16)))
+        zeroInk.add(scene, id, e[3], e[4], e[1], e[2], zeroInk.link, 7, true, steps)
+        return
     end
-    -- a flat tint over the field, and currents running across it
-    for _, t in ipairs({ 0.25, 0.5, 0.75 }) do
-        for k = 1, #screen - 1 do
-            local e, f = screen[k], screen[k + 1]
-            if e and f then
-                local ax, ay = e[3] + (e[1] - e[3]) * t, e[4] + (e[2] - e[4]) * t
-                local bx, by = f[3] + (f[1] - f[3]) * t, f[4] + (f[2] - f[4]) * t
-                if fill then
-                    pen(sprite, fill)
-                    line(sprite, ax, ay, bx, by, 10)
+    for k = 1, #edges - 1 do
+        local e, f = edges[k], edges[k + 1]
+        if e and f and e[5] == f[5] and e[6] == f[6] and e[7] == f[7] then
+            local da = (f[1] - e[1]) ^ 2 + (f[2] - e[2]) ^ 2
+            local db = (f[3] - e[3]) ^ 2 + (f[4] - e[4]) ^ 2
+            if da <= maxSpan2 and db <= maxSpan2 then
+                for t = 0.25, 0.75, 0.25 do
+                    local ax, ay = e[3] + (e[1] - e[3]) * t, e[4] + (e[2] - e[4]) * t
+                    local bx, by = f[3] + (f[1] - f[3]) * t, f[4] + (f[2] - f[4]) * t
+                    zeroInk.add(scene, id, ax, ay, bx, by, zeroInk.band, k * 13 + t * 100, t == 0.5)
                 end
-                if edge then bolt(sprite, ax, ay, bx, by, k * 13 + t * 100, 4, 4, edge, 3) end
-                if core then bolt(sprite, ax, ay, bx, by, k * 13 + t * 100, 4, 4, core, 1) end
             end
         end
     end
-    -- bolts from front to front
-    for k = 1, #screen, 2 do
-        local e = screen[k]
-        if e then
-            if edge then bolt(sprite, e[3], e[4], e[1], e[2], k * 7, 6, 6, edge, 4) end
-            if core then bolt(sprite, e[3], e[4], e[1], e[2], k * 7, 6, 6, core, 2) end
+    for k = 1, #edges, 2 do
+        local e = edges[k]
+        if e then zeroInk.add(scene, id, e[3], e[4], e[1], e[2], zeroInk.link, k * 7, false) end
+    end
+end
+
+function ink.overlapAt(cells, id, ax, ay, bx, by)
+    local size = zeroInk.cell
+    local density, rank = 0, 1
+    for t = 0.25, 0.75, 0.25 do
+        local y = math.floor((ay + (by - ay) * t) / size)
+        local row = cells[y]
+        local x = math.floor((ax + (bx - ax) * t) / size)
+        local cell = row and row[x]
+        if cell then
+            local here = cell.newest == id and 1 or (cell.second == id and 2 or (cell.third == id and 3 or 4))
+            if cell.count > density then
+                density, rank = cell.count, here
+            elseif cell.count == density then
+                rank = math.max(rank, here)
+            end
+        end
+    end
+    return density, rank
+end
+
+function zeroInk.paint(sprite, stroke, cells, id, st, flick, busy)
+    -- Leave room for lightning jitter and the fill's thickness. A stroke
+    -- entering the view still uses its whole path and keeps its overlap.
+    if ink.viewLeft and ((stroke.ax < ink.viewLeft and stroke.bx < ink.viewLeft)
+        or (stroke.ax > ink.viewRight and stroke.bx > ink.viewRight)
+        or (stroke.ay < ink.viewTop and stroke.by < ink.viewTop)
+        or (stroke.ay > ink.viewBottom and stroke.by > ink.viewBottom)) then return end
+    local density, rank = ink.overlapAt(cells, id, stroke.ax, stroke.ay, stroke.bx, stroke.by)
+    local traceOnly = busy and density >= 6 and rank > 3
+    if traceOnly and not stroke.primary then return end
+    local form = stroke.form
+    local fillAlpha, coreGain, edgeGain = 0.1, 1, 1
+    local steps = stroke.steps
+    if density > 2 then
+        local excess = density - 2
+        fillAlpha = rank <= 2 and math.max(0, 0.1 - 0.035 * excess) or 0
+        if stroke.primary then
+            coreGain = rank == 1 and 1 or (rank == 2 and 0.8 or math.max(0.015, 0.4 / excess))
+            edgeGain = rank <= 2 and 0.55 or 0
+            if rank > 2 then steps = 2 end
+        else
+            coreGain = rank <= 2 and (form == zeroInk.link and 0.28 / excess or 0.25 / excess) or 0
+            edgeGain = 0
+        end
+    end
+    if form == zeroInk.band and stroke.length > 95 then
+        fillAlpha = fillAlpha * math.max(0, (170 - stroke.length) / 75)
+    end
+    local fill = form.fill and tinted(st.arc, fillAlpha)
+    local edge = form.edge and tinted(st.arcOutline, 0.5 * flick * edgeGain)
+    local core = form.core and tinted(st.arc, 0.85 * flick * coreGain, density > 2)
+    if not fill and not edge and not core then return end
+    local ax, ay = sx0 + stroke.ax * scale, sy0 + stroke.ay * scale
+    local bx, by = sx0 + stroke.bx * scale, sy0 + stroke.by * scale
+    if fill then
+        pen(sprite, fill)
+        line(sprite, ax, ay, bx, by, form.fill)
+    end
+    if edge then bolt(sprite, ax, ay, bx, by, stroke.seed, form.amp, steps, edge, form.edge) end
+    if core then
+        if traceOnly then
+            pen(sprite, core)
+            line(sprite, ax, ay, bx, by, 1)
+        else
+            bolt(sprite, ax, ay, bx, by, stroke.seed, form.amp, steps, core, form.core)
+        end
+    end
+end
+
+function zeroInk.render(sprite, lead, frame, busy)
+    local scene = zeroInk.scene
+    -- Fields between two wave fronts use update positions. Only Tech X disks
+    -- interpolate and rotate, so their layout also depends on the render phase.
+    if zeroInk.waves ~= waves or zeroInk.frame ~= frame or zeroInk.scale ~= scale
+        or (scene and scene.disks and (scene.lead ~= lead or scene.zapTick ~= zapTick)) then
+        scene = nil
+        for i = #waves, 1, -1 do
+            local wave = waves[i]
+            if wave.field then
+                scene = scene or { count = 0, cells = {}, first = {}, last = {}, lead = lead, zapTick = zapTick }
+                scene.first[i] = scene.count + 1
+                if wave.field == "disk" then
+                    scene.disks = true
+                    zeroInk.addDisk(scene, i, wave, lead)
+                else
+                    zeroInk.addBand(scene, i, wave)
+                end
+                scene.last[i] = scene.count
+            end
+        end
+        zeroInk.scene, zeroInk.waves, zeroInk.frame, zeroInk.scale = scene, waves, frame, scale
+    end
+    if not scene then return end
+    ink.viewLeft = nil
+    local inTransition = RoomTransition and type(RoomTransition.GetTransitionMode) == "function"
+        and RoomTransition.GetTransitionMode() ~= 0
+    if not inTransition and scale > 0
+        and type(Isaac.GetScreenWidth) == "function" and type(Isaac.GetScreenHeight) == "function" then
+        local width, height = Isaac.GetScreenWidth(), Isaac.GetScreenHeight()
+        if type(width) == "number" and type(height) == "number" and width > 0 and height > 0 then
+            ink.viewLeft, ink.viewRight = (-24 - sx0) / scale, (width + 24 - sx0) / scale
+            ink.viewTop, ink.viewBottom = (-24 - sy0) / scale, (height + 24 - sy0) / scale
+        end
+    end
+    for i, wave in ipairs(waves) do
+        if scene.first[i] then
+            local st = styleOf(wave.renderStyle)
+            local flick = stepped(0.75 + 0.25 * jitter(wave.born, zapTick))
+            for j = scene.first[i], scene.last[i] do
+                zeroInk.paint(sprite, zeroInk.strokes[j], scene.cells, i, st, flick, busy)
+            end
         end
     end
 end
@@ -2399,16 +2938,43 @@ end
 -- pixels each, 6 to 12), only the newest RING_DRAWN are drawn, and with more
 -- than RING_RIMMED at once they leave out their dark rim.
 local RING_DRAWN, RING_RIMMED = 12, 6
-local function drawRings(sprite, frame)
-    local kept = {}
-    for _, ring in ipairs(rings) do
-        if frame - ring.born <= styleOf(ring.style).ringFrames then kept[#kept + 1] = ring end
+local function drawRings(sprite, frame, busy)
+    local kept = 0
+    for offset = 0, rings.count - 1 do
+        local slot = (rings.first + offset - 1) % 24 + 1
+        local ring = rings[slot]
+        if frame - ring.born <= styleOf(ring.style).ringFrames then
+            local save = (rings.first + kept - 1) % 24 + 1
+            if save ~= slot then rings[slot], rings[save] = rings[save], ring end
+            kept = kept + 1
+        end
     end
-    rings = kept
-    local first = math.max(1, #kept - RING_DRAWN + 1)
-    local rimmed = #kept - first + 1 <= RING_RIMMED
-    for index = first, #kept do
-        local ring = kept[index]
+    rings.count = kept
+    local selected = ink.ringSelection
+    local count = math.min(kept, RING_DRAWN)
+    if busy then
+        count = 0
+        local limit = #waves >= 48 and 5 or 8
+        for offset = kept - 1, 0, -1 do
+            local ring = rings[(rings.first + offset - 1) % 24 + 1]
+            local separate = true
+            for i = 1, count do
+                local dx, dy = ring.x - selected[i].x, ring.y - selected[i].y
+                if dx * dx + dy * dy < 24 * 24 then
+                    separate = false
+                    break
+                end
+            end
+            if separate then
+                count = count + 1
+                selected[count] = ring
+                if count >= limit then break end
+            end
+        end
+    end
+    local rimmed = kept <= RING_RIMMED
+    for i = count, 1, -1 do
+        local ring = busy and selected[i] or rings[(rings.first + kept - i - 1) % 24 + 1]
         local st = styleOf(ring.style)
         local age = frame - ring.born
         do
@@ -2417,15 +2983,23 @@ local function drawRings(sprite, frame)
             local px, py = round(sx0 + ring.x * scale), round(sy0 + ring.y * scale)
             local radius = round(st.ringRadius * ring.size * (0.3 + 0.7 * f))
             local sides = math.max(6, math.min(12, math.floor(2 * math.pi * radius / 5)))
+            local vertices = ink.ringVertices[sides]
+            if not vertices then
+                vertices = {}
+                for step = 1, sides do
+                    local angle = step / sides * 2 * math.pi
+                    vertices[step] = { math.cos(angle), math.sin(angle) }
+                end
+                ink.ringVertices[sides] = vertices
+            end
             -- a burst ring like a tear's splash: dark rim, body, then gone
             for pass = rimmed and 1 or 2, 2 do
                 local color = pass == 1 and tinted(st.outline, st.outlineAlpha * alpha) or tinted(st.body, st.bodyAlpha * alpha)
                 if color then
                     pen(sprite, color)
                     local ax, ay = px + radius, py
-                    for step = 1, sides do
-                        local a = step / sides * 2 * math.pi
-                        local bx, by = round(px + math.cos(a) * radius), round(py + math.sin(a) * radius)
+                    for _, v in ipairs(vertices) do
+                        local bx, by = round(px + v[1] * radius), round(py + v[2] * radius)
                         line(sprite, ax, ay, bx, by, pass == 1 and 4 or 2)
                         ax, ay = bx, by
                     end
@@ -2436,7 +3010,8 @@ local function drawRings(sprite, frame)
 end
 
 function M.onRender()
-    if (#waves == 0 and #sparks == 0 and #rings == 0) or isReflectionPass() then return end
+    if #waves == 0 then zeroInk.scene, zeroInk.waves = nil, nil end
+    if (#waves == 0 and #sparks == 0 and rings.count == 0) or isReflectionPass() then return end
     local sprite = pixelSprite()
     if not sprite then return end
     local a = Isaac.WorldToScreen(Vector(0, 0))
@@ -2459,8 +3034,6 @@ function M.onRender()
             ConchBlessing.printError("Wave: Isaac.DrawLine failed, drawing with the line sprite: " .. tostring(err))
         end
     end
-    drawRings(sprite, frame)
-    drawSparks(sprite, frame)
     -- how many stretches the room's leading crests take, roughly: a front's
     -- length on screen over its stretch, never more than its rays
     local stretches = 0
@@ -2476,6 +3049,9 @@ function M.onRender()
     end
     local phase = Isaac.GetFrameCount()
     zapTick = math.floor(phase / 2)
+    if ink.boltTick ~= zapTick then
+        ink.boltTick, ink.boltOffsets = zapTick, nil
+    end
     -- half a step further on the drawing between two updates (none while paused)
     local lead = math.max(0, math.min(1, (phase - lastUpdateRender) / 2))
     local game = Game()
@@ -2487,6 +3063,9 @@ function M.onRender()
     local budget = ink.line and M.lineBudget or M.drawBudget
     -- three layers on the leading crest, two on each of up to three trailing ones
     local full = stretches * (3 + 2 * 3)
+    local busy = #waves >= 24 and full > budget
+    drawRings(sprite, frame, busy)
+    drawSparks(sprite, frame)
     crowd, trailLayer, bodyOnly = 1, 1, false
     local keepRipples, layers = true, 1
     if full > budget then
@@ -2499,18 +3078,27 @@ function M.onRender()
     smoothRays = full * SMOOTH_PIECES <= budget and math.huge or 0
     forkBudget = M.forkBudget
     evidence.stretches = stretches
-    for _, wave in ipairs(waves) do
-        local st = styleOf(wave.style)
-        local ripples = keepRipples and st.ripples or 0
-        for k = ripples, 1, -1 do drawFront(sprite, wave, st, k, layers, phase * st.wobbleSpeed, lead) end
-        drawFront(sprite, wave, st, 0, layers, phase * st.wobbleSpeed, lead)
-        drawField(sprite, wave, st, lead)
+    zeroInk.render(sprite, lead, frame, busy)
+    local crestCells = ink.wrappedCrestCoverage(lead)
+    for i = #waves, 1, -1 do
+        local wave = waves[i]
+        local st = styleOf(wave.renderStyle)
+        local simple = busy and i <= #waves - 10
+        local ripples = keepRipples and not simple and st.ripples or 0
+        for k = ripples, 1, -1 do
+            drawFront(sprite, wave, st, k, layers, phase * st.wobbleSpeed, lead, crestCells, i)
+        end
+        drawFront(sprite, wave, st, 0, layers, phase * st.wobbleSpeed, lead, crestCells, i, simple)
         evidence.drawn = evidence.drawn + 1
     end
 end
 
 -- ------------------------------------------------------------------ lifecycle
 local function reset()
+    grid.updateRoom = nil
+    zeroInk.scene, zeroInk.waves = nil, nil
+    for _, entry in pairs(nativeLaser.pending) do nativeLaser.restore(entry) end
+    nativeLaser.pending = {}
     for _, wave in ipairs(waves) do
         local tear = carrierOf(wave)
         if tear and not wave.borrowed then tear:Remove() end
@@ -2523,7 +3111,7 @@ local function reset()
     end
     waves, emitters, targets, targetsFrame, striking = {}, {}, {}, -1, false
     lastSound, lastEmitSound = -100, -100
-    pending, falling, sparks, rings = {}, {}, {}, {}
+    pending, falling, sparks, rings = {}, {}, {}, { first = 1, count = 0 }
     grid.ready = false
 end
 
@@ -2536,15 +3124,27 @@ function M.onGameExit() reset() end
 function M.onModUnload() reset() end
 
 -- Late, after other mods have written on the tear (it still carries all of it).
-if ModCallbacks and ModCallbacks.MC_POST_FIRE_TEAR and ConchBlessing.AddPriorityCallback then
-    local late = (CallbackPriority and CallbackPriority.LATE) or 100
-    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_FIRE_TEAR, late, M.onFireTear)
+if ModCallbacks and ModCallbacks.MC_POST_FIRE_TEAR then
+    if ConchBlessing.AddPriorityCallback then
+        local late = (CallbackPriority and CallbackPriority.LATE) or 100
+        ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_FIRE_TEAR, late, M.onFireTear)
+    else
+        ConchBlessing:AddCallback(ModCallbacks.MC_POST_FIRE_TEAR, M.onFireTear)
+    end
 end
 if ModCallbacks and ModCallbacks.MC_POST_TEAR_INIT then
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_TEAR_INIT, M.onTearInit)
 end
 if ModCallbacks and ModCallbacks.MC_POST_LASER_INIT then
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_LASER_INIT, M.onLaserInit)
+end
+if ModCallbacks and ModCallbacks.MC_ENTITY_TAKE_DMG then
+    if ConchBlessing.AddPriorityCallback then
+        local early = (CallbackPriority and CallbackPriority.EARLY) or -100
+        ConchBlessing:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, early, nativeLaser.onDamage)
+    else
+        ConchBlessing:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, nativeLaser.onDamage)
+    end
 end
 if ModCallbacks and type(ModCallbacks.MC_POST_FIRE_SPLIT_TEAR) == "number" then
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_FIRE_SPLIT_TEAR, M.onSplitTear)

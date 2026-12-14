@@ -1340,8 +1340,8 @@ ConchBlessing.ItemData = {
         -- holder's range at their shot speed, striking everything it reaches
         -- once, the tear's full damage at the source fading to nothing at the
         -- end; damage x0.4, tears x2, range x2 (2026-12-13). The tear itself
-        -- rides along unseen and strikes through REPENTOGON's ForceCollide, so
-        -- every tear effect applies. Attacks are locked to tears.
+        -- rides along unseen and supplies the hit's damage source. REPENTOGON
+        -- adds native tear collision effects and the primary weapon lock.
         type = "passive",
         id = Isaac.GetItemIdByName("Wave"),
         gfx = "wave.png",

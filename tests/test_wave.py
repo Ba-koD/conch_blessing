@@ -28,7 +28,7 @@ function ConchBlessingRequire(name)
     if not cache[name] then cache[name]=load(loadsource(name),name)() end
     return cache[name]
 end
-ModCallbacks={MC_POST_FIRE_TEAR=61,MC_POST_RENDER=2}
+ModCallbacks={MC_POST_FIRE_TEAR=61,MC_POST_RENDER=2,MC_POST_LASER_INIT=47,MC_ENTITY_TAKE_DMG=11}
 CallbackPriority={LATE=100}
 CacheFlag={CACHE_DAMAGE=1,CACHE_FIREDELAY=2,CACHE_RANGE=8,CACHE_WEAPON=1<<20}
 TearFlags={TEAR_PIERCING=2,TEAR_HOMING=4,TEAR_STICKY=8,TEAR_BOOGER=16,TEAR_SPORE=32,TEAR_BOUNCE=64,
@@ -605,6 +605,21 @@ class WaveTests(unittest.TestCase):
         last = int(frames[-1])
         self.assertLess(last, 40)
 
+    def test_brimstone_band_keeps_hits_beyond_the_front_at_its_outer_corner(self):
+        multi, full_hit = self.run_lua('''
+            local p=player(1,60)
+            p.has={[WeaponType.WEAPON_BRIMSTONE]=true}
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            local enemy=target(167,297,{size=8})
+            local t=tear(p,100,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_TRACTOR_BEAM
+            M.onFireTear(nil,t)
+            update(20)
+            return T.evidence().multi, enemy.struck[1] or 0
+        ''')
+        self.assertGreater(multi, 0)
+        self.assertAlmostEqual(full_hit, 10)
+
     def test_technology_strikes_near_and_far_alike(self):
         got = self.fire_with('p.has={[WeaponType.WEAPON_LASER]=true}', '{{150,280},{330,280}}')
         self.assertEqual((got[0], got[2]), (1, 1))
@@ -612,19 +627,19 @@ class WaveTests(unittest.TestCase):
         self.assertAlmostEqual(got[3], 10.0)
 
     def test_brimstone_and_technology_together(self):
-        got = self.run_lua('''
-            local p=player(1)
-            p.has={[WeaponType.WEAPON_LASER]=true,[WeaponType.WEAPON_BRIMSTONE]=true}
-            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
-            local traits=T.traitsOf(nil,p)
-            return traits.style, traits.flat, traits.multi.gap''')
-        self.assertEqual(tuple(got), ('sonic+brimstone+zap', True, 2))
+        got = self.fire_with('p.has={[WeaponType.WEAPON_LASER]=true,[WeaponType.WEAPON_BRIMSTONE]=true}',
+                             '{{150,280},{330,280}}')
+        near_hits, near_damage, far_hits, far_damage = got[:4]
+        self.assertGreater(near_hits, 1)
+        self.assertGreater(far_hits, 1)
+        self.assertAlmostEqual(near_damage, near_hits * 15)
+        self.assertAlmostEqual(far_damage, far_hits * 15)
 
-    def ring_shot(self, radius, items='', variant=2, targets='{}'):
+    def ring_shot(self, radius, items='', variant=2, targets='{}', damage=3.26):
         # a holder of Tech X fires a charged ring (a stub laser) of `radius`
         # from (140, 280) going right at 10 an update; returns the hits on each
         # target, the first one's damage, whether the laser went, the wave's
-        # style and the rings counted
+        # style and the rings counted, and each target's damage events
         return self.run_lua(f'''
             local p=player(1,520)
             p.has={{[WeaponType.WEAPON_TECH_X]=true}}
@@ -634,7 +649,7 @@ class WaveTests(unittest.TestCase):
             local list={{}}
             for _,pos in ipairs({targets}) do list[#list+1]=target(pos[1],pos[2]) end
             local ring=hashed({{Type=EntityType.ENTITY_LASER,Variant={variant},SubType=2,Position=Vector(140,280),
-                Velocity=Vector(10,0),Radius={radius},CollisionDamage=3.26,SpawnerEntity=p,InitSeed=7,data={{}},gone=false}})
+                Velocity=Vector(10,0),Radius={radius},CollisionDamage={damage},SpawnerEntity=p,InitSeed=7,data={{}},gone=false}})
             function ring:GetData() return self.data end
             function ring:ToLaser() return self end
             function ring:IsCircleLaser() return true end
@@ -643,27 +658,58 @@ class WaveTests(unittest.TestCase):
             update(1)
             local w=M.waves()[1]
             local style=w and w.style or "none"
-            update(60)
-            local out={{}}
-            for _,e in ipairs(list) do out[#out+1]=#e.struck+#e.taken end
-            local first=list[1] and (list[1].struck[1] or list[1].taken[1]) or 0
-            return first, ring.gone, style, T.evidence().techRings, p.enabled[WeaponType.WEAPON_TECH_X],
-                p.enabled[WeaponType.WEAPON_TEARS], table.unpack(out)''')
+            local out, last = {{}}, {{}}
+            for i=1,#list do out[i], last[i] = {{}}, 0 end
+            for _=1,60 do
+                update(1)
+                for i,e in ipairs(list) do
+                    local count = #e.struck + #e.taken
+                    for j=last[i]+1,count do
+                        out[i][#out[i]+1] = {{ frame, e.struck[j] or e.taken[j-#e.struck] }}
+                    end
+                    last[i] = count
+                end
+            end
+            return ring.gone, style, T.evidence().techRings, p.enabled[WeaponType.WEAPON_TECH_X],
+                p.enabled[WeaponType.WEAPON_TEARS], out''')
 
     def test_tech_x_stays_and_its_ring_becomes_a_wave_of_its_size(self):
         # a third-charged ring (radius 33): a target 25 off its line is inside
         # the band it sweeps, one 55 off (its edge 45 off) is not, nothing
         # behind is struck
         got = self.ring_shot(33, targets='{{400,305},{400,335},{60,280}}')
-        first, gone, style, rings, techx, tears = got[:6]
+        gone, style, rings, techx, tears, by_target = got
         self.assertEqual((gone, rings, techx, tears), (True, 1, True, False))
         self.assertEqual(style, 'sonic')
-        self.assertEqual(tuple(got[6:]), (1, 0, 0))
-        self.assertGreater(first, 0)
-        self.assertLessEqual(first, 3.26)
+        self.assertGreaterEqual(len(by_target[1]), 2)
+        self.assertEqual((len(by_target[2]), len(by_target[3])), (0, 0))
+        self.assertTrue(all(0 < hit[2] <= 3.26 for hit in by_target[1].values()))
         # a full ring (radius 56) reaches the target 55 off too
         full = self.ring_shot(56, targets='{{400,305},{400,335},{60,280}}')
-        self.assertEqual(tuple(full[6:]), (1, 1, 0))
+        self.assertEqual([len(full[5][i]) > 0 for i in range(1, 4)], [True, True, False])
+
+    def test_tech_x_ring_layers_falloff_and_multihit_with_native_combo_damage(self):
+        for items, damage, flat in (
+            ('', 3.26, False),
+            ('CollectibleType.COLLECTIBLE_BRIMSTONE', 3.26, False),
+            ('CollectibleType.COLLECTIBLE_TECHNOLOGY', 3.26, True),
+            ('CollectibleType.COLLECTIBLE_BRIMSTONE,CollectibleType.COLLECTIBLE_TECHNOLOGY', 4.89, True),
+        ):
+            with self.subTest(items=items):
+                self.setUp()
+                by_target = self.ring_shot(40, items=items, damage=damage, targets='{{265,280},{460,280},{460,360}}')[5]
+                near, far, off = ([hits[i] for i in range(1, len(hits) + 1)]
+                                  for hits in (by_target[1], by_target[2], by_target[3]))
+                self.assertGreaterEqual(len(near), 2)
+                self.assertGreaterEqual(len(far), 2)
+                self.assertFalse(off)
+                for hits in (near, far):
+                    self.assertTrue(all(b[1] - a[1] >= 2 for a, b in zip(hits, hits[1:])))
+                if flat:
+                    for hit in near + far:
+                        self.assertAlmostEqual(hit[2], damage)
+                else:
+                    self.assertGreater(min(hit[2] for hit in near), max(hit[2] for hit in far))
 
     def test_a_tech_x_ring_with_technology_zero_is_a_field_inside(self):
         # a ring of radius 40 whose carrier has Technology Zero's flag: a target
@@ -706,8 +752,178 @@ class WaveTests(unittest.TestCase):
                               variant=9)
         # a thick red ring with no Brimstone item (Azazel's) is red too
         red = self.ring_shot(40, variant=1)
-        self.assertEqual((brim[2], tech[2], both[2], red[2]),
+        self.assertEqual((brim[1], tech[1], both[1], red[1]),
                          ('sonic+brimstone', 'sonic+laser', 'sonic+brimstone+zap', 'sonic+brimstone'))
+
+    def test_base_game_tear_becomes_a_wave_and_keeps_damage_source(self):
+        got = self.run_lua('''
+            Isaac.GetSoundIdByName=function() return 123 end
+            SFXManager=function() return {Play=function() end} end
+            local p=player(1,260)
+            p.EnableWeaponType=nil
+            local t=tear(p,100,280,10,0,10)
+            t.ForceCollide=nil
+            local a,b=target(150,280),target(300,280)
+            local sources={}
+            for i,e in ipairs({a,b}) do
+                local take=e.TakeDamage
+                function e:TakeDamage(d,flags,source)
+                    sources[i]=source.Entity
+                    take(self,d)
+                end
+            end
+            for _,cb in ipairs(registered) do
+                if cb.id==ModCallbacks.MC_POST_FIRE_TEAR then cb.fn(nil,t) end
+            end
+            update(50)
+            return T.evidence().fired, T.evidence().forced, T.evidence().direct, #a.taken, #b.taken,
+                a.taken[1], b.taken[1], sources[1]==t and sources[2]==t, t.gone, #errors''')
+        self.assertEqual(tuple(got[:5]), (1, 0, 2, 1, 1))
+        self.assertGreater(got[5], got[6])
+        self.assertGreater(got[6], 0)
+        self.assertEqual(tuple(got[7:]), (True, True, 0))
+
+    def test_base_game_primary_lasers_become_waves_without_a_native_hit(self):
+        for weapon, variant, subtype, tech, expected_style in (
+            ('WEAPON_BRIMSTONE', 1, 0, False, 'sonic+brimstone'),
+            ('WEAPON_LASER', 2, 0, True, 'sonic+laser'),
+            ('WEAPON_BRIMSTONE', 9, 0, True, 'sonic+brimstone+zap'),
+            ('WEAPON_TECH_X', 2, 2, False, 'sonic'),
+        ):
+            with self.subTest(weapon=weapon, variant=variant):
+                self.setUp()
+                got = self.run_lua(f'''
+                    local p=player(1,520)
+                    p.EnableWeaponType=nil
+                    p.has={{[WeaponType.{weapon}]=true}}
+                    local original=p.FireTear
+                    function p:FireTear(pos,vel)
+                        local t=original(self,pos,vel)
+                        t.ForceCollide=nil
+                        return t
+                    end
+                    function p:HasCollectible(id)
+                        return {str(tech).lower()} and id==CollectibleType.COLLECTIBLE_TECHNOLOGY
+                    end
+                    local function beam(owner, parent, subtype)
+                        local b=hashed({{Type=EntityType.ENTITY_LASER,Variant={variant},SubType=subtype,
+                            Position=Vector(100,280),Velocity=Vector(10,0),AngleDegrees=0,
+                            CollisionDamage=6,Radius=36,SpawnerEntity=owner,Parent=parent,InitSeed=11,Visible=true,data={{}}}})
+                        function b:GetData() return self.data end
+                        function b:ToLaser() return self end
+                        function b:IsCircleLaser() return self.SubType==2 end
+                        function b:Exists() return not self.gone end
+                        function b:Remove() self.gone=true end
+                        lasers[#lasers+1]=b
+                        return b
+                    end
+                    local playerTwo=player(0,520)
+                    local shot=beam(p,p,{subtype})
+                    local nonHolder=beam(playerTwo,playerTwo,{subtype})
+                    local unrelated=beam(p,shot,4)
+                    local e=target(230,280)
+                    local damage
+                    for _,cb in ipairs(registered) do
+                        if cb.id==ModCallbacks.MC_POST_LASER_INIT then
+                            for _,entity in ipairs(lasers) do cb.fn(nil,entity) end
+                        elseif cb.id==ModCallbacks.MC_ENTITY_TAKE_DMG then
+                            damage=cb.fn
+                        end
+                    end
+                    local hidden,blocked,others=not shot.Visible, damage(nil,e,6,0,EntityRef(shot))==false,
+                        damage(nil,e,6,0,EntityRef(unrelated))==nil and damage(nil,e,6,0,EntityRef(nonHolder))==nil
+                    update(1)
+                    local wave=M.waves()[1]
+                    local style,nativeBase,factor=wave.style,wave.base,wave.damageMultiplier
+                    local released=damage(nil,e,6,0,EntityRef(shot))==nil
+                    update(60)
+                    return hidden,blocked,others,released,shot.gone,nonHolder.Visible,unrelated.Visible,
+                        style,nativeBase,factor,#e.taken,e.taken[1],T.evidence().fired
+                ''')
+                self.assertEqual(tuple(got[:7]), (True,) * 7)
+                self.assertEqual(tuple(got[7:10]), (expected_style, 6, None))
+                self.assertGreater(got[10], 0)
+                if tech:
+                    self.assertAlmostEqual(got[11], 6)
+                else:
+                    self.assertGreater(got[11], 0)
+                    self.assertLess(got[11], 6)
+                self.assertEqual(got[12], 1)
+
+    def test_brimstone_wall_prefers_its_sprite_and_falls_back_to_vanilla(self):
+        script = '''
+            local frames={}
+            local draws={}
+            function Sprite()
+                local s={}
+                function s:Load(path) self.path=path end
+                function s:IsLoaded()
+                    return not onlyVanilla or self.path~="gfx/effects/conch_wave_brimstone_wall.anm2"
+                end
+                function s:Play() end
+                function s:SetFrame(name, n) frames[#frames+1]={name,n} end
+                function s:Render() end
+                function s:RenderLayer(id, pos)
+                    draws[#draws+1]={self.path,id,self.Scale.X,self.Scale.Y,pos.X,pos.Y,self.Color.A}
+                end
+                return s
+            end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            Isaac.GetFrameCount=function() return frame*2 end
+            Isaac.WorldToScreen=function(v) return Vector(v.X*0.65,v.Y*0.65) end
+            local p=player(1,520)
+            p.has={[WeaponType.WEAPON_BRIMSTONE]=true}
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            M.onFireTear(nil,tear(p,100,280,10,0,10))
+            update(16)
+            M.onRender()
+            local widest=0
+            for _,row in ipairs(draws) do widest=math.max(widest,row[3]*25.6) end
+            return #draws,widest,draws[1][1],draws[1][2],draws[1][4],frames[1][1],frames[1][2]
+            '''
+        for fallback, path, layer, animation, frame in (
+            (False, 'gfx/effects/conch_wave_brimstone_wall.anm2', 0, 'Wall', 4),
+            (True, 'gfx/007.001_thick red laser.anm2', 1, 'LargeRedLaser', 0),
+        ):
+            with self.subTest(fallback=fallback):
+                self.setUp()
+                got = self.run_lua(f'onlyVanilla={str(fallback).lower()}\n' + script)
+                self.assertGreater(got[0], 1)
+                self.assertGreater(got[1], 23)
+                self.assertEqual(got[2:4], (path, layer))
+                self.assertGreater(got[4], 0)
+                self.assertEqual(got[5:7], (animation, frame))
+
+    def test_base_game_laser_can_finalize_after_init_without_dealing_damage_twice(self):
+        got = self.run_lua('''
+            local p=player(1,520)
+            p.EnableWeaponType=nil
+            p.has={[WeaponType.WEAPON_BRIMSTONE]=true}
+            local laser=hashed({Type=EntityType.ENTITY_LASER,Variant=1,FrameCount=0,AngleDegrees=0,
+                Position=Vector(100,280),CollisionDamage=0,SpawnerEntity=p,Visible=true,data={}})
+            function laser:GetData() return self.data end
+            function laser:ToLaser() return self end
+            function laser:Exists() return not self.gone end
+            function laser:Remove() self.gone=true end
+            lasers[1]=laser
+            M.onLaserInit(nil,laser)
+            local visibleBefore=laser.Visible
+            update(1)
+            laser.SubType=0
+            laser.CollisionDamage=7
+            laser.FrameCount=1
+            local source={Type=laser.Type, ToLaser=function() return laser end}
+            local blocked
+            for _,cb in ipairs(registered) do
+                if cb.id==ModCallbacks.MC_ENTITY_TAKE_DMG then
+                    blocked=cb.fn(nil,nil,7,0,EntityRef(source))==false
+                end
+            end
+            update(1)
+            local wave=M.waves()[1]
+            return visibleBefore, blocked, laser.gone, T.evidence().fired, wave and wave.base
+            ''')
+        self.assertEqual(tuple(got), (True, True, True, 1, 7))
 
     def test_orbit_sends_the_wave_all_round(self):
         got = self.fire_with('', '{{200,280},{20+40,280}}', flags='TearFlags.TEAR_ORBIT')
@@ -759,6 +975,27 @@ class WaveTests(unittest.TestCase):
         self.assertAlmostEqual(got[0], 0)
         self.assertAlmostEqual(got[1], -1)
         self.assertEqual(got[2], 1)
+
+    def test_tractor_beams_wave_keeps_advancing_while_the_player_walks_back(self):
+        travelled, speed, hits, damage = self.run_lua('''
+            local p=player(1,520)
+            p.Position=Vector(300,280)
+            local enemy=target(405,280)
+            local t=tear(p,300,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_TRACTOR_BEAM
+            M.onFireTear(nil,t)
+            update(3)
+            local wave=M.waves()[1]
+            local before=wave.rays[1].x
+            for i=1,12 do
+                p.Position=Vector(300-wave.speed*i,280)
+                update(1)
+            end
+            return wave.rays[1].x-before, wave.speed, #enemy.struck+#enemy.taken, enemy.struck[1] or 0
+        ''')
+        self.assertAlmostEqual(travelled, 12 * speed)
+        self.assertEqual(hits, 1)
+        self.assertAlmostEqual(damage, 10)
 
     def test_the_drawing_moves_half_a_step_between_updates(self):
         # a fan in flight drawn with stub sprites, on the update's own frame and
@@ -851,6 +1088,58 @@ class WaveTests(unittest.TestCase):
         self.assertGreaterEqual(total, 40 * 12)
         self.assertGreaterEqual(on_circle, total * 0.9)
 
+    def test_high_fire_keeps_impact_rings_at_separate_targets(self):
+        busy_left, busy_right, quiet_left, quiet_right = self.run_lua('''
+            local p=player(1,520)
+            for i=1,36 do M.onFireTear(nil,tear(p,100,280,10,0)) end
+            update(12)
+            Sprite=function() return {Load=function() end, Play=function() end} end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=Color
+            Isaac.GetFrameCount=function() return frame end
+            Isaac.WorldToScreen=function(v) return v end
+            local drawingRings=false
+            for i=1,100 do
+                local name,draw=debug.getupvalue(M.onRender,i)
+                if name=="drawRings" then
+                    for j=1,30 do
+                        local key,buffer=debug.getupvalue(draw,j)
+                        if key=="rings" then
+                            buffer.first,buffer.count=1,12
+                            for k=1,12 do
+                                buffer[k]={x=k%2==0 and 180 or 300,y=280,born=frame,style="sonic",size=1}
+                            end
+                            break
+                        end
+                    end
+                    debug.setupvalue(M.onRender,i,function(...)
+                        drawingRings=true
+                        draw(...)
+                        drawingRings=false
+                    end)
+                    break
+                end
+            end
+            local left,right
+            Isaac.DrawLine=function(a)
+                if drawingRings then
+                    if a.X<240 then left=left+1 else right=right+1 end
+                end
+            end
+            local function draw(budget)
+                M.lineBudget=budget
+                left,right=0,0
+                M.onRender()
+                return left,right
+            end
+            local a,b=draw(600)
+            return a,b,draw(6000)
+        ''')
+        self.assertGreater(busy_left, 0)
+        self.assertGreater(busy_right, 0)
+        self.assertLess(busy_left, quiet_left * 0.5)
+        self.assertLess(busy_right, quiet_right * 0.5)
+
     def test_lines_go_through_isaac_drawline_where_it_exists(self):
         # with REPENTOGON's Isaac.DrawLine the same fan is drawn as DrawLine
         # calls (no sprite renders) in tinted's colours as KColors, with the
@@ -931,6 +1220,26 @@ class WaveTests(unittest.TestCase):
         without = self.fire_with('p.TearRange=520', '{{120,280}}', x=700, frames=80)
         with_ = self.fire_with('p.TearRange=520', '{{120,280}}', x=700, frames=80, flags='TearFlags.TEAR_CONTINUUM')
         self.assertEqual((without[0], with_[0]), (0, 1))
+
+    def test_continuum_hits_the_same_enemy_once_per_pass(self):
+        first, later, frames, damage = self.run_lua('''
+            local p=player(1,2300)
+            p.Damage=0 -- keep the fan from wrapping vertically in this horizontal loop
+            local e=target(220,280)
+            local t=tear(p,100,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_CONTINUUM
+            M.onFireTear(nil,t)
+            update(265)
+            local when, amounts = {}, {}
+            for i, hit in ipairs(T.evidence().last) do
+                when[i], amounts[i] = hit.frame, hit.amount
+            end
+            return #e.struck, #e.taken, when, amounts''')
+        self.assertEqual((first, later), (1, 2))
+        self.assertEqual(len(frames), 3)
+        self.assertTrue(all(95 <= frames[i + 1] - frames[i] <= 110 for i in (1, 2)))
+        self.assertGreater(damage[1], damage[2])
+        self.assertGreater(damage[2], damage[3])
 
     def test_continuum_wraps_a_hundred_past_the_inner_edges(self):
         got = self.run_lua('''
@@ -1240,12 +1549,14 @@ class WaveEmitterTests(unittest.TestCase):
         self.assertEqual(got[0], 0)
         self.assertGreater(got[1], 0)
 
-    def test_a_homing_wave_bends_round_an_enemy_body(self):
-        # an enemy (size 20) in the middle of the fan stops the rays that meet
-        # it; the front bends round its sides into the shadow and strikes a
-        # target hidden right behind it, while the plain wave passes through
-        def run(flags):
-            return self.run_lua(f'''
+    def test_a_homing_wave_always_pierces_monsters_without_stopping_rays(self):
+        # user invariant (2026-12-15): waves strictly pierce monsters and non-wall
+        # obstacles; only walls stop, bounce or diffract them. Neither plain nor
+        # homing waves kill rays on enemy bodies, so Brimstone + Spoon Bender keeps
+        # its full multi-hit band and the visual line never erases on monsters.
+        for flags in (0, 4):
+            self.setUp()
+            got = self.run_lua(f'''
                 local p=player(1,520)
                 p.Damage=1.4
                 local block=target(220,280,{{size=20}})
@@ -1253,16 +1564,527 @@ class WaveEmitterTests(unittest.TestCase):
                 local t=tear(p,100,280,10,0,10)
                 t.TearFlags={flags}
                 M.onFireTear(nil,t)
+                update(1)
+                local w=M.waves()[1]
+                update(25)
+                local dead=0
+                for _,r in ipairs(w.rays) do if r.dead then dead=dead+1 end end
+                update(35)
+                return #block.struck+#block.taken, #behind.struck+#behind.taken, dead, T.evidence().diffracted''')
+            self.assertEqual(got, (1, 1, 0, 0), f'flags={flags} stopped rays on monster')
+
+        # Brimstone + Spoon Bender keeps full multi-hit ticks on monsters
+        self.setUp()
+        hits = self.run_lua('''
+            local p=player(1,520)
+            p.Damage=3.5
+            p.has={[WeaponType.WEAPON_BRIMSTONE]=true}
+            function p:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_BRIMSTONE end
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            local block=target(220,280,{size=20})
+            local t=tear(p,100,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_HOMING
+            M.onFireTear(nil,t)
+            update(60)
+            return #block.struck+#block.taken''')
+        self.assertGreaterEqual(hits, 4)
+
+    def test_walls_stop_only_rays_that_hit_them_not_the_whole_wave(self):
+        # Tiny Planet near the left wall: rays behind stop at the left wall,
+        # while forward rays keep traveling and strike the enemy ahead
+        ahead_hit, spent_at = self.run_lua('''
+            local p=player(1,520)
+            local ahead=target(300,280,{size=13})
+            local t=tear(p,60,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_ORBIT
+            M.onFireTear(nil,t)
+            update(60)
+            return #ahead.struck, T.evidence().spentAt or -1''')
+        self.assertEqual(ahead_hit, 1)
+        self.assertGreater(spent_at, 400)
+
+        # plain fan grazing a wall edge: center hits wall, outer rays still hit past it
+        self.setUp()
+        past_hit = self.run_lua('''
+            for row=1,5 do room.walls[row*20+8]=true end
+            local p=player(1,520)
+            p.Damage=5
+            local past=target(420,275,{size=13})
+            local t=tear(p,100,220,10,0,10)
+            M.onFireTear(nil,t)
+            update(60)
+            return #past.struck''')
+        self.assertEqual(past_hit, 1)
+
+    def test_homing_wave_diffracts_when_center_meets_a_wall_or_pillar(self):
+        # walledCore must not kill a diffracting wave whose outer rays pass clear
+        hidden_hit, diffracted, wall_ended = self.run_lua('''
+            for row=1,5 do room.walls[row*20+8]=true end
+            local p=player(1,520)
+            p.Damage=5
+            local hidden=target(420,200)
+            local t=tear(p,100,220,10,0,10)
+            t.TearFlags=TearFlags.TEAR_HOMING
+            M.onFireTear(nil,t)
+            update(60)
+            return #hidden.struck+#hidden.taken, T.evidence().diffracted, T.evidence().wallEnded or 0''')
+        self.assertEqual((hidden_hit, wall_ended), (1, 0))
+        self.assertGreater(diffracted, 0)
+
+        self.setUp()
+        pillar_hit, pillar_diff, pillar_edges = self.run_lua('''
+            room.walls[7*20+6]=true
+            local p=player(1,520)
+            p.Damage=5
+            local hidden=target(340,300)
+            local t=tear(p,100,300,10,0,10)
+            t.TearFlags=TearFlags.TEAR_HOMING
+            M.onFireTear(nil,t)
+            update(60)
+            return #hidden.struck+#hidden.taken, T.evidence().diffracted, T.evidence().edges or 0''')
+        self.assertEqual((pillar_hit, pillar_edges), (1, 2))
+        self.assertGreater(pillar_diff, 0)
+
+    def test_homing_wave_diffracts_round_l_room_inner_corners_without_flat_wall_false_positives(self):
+        for sx, sy, vx, vy, hx, hy in (
+            (300, 120, 0, 10, 420, 280),
+            (460, 260, -10, 0, 280, 140),
+            (210, 170, 7.7, 6.4, 420, 260),
+            (430, 320, -7.7, -6.4, 280, 140),
+        ):
+            self.setUp()
+            hit, diffracted = self.run_lua(f'''
+                for row=0,5 do for col=8,19 do room.walls[row*20+col]=true end end
+                local p=player(1,520)
+                p.Damage=5
+                local hidden=target({hx},{hy})
+                local t=tear(p,{sx},{sy},{vx},{vy},10)
+                t.TearFlags=TearFlags.TEAR_HOMING
+                M.onFireTear(nil,t)
                 update(60)
-                return #behind.struck+#behind.taken, T.evidence().diffracted, T.evidence().bodyStops or 0,
-                    #block.struck+#block.taken''')
-        plain = run(0)
-        bent = run(4)
-        self.assertEqual((plain[0], plain[1], plain[2], plain[3]), (1, 0, 0, 1))
-        self.assertEqual(bent[0], 1)
-        self.assertGreater(bent[1], 0)
-        self.assertGreater(bent[2], 0)
-        self.assertEqual(bent[3], 1)
+                return #hidden.struck+#hidden.taken, T.evidence().diffracted''')
+            self.assertEqual(hit, 1, f'L-room ({sx},{sy})->({vx},{vy}) missed hidden target')
+            self.assertGreater(diffracted, 0)
+
+        # flat outer walls and corners never diffract at any angle
+        for deg in range(0, 360, 30):
+            self.setUp()
+            rad = math.radians(deg)
+            diffracted = self.run_lua(f'''
+                local p=player(1,520)
+                p.Damage=5
+                local t=tear(p,200,140,{math.cos(rad)*10},{math.sin(rad)*10},10)
+                t.TearFlags=TearFlags.TEAR_HOMING
+                M.onFireTear(nil,t)
+                update(60)
+                return T.evidence().diffracted''')
+            self.assertEqual(diffracted, 0, f'flat wall false positive at deg={deg}')
+
+    def test_tech_x_ring_wave_diffracts_round_a_wall_corner(self):
+        # parallel Tech X ring rays resolve sign by position, not direction cross-product
+        hidden_hit, diffracted, edges = self.run_lua('''
+            for row=1,5 do room.walls[row*20+8]=true end
+            local p=player(1,520)
+            p.Damage=3.5
+            p.has={[WeaponType.WEAPON_TECH_X]=true}
+            function p:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_TECH_X end
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            local hidden=target(400,200,{size=13})
+            local t=tear(p,100,260,10,0,10)
+            t.TearFlags=TearFlags.TEAR_HOMING
+            M.onFireTear(nil,t)
+            update(60)
+            return #hidden.struck+#hidden.taken, T.evidence().diffracted, T.evidence().edges or 0''')
+        self.assertGreaterEqual(hidden_hit, 1)
+        self.assertGreaterEqual(edges, 1)
+        self.assertGreater(diffracted, 0)
+
+    def test_tractor_beam_keeps_rubber_cement_bounce_and_continuum_wrap(self):
+        behind_hit, bounced = self.run_lua('''
+            local p=player(1,520)
+            p.Position=Vector(700,280)
+            local behind=target(580,280,{size=13})
+            local t=tear(p,700,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_TRACTOR_BEAM | TearFlags.TEAR_BOUNCE
+            M.onFireTear(nil,t)
+            update(60)
+            return #behind.struck+#behind.taken, T.evidence().bounced''')
+        self.assertEqual(behind_hit, 1)
+        self.assertEqual(bounced, 1)
+
+        self.setUp()
+        opp_hit, wrapped = self.run_lua('''
+            local p=player(1,520)
+            p.Position=Vector(700,280)
+            local opp=target(120,280,{size=13})
+            local t=tear(p,700,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_TRACTOR_BEAM | TearFlags.TEAR_CONTINUUM
+            M.onFireTear(nil,t)
+            update(80)
+            return #opp.struck+#opp.taken, T.evidence().wrapped''')
+        self.assertEqual(opp_hit, 1)
+        self.assertEqual(wrapped, 1)
+
+    def test_tech_x_tech_zero_disk_follows_continuum_bounce_and_my_reflection(self):
+        for flag, tx, sx, rng in (
+            ('TearFlags.TEAR_LASER | TearFlags.TEAR_CONTINUUM', 120, 700, 520),
+            ('TearFlags.TEAR_LASER | TearFlags.TEAR_BOUNCE', 480, 560, 520),
+            ('TearFlags.TEAR_LASER | TearFlags.TEAR_BOOMERANG', 260, 100, 260),
+        ):
+            self.setUp()
+            direct, disk_hits = self.run_lua(f'''
+                local p=player(1,{rng})
+                p.Position=Vector({sx},280)
+                p.has={{[WeaponType.WEAPON_TECH_X]=true}}
+                function p:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_TECH_X end
+                M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+                local e=target({tx},280,{{size=13}})
+                local t=tear(p,{sx},280,10,0,10)
+                t.TearFlags={flag}
+                M.onFireTear(nil,t)
+                update(90)
+                return #e.struck, T.evidence().diskHits''')
+            self.assertEqual(direct, 1, f'flag={flag} missed direct hit')
+            self.assertGreater(disk_hits, 0, f'flag={flag} lost Tech Zero disk field')
+
+    def test_tiny_planet_continuum_tech_zero_limits_long_fill_without_losing_currents(self):
+        waves_n, drawn, max_len = self.run_lua('''
+            local p=player(1,520)
+            p.Position=Vector(680,240)
+            for i=1,10 do
+                local c=tear(p,680,240,10,0,10)
+                c.TearFlags=TearFlags.TEAR_ORBIT | TearFlags.TEAR_CONTINUUM | TearFlags.TEAR_LASER
+                M.onFireTear(nil,c)
+                update(5)
+            end
+            local drawn, maxLen, longFill = 0, 0, 0
+            local fake={Load=function() end, Play=function() end, Render=function() end}
+            Sprite=function() return fake end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            Isaac.GetFrameCount=function() return 100 end
+            Isaac.WorldToScreen=function(v) return Vector(v.X,v.Y) end
+            Isaac.DrawLine=function(u,v,_,_,width)
+                drawn=drawn+1
+                local dx,dy=v.X-u.X, v.Y-u.Y
+                local l=math.sqrt(dx*dx+dy*dy)
+                if l>maxLen then maxLen=l end
+                if width==10 and l>160 then longFill=longFill+1 end
+            end
+            M.onRender()
+            assert(longFill==0, "long opaque fill crossed a wrapped band")
+            return #M.waves(), drawn, maxLen''')
+        self.assertGreaterEqual(waves_n, 8)
+        self.assertLess(max_len, 220)
+        self.assertGreater(drawn, 100)
+
+    def test_a_long_continuum_ring_does_not_draw_across_the_wrap_seam(self):
+        arc_segments, longest = self.run_lua('''
+            function room:GetTopLeftPos() return Vector(60,140) end
+            function room:GetBottomRightPos() return Vector(580,420) end
+            local p=player(1,1900)
+            p.Position=Vector(320,280)
+            local t=tear(p,320,280,10,0)
+            t.TearFlags=TearFlags.TEAR_ORBIT | TearFlags.TEAR_CONTINUUM
+            M.onFireTear(nil,t)
+            update(175)
+            Sprite=function() return {Load=function() end, Play=function() end} end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=Color
+            Isaac.GetFrameCount=function() return frame end
+            Isaac.WorldToScreen=function(v) return v end
+            M.lineBudget=200
+            local count,longest=0,0
+            Isaac.DrawLine=function(a,b)
+                local length=math.sqrt((a.X-b.X)^2+(a.Y-b.Y)^2)
+                if length>0 then count=count+1 end
+                longest=math.max(longest,length)
+            end
+            M.onRender()
+            return count,longest
+        ''')
+        self.assertGreater(arc_segments, 20)
+        self.assertLess(longest, 160)
+
+    def test_zero_crowding_preserves_two_local_currents_and_an_isolated_one(self):
+        newest, second, older, remote, near_fill, far_fill = self.run_lua('''
+            local function wave(x,y,born)
+                local first={x=x,y=y}
+                local second={x=x+24,y=y}
+                local front={r=0,travel=200,speed=0,born=born,style="sonic",renderStyle="sonic+quiet",
+                    rays={first,{x=x,y=y+9}},field={r=0,rays={second,{x=x+24,y=y+9}}}}
+                table.insert(M.waves(),front)
+            end
+            wave(80,3,1)
+            wave(80,22,2)
+            wave(80,41,3)
+            wave(400,22,4)
+            Sprite=function() return {Load=function() end, Play=function() end} end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=Color
+            Isaac.GetFrameCount=function() return frame end
+            Isaac.WorldToScreen=function(v) return v end
+            local newest,second,older,remote,nearFill,farFill=0,0,0,0,0,0
+            Isaac.DrawLine=function(a,b,c,_,width)
+                if width==10 then
+                    if a.X>300 then farFill=math.max(farFill,c.A) else nearFill=math.max(nearFill,c.A) end
+                elseif width==1 then
+                    if a.X>300 then remote=math.max(remote,c.A)
+                    elseif (a.Y+b.Y)/2>37 then newest=math.max(newest,c.A)
+                    elseif (a.Y+b.Y)/2>18 then second=math.max(second,c.A)
+                    else older=math.max(older,c.A) end
+                end
+            end
+            M.onRender()
+            return newest,second,older,remote,nearFill,farFill
+        ''')
+        self.assertGreaterEqual(newest, 0.6)
+        self.assertGreaterEqual(second, 0.4)
+        self.assertGreater(older, 0.1)
+        self.assertLess(older, 0.4)
+        self.assertGreaterEqual(remote, 0.6)
+        self.assertLess(near_fill, far_fill)
+        self.assertAlmostEqual(far_fill, 0.1)
+
+    def test_zero_high_fire_keeps_a_thin_connection_for_each_old_current(self):
+        traces, faintest, brightest, second, newest = self.run_lua('''
+            for i=1,24 do
+                local y=64+i
+                table.insert(M.waves(),{r=0,travel=200,speed=0,born=i,style="sonic",
+                    renderStyle="sonic+quiet",rays={{x=160,y=y}},field={r=0,rays={{x=120,y=y}}}})
+            end
+            M.lineBudget=200
+            Sprite=function() return {Load=function() end, Play=function() end} end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=Color
+            Isaac.GetFrameCount=function() return frame end
+            Isaac.WorldToScreen=function(v) return v end
+            local traces,faintest,brightest,second,newest=0,1,0,0,0
+            Isaac.DrawLine=function(a,b,c,_,width)
+                if a.X~=160 then return end
+                if b.X==120 and a.Y==b.Y and a.Y<=85 and width==1 then
+                    traces=traces+1
+                    faintest=math.min(faintest,c.A)
+                    brightest=math.max(brightest,c.A)
+                elseif width==2 and a.Y==87 then
+                    second=math.max(second,c.A)
+                elseif width==2 and a.Y==88 then
+                    newest=math.max(newest,c.A)
+                end
+            end
+            M.onRender()
+            return traces,faintest,brightest,second,newest
+        ''')
+        self.assertEqual(traces, 21)
+        self.assertGreater(faintest, 0)
+        self.assertLess(brightest, 0.1)
+        self.assertGreaterEqual(second, 0.3)
+        self.assertGreaterEqual(newest, 0.4)
+
+    def test_zero_crowding_dims_old_wrapped_crests_instead_of_the_opening_wave(self):
+        early, early_plain, late, late_plain = self.run_lua('''
+            function room:GetTopLeftPos() return Vector(60,140) end
+            function room:GetBottomRightPos() return Vector(580,420) end
+            local p=player(1,1560)
+            p.Position=Vector(320,280)
+            local drawingFront,amount=false,0
+            for i=1,100 do
+                local key, draw=debug.getupvalue(M.onRender,i)
+                if key=="drawFront" then
+                    debug.setupvalue(M.onRender,i,function(...)
+                        drawingFront=true
+                        draw(...)
+                        drawingFront=false
+                    end)
+                    break
+                end
+            end
+            Sprite=function() return {Load=function() end, Play=function() end} end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=Color
+            Isaac.GetFrameCount=function() return frame end
+            Isaac.WorldToScreen=function(v) return v end
+            Isaac.DrawLine=function(a,b,c,_,width)
+                local x,y=(a.X+b.X)/2,(a.Y+b.Y)/2
+                if drawingFront and (x-320)^2+(y-280)^2<70^2 then
+                    amount=amount+width*c.A*((a.X-b.X)^2+(a.Y-b.Y)^2)^0.5
+                end
+            end
+            local function compare()
+                amount=0
+                M.onRender()
+                local adjusted=amount
+                local fields={}
+                for i,w in ipairs(M.waves()) do
+                    fields[i],w.field,w.zero=w.field,nil,false
+                end
+                amount=0
+                M.onRender()
+                for i,w in ipairs(M.waves()) do w.field,w.zero=fields[i],true end
+                return adjusted,amount
+            end
+            local early,earlyPlain
+            for i=1,190 do
+                if i%5==1 then
+                    local t=tear(p,320,280,10,0)
+                    t.TearFlags=TearFlags.TEAR_ORBIT | TearFlags.TEAR_CONTINUUM | TearFlags.TEAR_LASER
+                    M.onFireTear(nil,t)
+                end
+                update(1)
+                if i==24 then early,earlyPlain=compare() end
+            end
+            return early,earlyPlain,compare()
+        ''')
+        self.assertGreater(early, 0)
+        self.assertAlmostEqual(early, early_plain)
+        self.assertGreater(late, 0)
+        self.assertLess(late, late_plain * 0.5)
+
+    def test_zero_renderer_cuts_equal_passes_that_wrapped_on_different_axes(self):
+        same_pass_other_side, same_side = self.run_lua('''
+            local older={rays={{x=110,y=100,wraps=1,wrapX=1}}}
+            local ray={x=130,y=120,wraps=1,wrapY=1}
+            table.insert(M.waves(),{r=0,travel=200,speed=0,born=5,style="sonic",
+                renderStyle="sonic+quiet",rays={ray},field=older})
+            Sprite=function() return {Load=function() end, Play=function() end} end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=Color
+            Isaac.GetFrameCount=function() return frame end
+            Isaac.WorldToScreen=function(v) return v end
+            local lines=0
+            Isaac.DrawLine=function(a,b)
+                if a.X~=b.X or a.Y~=b.Y then lines=lines+1 end
+            end
+            M.onRender()
+            local cut=lines
+            ray.wrapX,ray.wrapY=1,nil
+            frame=frame+1
+            M.onRender()
+            return cut,lines-cut
+        ''')
+        self.assertEqual(same_pass_other_side, 0)
+        self.assertGreater(same_side, 0)
+
+    def test_zero_renderer_skips_offscreen_strokes_but_keeps_the_screen_edge(self):
+        outside, at_edge, transitioning = self.run_lua('''
+            local older={rays={{x=900,y=100}}}
+            local ray={x=940,y=120}
+            table.insert(M.waves(),{r=0,travel=200,speed=0,born=5,style="sonic",
+                renderStyle="sonic+quiet",rays={ray},field=older})
+            Sprite=function() return {Load=function() end, Play=function() end} end
+            Color=function(r,g,b,a) return {R=r,G=g,B=b,A=a} end
+            KColor=Color
+            Isaac.GetFrameCount=function() return frame end
+            Isaac.GetScreenWidth=function() return 480 end
+            Isaac.GetScreenHeight=function() return 270 end
+            Isaac.WorldToScreen=function(v) return v end
+            local lines
+            Isaac.DrawLine=function(a,b)
+                if a.X~=b.X or a.Y~=b.Y then lines=lines+1 end
+            end
+            local function draw()
+                frame=frame+1
+                lines=0
+                M.onRender()
+                return lines
+            end
+            local outside=draw()
+            older.rays[1].x,ray.x=460,520
+            local atEdge=draw()
+            RoomTransition={GetTransitionMode=function() return 1 end}
+            older.rays[1].x,ray.x=900,940
+            return outside,atEdge,draw()
+        ''')
+        self.assertEqual(outside, 0)
+        self.assertGreater(at_edge, 0)
+        self.assertGreater(transitioning, 0)
+
+    def test_brimstone_and_my_reflection_do_not_duplicate_followups_at_turn(self):
+        gaps_ok = self.run_lua('''
+            local p=player(1,260)
+            p.Damage=3.5
+            p.has={[WeaponType.WEAPON_BRIMSTONE]=true}
+            function p:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_BRIMSTONE end
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            local edge=target(355,280,{size=13})
+            local frames={}
+            local orig=edge.TakeDamage
+            function edge:TakeDamage(a,f,s,c)
+                frames[#frames+1]=frame
+                return orig(self,a,f,s,c)
+            end
+            local origFC=nil
+            local t=tear(p,100,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_BOOMERANG
+            local fc=t.ForceCollide
+            function t:ForceCollide(e,low)
+                if e==edge then frames[#frames+1]=frame end
+                return fc(self,e,low)
+            end
+            M.onFireTear(nil,t)
+            update(60)
+            for i=2,#frames do
+                if frames[i]-frames[i-1]==0 then return false end
+            end
+            return #frames >= 4''')
+        self.assertTrue(gaps_ok)
+
+    def test_brimstone_and_continuum_keeps_interval_multi_hits_across_wraps(self):
+        # Tiny Planet + Brimstone + Continuum: keeps interval ticks across wrap boundaries
+        direct, taken, multi = self.run_lua('''
+            local p=player(1,1600)
+            p.Damage=3.5
+            p.Position=Vector(700,280)
+            p.has={[WeaponType.WEAPON_BRIMSTONE]=true}
+            function p:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_BRIMSTONE end
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            local e=target(120,280,{size=15})
+            local t=tear(p,700,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_ORBIT | TearFlags.TEAR_CONTINUUM
+            M.onFireTear(nil,t)
+            update(150)
+            return #e.struck, #e.taken, T.evidence().multi''')
+        self.assertEqual(direct, 1)
+        self.assertGreaterEqual(taken, 3)
+        self.assertGreaterEqual(multi, 3)
+
+        # Standard fan with Brimstone + Continuum hitting an enemy right on the wrap edge
+        # and hitting again when wrapping around a second time
+        self.setUp()
+        hits_all, multi2 = self.run_lua('''
+            local p=player(1,1800)
+            p.Damage=3.5
+            p.Position=Vector(680,280)
+            p.has={[WeaponType.WEAPON_BRIMSTONE]=true}
+            function p:HasCollectible(id) return id==CollectibleType.COLLECTIBLE_BRIMSTONE end
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            local e=target(840,280,{size=15})
+            local t=tear(p,680,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_CONTINUUM
+            M.onFireTear(nil,t)
+            update(220)
+            return #e.struck + #e.taken, T.evidence().multi''')
+        self.assertGreaterEqual(hits_all, 6)
+        self.assertGreaterEqual(multi2, 5)
+
+    def test_my_reflection_turns_back_from_the_far_wall_when_range_exceeds_room(self):
+        # with Wave's x2 range + My Reflection's range bonus, the whole front
+        # reaches the far wall before `travel`; it must turn back from that wall
+        # and strike the target a second time (weaker on the return)
+        hits, out_dmg, back_dmg, turned = self.run_lua('''
+            local p=player(1,900)
+            p.Damage=3.5
+            local e=target(240,280,{size=13})
+            local t=tear(p,100,280,10,0,10)
+            t.TearFlags=TearFlags.TEAR_BOOMERANG
+            M.onFireTear(nil,t)
+            update(180)
+            local a = e.struck[1] or 0
+            local b = e.taken[1] or e.struck[2] or 0
+            return #e.struck + #e.taken, a, b, T.evidence().turned''')
+        self.assertEqual((hits, turned), (2, 1))
+        self.assertGreater(out_dmg, back_dmg)
+        self.assertGreater(back_dmg, 0)
 
     def test_only_a_tear_that_becomes_a_wave_stays_silent(self):
         # every holder tear is muted at its init; a shot becomes a wave and
@@ -1372,13 +2194,33 @@ class WaveDataTest(unittest.TestCase):
         self.assertIn('cache = "damage firedelay range weapon"', row)
         self.assertNotIn('stackable', row)
 
-    def test_eid_says_repentogon_is_required(self):
-        for lang, line in (('kr', 'REPENTOGON이 필요합니다!'), ('en', 'Requires REPENTOGON!'),
-                           ('urimal', '덧붙임 도우미(REPENTOGON)가 있어야 합니다!')):
+    def test_eid_describes_repentogon_collision_effects_as_optional(self):
+        for lang, line in (('kr', 'REPENTOGON 사용 시'), ('en', 'With REPENTOGON'),
+                           ('urimal', '덧붙임 도우미(REPENTOGON)를 쓰면')):
             text = (ROOT / f'scripts/locale/{lang}.lua').read_text(encoding='utf-8')
             block = text[text.index('        WAVE = {'):]
             block = block[:block.index('        },\n')]
             self.assertIn(line, block, lang)
+            self.assertNotIn('{{Warning}}', block, lang)
+
+    def test_brimstone_wall_frames_repeat_without_a_transparent_seam(self):
+        from xml.etree import ElementTree
+        from PIL import Image
+
+        effects = ROOT / 'resources/gfx/effects'
+        xml = ElementTree.parse(effects / 'conch_wave_brimstone_wall.anm2')
+        wall = xml.find('.//Animation[@Name="Wall"]')
+        frames = wall.findall('.//LayerAnimation[@LayerId="0"]/Frame')
+        self.assertEqual(sum(int(frame.get('Delay')) for frame in frames), int(wall.get('FrameNum')))
+        self.assertEqual(wall.get('FrameNum'), '12')
+        pixels = xml.find('.//Spritesheet').get('Path')
+        with Image.open(effects / pixels) as sheet:
+            self.assertEqual(sheet.size, (32 * len(frames), 64))
+            for frame in frames:
+                x = int(frame.get('XCrop'))
+                self.assertEqual(sheet.crop((x, 0, x + 32, 1)).tobytes(),
+                                 sheet.crop((x, 63, x + 32, 64)).tobytes())
+                self.assertEqual(sheet.getpixel((x + 16, 0))[3], 255)
 
 
 

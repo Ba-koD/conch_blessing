@@ -794,11 +794,11 @@ S.add("WAVE", "diffraction", { conditions = true }, function(plan, id)
     plan.wait(3)
     withTargets(plan, { { 100, 0 }, { 160, 0 } }, function() return ctxSpot end)
     fire(plan, 1)
-    plan.check("with Spoon Bender the front stops at an enemy's body and bends round its sides", function(_, ctx)
+    plan.check("with Spoon Bender the front strictly pierces monsters without stopping rays", function(_, ctx)
         local front, back = #hitsOn(ctx, ctx.targets[1].hash), #hitsOn(ctx, ctx.targets[2].hash)
         local e = evidence()
-        return (e.bodyStops or 0) > 0 and (e.edges or 0) > 0 and front == 1 and back == 1,
-            string.format("rays stopped by the body=%d, edges bent round=%d (rays %d), enemy struck %d, one behind it %d",
+        return (e.bodyStops or 0) == 0 and (e.edges or 0) == 0 and front == 1 and back == 1,
+            string.format("body stops=%d, edges=%d (rays %d), enemy struck %d, one behind it %d",
                 e.bodyStops or 0, e.edges or 0, e.diffracted, front, back)
     end)
     plan.act(function(_, ctx)
@@ -1028,7 +1028,7 @@ S.add("WAVE", "sound", { conditions = true }, function(plan, id)
 end)
 
 -- The holder's attack shapes the wave (user decisions 2026-12-13): Brimstone
--- strikes each target three times in a red band, Technology strikes as hard
+-- strikes each target repeatedly in a red band, Technology strikes as hard
 -- near as far, Tech X sends a ring that travels whole (it sweeps a band 52
 -- either side, so a target 40 off the line at 140 is struck, which a fan at
 -- damage 3.5 misses), Mom's Knife gives way to plain waves.
@@ -1056,12 +1056,13 @@ S.add("WAVE", "weapons", { conditions = true }, function(plan, id)
     withTargets(plan, { { 140, 0 } })
     fire(plan, 1)
     plan.check("Brimstone: the red band strikes the target every 2 updates while it touches", function(player, ctx)
-        local list = hitsOn(ctx, ctx.targets[1].hash)
+        local target = ctx.targets[1]
+        local list = hitsOn(ctx, target.hash)
         local w = T().weaponsOf()[GetPtrHash(player)] or {}
         -- touched from the front reaching its near edge until the band's back
         -- passes its far edge: (band + 2 x size) / speed updates
         local speed = 9 * math.max(0.45, player.ShotSpeed)
-        local window = (W().data.brimstoneBand + 2 * ctx.targets[1].npc.Size) / speed
+        local window = (W().data.brimstoneBand + 2 * target.npc.Size) / speed
         local gaps, steady = {}, true
         for i = 2, #list do
             gaps[#gaps + 1] = list[i].frame - list[i - 1].frame
@@ -1070,11 +1071,12 @@ S.add("WAVE", "weapons", { conditions = true }, function(plan, id)
         local same = true
         for i = 2, #list do if math.abs(list[i].amount - list[1].amount) > list[1].amount * 0.02 then same = false end end
         return player:HasWeaponType(WeaponType.WEAPON_TEARS) and w.brimstone and steady and same
-                and #list >= math.floor(window / 2) and #list <= math.floor(window / 2) + 2,
-            string.format("tears=%s brimstone=%s hits=%d (window %.1f updates) gaps %s amounts %s..%s",
+                and #list >= math.floor(window / 2) and #list <= math.floor(window / 2) + 2
+                and math.abs(target.lost - sum(list)) <= 0.01,
+            string.format("tears=%s brimstone=%s hits=%d (window %.1f updates) gaps %s amounts %s..%s lost=%.3f",
                 tostring(player:HasWeaponType(WeaponType.WEAPON_TEARS)), tostring(w.brimstone), #list, window,
                 table.concat(gaps, ","), list[1] and string.format("%.2f", list[1].amount) or "-",
-                list[#list] and string.format("%.2f", list[#list].amount) or "-")
+                list[#list] and string.format("%.2f", list[#list].amount) or "-", target.lost)
     end)
     dropItem(plan)
     addItem(plan, "TECHNOLOGY")
@@ -1106,7 +1108,8 @@ S.add("WAVE", "weapons", { conditions = true }, function(plan, id)
             hits, fired = {}, {}
             ctx.hits, ctx.fired = hits, fired
             T().resetEvidence()
-            ctx.held, ctx.styleSeen, ctx.lasersSeen = 0, nil, 0
+            ctx.held, ctx.styleSeen, ctx.lasersSeen, ctx.ringBase = 0, nil, 0, nil
+            for _, target in ipairs(ctx.targets) do target.before = target.npc.HitPoints end
             probeShoot = { hash = GetPtrHash(player), action = ButtonAction.ACTION_SHOOTRIGHT }
             table.insert(ctx.cleanupFns, function() probeShoot = nil end)
         end)
@@ -1119,6 +1122,7 @@ S.add("WAVE", "weapons", { conditions = true }, function(plan, id)
             end
             for _, w in ipairs(W().waves()) do
                 if style and w.style and w.style:find(style, 1, true) then ctx.styleSeen = true end
+                if w.ringRadius then ctx.ringBase = w.base end
             end
             return evidence().techRings >= 1, string.format("held %d, rings %d", ctx.held, evidence().techRings)
         end, charge + 40, label .. ": the charged ring became a wave")
@@ -1133,6 +1137,28 @@ S.add("WAVE", "weapons", { conditions = true }, function(plan, id)
         plan.act(function(_, ctx)
             ctx.radii = ctx.radii or {}
             ctx.radii[label] = evidence().ringRadius
+            ctx.ringDamage = ctx.ringDamage or {}
+            ctx.ringDamage[label] = ctx.ringBase
+        end)
+    end
+    local function ringHits(label, flatMultiplier)
+        plan.check("Tech X " .. label .. ": the same ring hits near and far targets repeatedly", function(_, ctx)
+            local near, far = hitsOn(ctx, ctx.targets[1].hash), hitsOn(ctx, ctx.targets[2].hash)
+            local reference = ctx.ringDamage.technology or ctx.ringDamage[label] or 0
+            local want = flatMultiplier and reference * flatMultiplier
+            local ok = #near >= 2 and #far >= 2 and ctx.lasersSeen == 0
+            for i, list in ipairs({ near, far }) do
+                local t = ctx.targets[i]
+                ok = ok and math.abs(t.before - t.npc.HitPoints - sum(list)) < 0.05
+                for j, hit in ipairs(list) do
+                    ok = ok and (not want or math.abs(hit.amount - want) < 0.02)
+                        and (j == 1 or hit.frame - list[j - 1].frame >= 2)
+                end
+            end
+            local nearAmount, farAmount = near[1] and near[1].amount or 0, far[1] and far[1].amount or 0
+            if not want then ok = ok and nearAmount > farAmount and farAmount > 0 end
+            return ok, string.format("near %d hits at %.3f; far %d hits at %.3f; full-charge baseline %.3f%s",
+                #near, nearAmount, #far, farAmount, reference, want and string.format("; expected %.3f", want) or "")
         end)
     end
     -- the band a ring of radius r sweeps reaches a target whose edge is within r
@@ -1162,27 +1188,35 @@ S.add("WAVE", "weapons", { conditions = true }, function(plan, id)
     end
     chargeRing("short", 10, { { 160, 15 }, { 160, 50 }, { 160, 80 }, { -100, 0 } })
     bandCheck("short")
-    chargeRing("full", 60, { { 160, 15 }, { 160, 50 }, { 160, 80 }, { -100, 0 }, { -50, 0 } })
+    local ringTargets = { { 120, 0 }, { 200, 0 }, { 160, 50 }, { 160, 80 }, { -100, 0 }, { -50, 0 } }
+    chargeRing("full", 60, ringTargets)
     bandCheck("full")
+    ringHits("full")
     plan.check("Tech X: a longer charge makes a bigger ring wave", function(_, ctx)
         return ctx.radii.full > ctx.radii.short + 5,
             string.format("short %.1f, full %.1f", ctx.radii.short, ctx.radii.full)
     end)
     addItem(plan, "BRIMSTONE")
-    chargeRing("brimstone", 60, { { 160, 0 } }, "brimstone")
+    chargeRing("brimstone", 60, ringTargets, "brimstone")
+    ringHits("brimstone")
     plan.check("Tech X + Brimstone: the ring wave is the red band", function(_, ctx)
         return ctx.styleSeen == true and #hitsOn(ctx, ctx.targets[1].hash) >= 1,
             string.format("red seen=%s hits=%d", tostring(ctx.styleSeen), #hitsOn(ctx, ctx.targets[1].hash))
     end)
     plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE) end)
     addItem(plan, "TECHNOLOGY")
-    chargeRing("technology", 60, { { 160, 0 } }, "laser")
+    chargeRing("technology", 60, ringTargets, "laser")
+    ringHits("technology", 1)
     plan.check("Tech X + Technology: the ring wave crackles", function(_, ctx)
         return ctx.styleSeen == true and #hitsOn(ctx, ctx.targets[1].hash) >= 1,
             string.format("electric seen=%s hits=%d", tostring(ctx.styleSeen), #hitsOn(ctx, ctx.targets[1].hash))
     end)
+    addItem(plan, "BRIMSTONE")
+    chargeRing("brimstone + technology", 60, ringTargets, "brimstone+zap")
+    ringHits("brimstone + technology", 1.5)
     plan.act(function(player, ctx)
         player:RemoveCollectible(CollectibleType.COLLECTIBLE_TECHNOLOGY)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE)
         ctx.item = CollectibleType.COLLECTIBLE_TECH_X
     end)
     dropItem(plan)
@@ -1425,6 +1459,127 @@ S.add("WAVE", "weapon_combos", { conditions = true }, function(plan, id)
         for _, t in ipairs(ctx.targets or {}) do if t.npc:Exists() then t.npc:Remove() end end
         ctx.targets = nil
         for _, item in ipairs({ "TECH_X", "TECHNOLOGY_ZERO" }) do
+            local c = CollectibleType["COLLECTIBLE_" .. item]
+            while player:GetCollectibleNum(c) > 0 do player:RemoveCollectible(c) end
+        end
+    end)
+    -- Brimstone + Technology together: keeps Brimstone's multi-hit red band AND
+    -- Technology's flat no-falloff damage and electric crackle (`sonic+brimstone+zap`)
+    plan.act(function(player)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE, 0, false)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_TECHNOLOGY, 0, false)
+    end)
+    plan.wait(5)
+    withTargets(plan, { { 80, 0 }, { 240, 0 } })
+    fire(plan, 1)
+    plan.check("Brimstone + Technology: each multi-hit deals 1.5x damage near and far", function(_, ctx)
+        local a, b = hitsOn(ctx, ctx.targets[1].hash), hitsOn(ctx, ctx.targets[2].hash)
+        local nearDmg = a[1] and a[1].amount or 0
+        local farDmg = b[1] and b[1].amount or -1
+        local want = (ctx.fired[1] and ctx.fired[1].damage or 0) * 1.5
+        local ok = #a >= 3 and #b >= 3
+        for i, list in ipairs({ a, b }) do
+            ok = ok and math.abs(ctx.targets[i].lost - sum(list)) < 0.05
+            for _, hit in ipairs(list) do ok = ok and math.abs(hit.amount - want) < 0.02 end
+        end
+        return ok,
+            string.format("near=%d hits (%.2f) far=%d hits (%.2f) want=%.2f", #a, nearDmg, #b, farDmg, want)
+    end)
+    -- Brimstone + Spoon Bender: pierces monsters and keeps full multi-hits
+    plan.act(function(player, ctx)
+        for _, t in ipairs(ctx.targets or {}) do if t.npc:Exists() then t.npc:Remove() end end
+        ctx.targets = nil
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_TECHNOLOGY)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_SPOON_BENDER, 0, false)
+    end)
+    plan.wait(5)
+    withTargets(plan, { { 120, 0 }, { 190, 0 } })
+    fire(plan, 1)
+    plan.check("Brimstone + Spoon Bender: pierces monsters and keeps multi-hits", function(_, ctx)
+        local a, b = hitsOn(ctx, ctx.targets[1].hash), hitsOn(ctx, ctx.targets[2].hash)
+        return #a >= 3 and #b >= 3 and (evidence().bodyStops or 0) == 0,
+            string.format("front=%d hits back=%d hits bodyStops=%d", #a, #b, evidence().bodyStops or 0)
+    end)
+    -- Tractor Beam + Rubber Cement and Tractor Beam + Continuum
+    plan.act(function(player, ctx)
+        for _, t in ipairs(ctx.targets or {}) do if t.npc:Exists() then t.npc:Remove() end end
+        ctx.targets = nil
+        for _, item in ipairs({ "BRIMSTONE", "SPOON_BENDER" }) do
+            local c = CollectibleType["COLLECTIBLE_" .. item]
+            while player:GetCollectibleNum(c) > 0 do player:RemoveCollectible(c) end
+        end
+        player:AddCollectible(CollectibleType.COLLECTIBLE_TRACTOR_BEAM, 0, false)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_RUBBER_CEMENT, 0, false)
+    end)
+    plan.wait(5)
+    withTargets(plan, { { -120, 0 } }, byRightWall)
+    fire(plan, 1)
+    plan.check("Tractor Beam + Rubber Cement: bounces off the wall and strikes behind", function(_, ctx)
+        local list = hitsOn(ctx, ctx.targets[1].hash)
+        return #list == 1 and (evidence().bounced or 0) >= 1 and (evidence().bounced or 0) < 10,
+            string.format("hits=%d bounced=%d", #list, evidence().bounced or 0)
+    end)
+    plan.act(function(player, ctx)
+        for _, t in ipairs(ctx.targets or {}) do if t.npc:Exists() then t.npc:Remove() end end
+        ctx.targets = nil
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_RUBBER_CEMENT)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_CONTINUUM, 0, false)
+    end)
+    plan.wait(5)
+    withTargets(plan, { { -320, 0 } }, byRightWall)
+    fire(plan, 1)
+    plan.check("Tractor Beam + Continuum: wraps across to the opposite wall", function(_, ctx)
+        local list = hitsOn(ctx, ctx.targets[1].hash)
+        return #list == 1 and (evidence().wrapped or 0) >= 1 and (evidence().wrapped or 0) < 10,
+            string.format("hits=%d wrapped=%d", #list, evidence().wrapped or 0)
+    end)
+    -- Tiny Planet near left wall: only rays hitting the wall stop; forward wave strikes ahead
+    plan.act(function(player, ctx)
+        for _, t in ipairs(ctx.targets or {}) do if t.npc:Exists() then t.npc:Remove() end end
+        ctx.targets = nil
+        for _, item in ipairs({ "TRACTOR_BEAM", "CONTINUUM" }) do
+            local c = CollectibleType["COLLECTIBLE_" .. item]
+            while player:GetCollectibleNum(c) > 0 do player:RemoveCollectible(c) end
+        end
+        player:AddCollectible(CollectibleType.COLLECTIBLE_TINY_PLANET, 0, false)
+    end)
+    plan.wait(5)
+    withTargets(plan, { { 220, 0 } }, function(room)
+        local tl, br = room:GetTopLeftPos(), room:GetBottomRightPos()
+        return Vector(tl.X + 20, (tl.Y + br.Y) / 2)
+    end)
+    fire(plan, 1)
+    plan.check("Tiny Planet near wall: forward wave survives wall behind and strikes ahead", function(_, ctx)
+        local list = hitsOn(ctx, ctx.targets[1].hash)
+        return #list == 1 and (evidence().walled or 0) > 0,
+            string.format("hits=%d walled=%d spentAt=%.1f", #list, evidence().walled or 0, evidence().spentAt or -1)
+    end)
+    -- Brimstone + Continuum: keeps 2-update multi-hit ticks even across a wrap boundary
+    plan.act(function(player, ctx)
+        for _, t in ipairs(ctx.targets or {}) do if t.npc:Exists() then t.npc:Remove() end end
+        ctx.targets = nil
+        while player:GetCollectibleNum(CollectibleType.COLLECTIBLE_TINY_PLANET) > 0 do
+            player:RemoveCollectible(CollectibleType.COLLECTIBLE_TINY_PLANET)
+        end
+        player:AddCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE, 0, false)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_CONTINUUM, 0, false)
+    end)
+    plan.wait(5)
+    withTargets(plan, { { -430, 0 } }, byRightWall)
+    fire(plan, 1)
+    plan.check("Brimstone + Continuum: keeps interval multi-hits after wrapping", function(_, ctx)
+        local list = hitsOn(ctx, ctx.targets[1].hash)
+        local steady = #list >= 3
+        for i = 2, #list do
+            if list[i].frame - list[i - 1].frame < W().data.brimstoneGap then steady = false end
+        end
+        return steady and (evidence().wrapped or 0) > 0 and (evidence().multi or 0) >= 2,
+            string.format("hits=%d wrapped=%d multi=%d", #list, evidence().wrapped or 0, evidence().multi or 0)
+    end)
+    plan.act(function(player, ctx)
+        for _, t in ipairs(ctx.targets or {}) do if t.npc:Exists() then t.npc:Remove() end end
+        ctx.targets = nil
+        for _, item in ipairs({ "BRIMSTONE", "CONTINUUM" }) do
             local c = CollectibleType["COLLECTIBLE_" .. item]
             while player:GetCollectibleNum(c) > 0 do player:RemoveCollectible(c) end
         end
@@ -1959,6 +2114,42 @@ S.add("WAVE", "tear_shapes", { conditions = true }, function(plan, id)
             string.format("moved line hits=%d (%.2f, tear %.2f) old line hits=%d beamed=%d", #a, got, want, #b,
                 evidence().beamed)
     end)
+    withTargets(plan, { { 105, 0 } }, function(room) return room:GetCenterPos() end)
+    plan.act(function(player, ctx)
+        hits, fired = {}, {}
+        ctx.hits, ctx.fired = hits, fired
+        ctx.beforeRetreat = ctx.targets[1].npc.HitPoints
+        ctx.retreatWave, ctx.retreatUpdates = nil, 0
+        H.shoot(player, "$tears", ctx, 1)
+    end)
+    plan.waitUntil(function(player, ctx)
+        pinAll(player, ctx)
+        for _, wave in ipairs(W().waves()) do
+            if wave.beam then
+                ctx.retreatWave, ctx.retreatStart = wave, wave.rays[1].x
+                return true
+            end
+        end
+        return false, "waiting for the beam wave"
+    end, 120, "the beam wave fired")
+    plan.act(function() H.stopShooting() end)
+    plan.waitUntil(function(player, ctx)
+        ctx.retreatUpdates = ctx.retreatUpdates + 1
+        ctx.spot = ctx.spot - Vector(ctx.retreatWave.speed, 0)
+        pinAll(player, ctx)
+        return ctx.retreatUpdates >= 12
+    end, 20, "the player walks against the beam")
+    plan.wait(3)
+    plan.check("Tractor Beam: a retreating player still sends the wave forward", function(_, ctx)
+        local target = ctx.targets[1]
+        local distance = ctx.retreatWave.rays[1].x - ctx.retreatStart
+        local lost = ctx.beforeRetreat - target.npc.HitPoints
+        local count = #hitsOn(ctx, target.hash)
+        local want = ctx.fired[1].damage
+        return distance >= ctx.retreatWave.speed * 10 and count == 1 and math.abs(lost - want) <= 0.02,
+            string.format("forward=%.1f after %d retreat updates, hits=%d HP lost=%.3f want=%.3f",
+                distance, ctx.retreatUpdates, count, lost, want)
+    end)
     -- the aim turns up once the tear is out: the line turns with it
     withTargets(plan, { { 0, -140 } })
     plan.act(function(player, ctx)
@@ -1999,6 +2190,30 @@ S.add("WAVE", "tear_shapes", { conditions = true }, function(plan, id)
         local list = hitsOn(ctx, ctx.targets[1].hash)
         return #list == 1 and evidence().wrapped >= 1, string.format("hits=%d wrapped=%d", #list, evidence().wrapped)
     end)
+    plan.act(function(player, ctx)
+        for _, t in ipairs(ctx.targets) do if t.npc:Exists() then t.npc:Remove() end end
+        local lipstick = CollectibleType.COLLECTIBLE_MOMS_LIPSTICK
+        ctx.lipstickBefore = player:GetCollectibleNum(lipstick)
+        give(player, lipstick, ctx.lipstickBefore + 1)
+        table.insert(ctx.cleanupFns, function() give(player, lipstick, ctx.lipstickBefore) end)
+        T().resetEvidence()
+    end)
+    withTargets(plan, { { 90, 0 } })
+    plan.require("Continuum: the tear has range to reach this enemy after a full loop", function(player)
+        local room = Game():GetRoom()
+        local loop = room:GetBottomRightPos().X - room:GetTopLeftPos().X + 200
+        return player.TearRange >= loop + 90, string.format("range %.1f, target after loop %.1f", player.TearRange, loop + 90)
+    end)
+    fire(plan, 1)
+    plan.check("Continuum: the same wave hits once before and once after wrapping", function(_, ctx)
+        local t = ctx.targets[1]
+        local list = hitsOn(ctx, t.hash)
+        return #list == 2 and evidence().fired == 1 and evidence().wrapped >= 1
+                and list[1].carrier and list[2].amount < list[1].amount and math.abs(t.lost - sum(list)) < 0.05,
+            string.format("hits=%d wraps=%d HP lost=%.3f, amounts %.3f and %.3f", #list, evidence().wrapped, t.lost,
+                list[1] and list[1].amount or 0, list[2] and list[2].amount or 0)
+    end)
+    plan.act(function(player, ctx) give(player, CollectibleType.COLLECTIBLE_MOMS_LIPSTICK, ctx.lipstickBefore) end)
     dropItem(plan)
     addItem(plan, "MY_REFLECTION")
     withTargets(plan, { { 140, 0 } })

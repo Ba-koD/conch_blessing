@@ -100,6 +100,11 @@
     "detail": "light falloff, not a physical object"
   },
   {
+    "source": "gfx/effects/conch_wave_brimstone_wall.png",
+    "status": "preserved",
+    "detail": "seamless animated beam segments sized by the Wave renderer"
+  },
+  {
     "source": "gfx/effects/flame.png",
     "status": "modelled",
     "detail": "gfx/effects/flame_af3d.png"
