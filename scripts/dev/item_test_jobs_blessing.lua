@@ -6,7 +6,9 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --
 -- Expected amounts come from the user's rules (2026-11-18), never from the
 -- implementation: a new passive comes twice, every trinket absorption twice,
--- every pickup absorbed on touch twice, every heal twice; actives, cards,
+-- every pickup absorbed on touch twice, every heal twice, and with more copies
+-- held as many times as the copies (user decision 2026-12-14; the cases hold
+-- one copy, where it is still twice, unless they say otherwise); actives, cards,
 -- runes, pills and a trinket that only reaches the hand stay single; copies
 -- never double again; and nothing appears on the floor that would not
 -- without the item (the user, 2026-11-19: pickups only add their numbers once
@@ -208,7 +210,7 @@ local function case(bundle, name, build)
 end
 
 -- ------------------------------------------------------------------ lifecycle
--- With n copies a real penny gives 2 coins (n > 0) or 1 (n == 0). The copies
+-- With n copies a real penny gives max(2, n) coins (n > 0) or 1 (n == 0). The copies
 -- are set as items handed back (FirstTime false): acquiring the item doubles
 -- it like any other item, so a first-time add would give two (its own case).
 C.JOBS_BLESSING = { change = function(player, item, previous, wanted)
@@ -221,10 +223,11 @@ end, stage = function(plan, _, n)
     snapshot(plan)
     plan.act(function(_, ctx) ctx.p = spawn(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, 0, 90) end)
     take(plan, "a penny", "p")
-    plan.check(string.format("a penny gives %d coin(s) with %d cop%s", n > 0 and 2 or 1, n, n == 1 and "y" or "ies"),
+    local want = n > 0 and math.max(2, n) or 1
+    plan.check(string.format("a penny gives %d coin(s) with %d cop%s", want, n, n == 1 and "y" or "ies"),
         function(player, ctx)
             local d = player:GetNumCoins() - ctx.before.coins
-            return d == (n > 0 and 2 or 1), "coins +" .. d
+            return d == want, "coins +" .. d
         end)
 end }
 
@@ -572,7 +575,8 @@ pedestalCase("breakfast", "two Breakfasts: two containers' and two heals' worth,
                 evidence().itemHearts - ctx.itemHearts0)
     end)
 
--- Job's Blessing itself is an item like any other: taken, it comes twice.
+-- Job's Blessing itself is an item like any other: taken, it comes as many
+-- times as the copies held before it, never fewer than twice (2, then 4).
 case("items", "itself", function(plan)
     requireModule(plan)
     plan.act(function(player, ctx)
@@ -583,6 +587,12 @@ case("items", "itself", function(plan)
     plan.check("taking Job's Blessing gives two of it", function(player)
         local n = player:GetCollectibleNum(jobId(), true)
         return n == 2, "held " .. n
+    end)
+    plan.act(function(_, ctx) ctx.p = spawn(PickupVariant.PICKUP_COLLECTIBLE, jobId(), 0, 90) end)
+    take(plan, "a second Job's Blessing", "p")
+    plan.check("taking another while holding two gives two more: four held", function(player)
+        local n = player:GetCollectibleNum(jobId(), true)
+        return n == 4, "held " .. n
     end)
 end)
 
@@ -756,12 +766,95 @@ case("items", "innate_trinket", function(plan)
     end)
 end)
 
+-- Taken one right after another, before any copy arrives (user request
+-- 2026-12-14: "처리 순서"): two Job's Blessings end as two after each other
+-- do (four), and a passive taken right after one counts the copies still on
+-- the way (holding two: four of it); nothing more arrives afterwards.
+case("items", "order", function(plan)
+    requireModule(plan)
+    plan.act(function(player, ctx)
+        ctx.given0 = evidence().collectibles
+        player:AddCollectible(jobId(), 0, true)
+        player:AddCollectible(jobId(), 0, true)
+    end)
+    plan.waitUntil(function(player) return settled(player), "copies on the way" end, 30, "the copies have arrived")
+    plan.wait(10)
+    plan.check("two taken in one update: four held, two copies given", function(player, ctx)
+        local n = player:GetCollectibleNum(jobId(), true)
+        local given = evidence().collectibles - ctx.given0
+        return n == 4 and given == 2, string.format("held %d, copies given %d", n, given)
+    end)
+    plan.act(function(player, ctx)
+        S.collectible(player, jobId(), 2)
+        ctx.onion0 = player:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION, true)
+        player:AddCollectible(jobId(), 0, true)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true)
+    end)
+    plan.waitUntil(function(player) return settled(player), "copies on the way" end, 30, "the copies have arrived")
+    plan.wait(10)
+    plan.check("holding two, Job's Blessing then a passive in one update: four of each", function(player, ctx)
+        local n = player:GetCollectibleNum(jobId(), true)
+        local onion = player:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION, true) - ctx.onion0
+        return n == 4 and onion == 4, string.format("held %d, passive +%d", n, onion)
+    end)
+end)
+
+-- Copies stack (user decision 2026-12-14): with three held, everything comes
+-- three times: a nickel's coins, half a heart, a passive and a smelt.
+case("items", "stack", function(plan)
+    requireModule(plan)
+    plan.act(function(player, ctx)
+        H.suppressRandomGoldenPedestals(ctx)
+        player:AddMaxHearts(12 - player:GetMaxHearts())
+        player:AddHearts(2 - player:GetHearts())
+    end)
+    hold(plan, 3)
+    snapshot(plan)
+    plan.act(function(_, ctx) ctx.p = spawn(PickupVariant.PICKUP_COIN, CoinSubType.COIN_NICKEL, 0, 90) end)
+    take(plan, "a nickel", "p")
+    plan.act(function(_, ctx) ctx.p = spawn(PickupVariant.PICKUP_HEART, HeartSubType.HEART_HALF, 0, 90) end)
+    take(plan, "half a red heart", "p")
+    plan.act(function(player, ctx)
+        ctx.onion0 = player:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION, true)
+        ctx.p = spawn(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, 0, 90)
+    end)
+    take(plan, "a passive pedestal", "p")
+    plan.act(function(player, ctx)
+        ctx.smelt0 = smeltedOf(player, FIXTURE_TRINKET)
+        player:AddTrinket(FIXTURE_TRINKET, false)
+        player:UseActiveItem(CollectibleType.COLLECTIBLE_SMELTER, UseFlag.USE_NOANIM)
+    end)
+    plan.waitUntil(function(player, ctx) return smeltedOf(player, FIXTURE_TRINKET) - ctx.smelt0 >= 3, "smelted" end,
+        40, "the smelt comes three times")
+    plan.wait(5)
+    plan.check("with three copies: a nickel gives 15 coins, half a heart heals 1.5, a passive 3 copies, a smelt 3",
+        function(player, ctx)
+            local d = delta(ctx.before, wallet(player))
+            local onion = player:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION, true) - ctx.onion0
+            local smelt = smeltedOf(player, FIXTURE_TRINKET) - ctx.smelt0
+            return d.coins == 15 and d.red == 3 and onion == 3 and smelt == 3,
+                string.format("passive +%d smelted %+d; %s", onion, smelt, describeDelta(d))
+        end)
+end)
+
 -- D4 rerolls every item; a reroll replaces (FirstTime false, measured), so it
 -- brings no copy and the item total does not grow (D4 may lose an item). Job's
 -- Blessing is held as an innate item here, which D4 does not reroll, so it is
 -- still held while every new item arrives. It runs last in the shared run:
--- what D4 leaves behind is random.
+-- what D4 leaves behind is random. An item D4 rolls may itself hand over a
+-- new item (measured 2026-12-15: Astro's Blood Of Hatred adds itself once
+-- more as a first pickup), which is an acquisition like any other and comes
+-- with its copy; so the first-time adds of passives seen during the reroll,
+-- less the copies themselves, are what may grow the total and bring copies.
 local D4_GROUP = "ConchBlessingJobsBlessingBench"
+local d4Watch
+if ModCallbacks.MC_POST_ADD_COLLECTIBLE then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, function(_, id, _, firstTime)
+        if not d4Watch or not firstTime then return end
+        local config = Isaac.GetItemConfig():GetCollectible(id)
+        if config and config.Type ~= ItemType.ITEM_ACTIVE then d4Watch.first = d4Watch.first + 1 end
+    end)
+end
 case("items", "d4", function(plan)
     requireModule(plan)
     plan.require("REPENTOGON's innate items", function(player)
@@ -784,15 +877,21 @@ case("items", "d4", function(plan)
         ctx.total = player:GetCollectibleCount()
         ctx.given = evidence().collectibles
         ctx.notFirst = evidence().notFirst
+        d4Watch = { first = 0 }
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        table.insert(ctx.cleanupFns, function() d4Watch = nil end)
         player:UseActiveItem(CollectibleType.COLLECTIBLE_D4, UseFlag.USE_NOANIM)
     end)
     plan.wait(6)
     plan.check("D4's new items are no acquisitions: seen while held, no copy, the total does not grow", function(player, ctx)
         local seen = evidence().notFirst - ctx.notFirst
-        return seen >= 3 and J()._test.holds(player) and player:GetCollectibleCount() <= ctx.total
-            and evidence().collectibles == ctx.given,
-            string.format("rerolled adds seen %d, total %d -> %d, copies given %d", seen, ctx.total,
-                player:GetCollectibleCount(), evidence().collectibles - ctx.given)
+        local copies = evidence().collectibles - ctx.given
+        local handed = (d4Watch and d4Watch.first or 0) - copies -- new items something D4 rolled handed over
+        d4Watch = nil
+        return seen >= 3 and J()._test.holds(player) and copies == handed
+            and player:GetCollectibleCount() <= ctx.total + handed + copies,
+            string.format("rerolled adds seen %d, total %d -> %d, copies given %d, first pickups handed over by a rolled item %d",
+                seen, ctx.total, player:GetCollectibleCount(), copies, handed)
     end)
 end)
 
@@ -1029,6 +1128,20 @@ local function observe(name, fn) -- the offline bench loads this without these
     if ModCallbacks[name] then ConchBlessing:AddCallback(ModCallbacks[name], fn) end
 end
 local STOPPED = { "hush", "dark", "light", "halo", "rest", "rise", "fade" }
+local updatesRun = 0 -- game updates that ran (the slowed ones too)
+ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function() updatesRun = updatesRun + 1 end)
+-- Where the shot is after the scene placed it for the next frame, and as each
+-- update is offered (before the scene decides).
+if type(ConchBlessing.AddPriorityCallback) == "function" then
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_RENDER, 1000, function()
+        if trace and trace.shot then trace.placed = trace.shot.Position.X end
+    end)
+    if ModCallbacks.MC_PRE_UPDATE then
+        ConchBlessing:AddPriorityCallback(ModCallbacks.MC_PRE_UPDATE, -1000, function()
+            if trace and trace.shot then trace.offered = trace.shot.Position.X end
+        end)
+    end
+end
 ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
     if not trace then return end
     local name = J().scene.phase()
@@ -1039,9 +1152,12 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
         -- How far an enemy shot and Isaac (walking right) go in each frame.
         local here, his = trace.shot.Position, Isaac.GetPlayer(0).Position
         if trace.last then
-            trace.moved[#trace.moved + 1] = { (here - trace.last):Length(), (his - trace.his):Length() }
+            local st = J().scene._test and J().scene._test.state() or {}
+            trace.moved[#trace.moved + 1] = { (here - trace.last):Length(), (his - trace.his):Length(),
+                updatesRun - trace.ran, here.X, st.acc or 0, st.updates or 0, tostring(st.ran),
+                trace.placed or 0, trace.offered or 0 }
         end
-        trace.last, trace.his = here, his
+        trace.last, trace.his, trace.ran = here, his, updatesRun
     end
 end)
 observe("MC_POST_PLAYER_RENDER", function(_, player)
@@ -1136,7 +1252,8 @@ S.add(KEY, "sword", GROUPS, function(plan)
         ctx.expectRestart = true
         trace = { order = {}, frames = {}, updates = {}, draws = {}, moved = {} }
         player.Position = room():GetCenterPos() + Vector(-200, 80)
-        local shot = Isaac.Spawn(EntityType.ENTITY_PROJECTILE, 0, 0, room():GetCenterPos() + Vector(-200, -80), Vector(8, 0), nil)
+        -- Slow enough to stay clear of the right wall for all five seconds of slowing.
+        local shot = Isaac.Spawn(EntityType.ENTITY_PROJECTILE, 0, 0, room():GetCenterPos() + Vector(-220, -80), Vector(5, 0), nil)
         shot:ToProjectile().FallingSpeed, shot:ToProjectile().FallingAccel = 0, -0.1
         trace.shot = shot
         lookKeys = { [ButtonAction.ACTION_RIGHT] = true }
@@ -1160,6 +1277,21 @@ S.add(KEY, "sword", GROUPS, function(plan)
         local seen = table.concat(trace.order, " ")
         return seen == wanted or seen == wanted .. " done", "seen: " .. seen
     end)
+    plan.note("the shot frame by frame while it slows (step, updates that ran, x, acc, updates, ran, placed, offered)", function()
+        local rows, worst, at = {}, 0, 1
+        for i, row in ipairs(trace.moved) do
+            if i > 1 and math.abs(row[1] - trace.moved[i - 1][1]) > worst then
+                worst, at = math.abs(row[1] - trace.moved[i - 1][1]), i
+            end
+        end
+        for i, row in ipairs(trace.moved) do
+            if i <= 30 or math.abs(i - at) <= 8 then
+                rows[#rows + 1] = string.format("%d:%.1f/%d/%.1f/%.2f/%d/%s/placed%.1f/offered%.1f", i, row[1],
+                    row[3] or -1, row[4] or 0, row[5] or 0, row[6] or 0, row[7] or "?", row[8] or 0, row[9] or 0)
+            end
+        end
+        return string.format("worst jolt %.2f at frame %d; %s", worst, at, table.concat(rows, " "))
+    end)
     plan.check("the world and Isaac slowed down together, then all stood still", function()
         local stopped = 0
         for _, name in ipairs(STOPPED) do stopped = stopped + (trace.updates[name] or 0) end
@@ -1174,7 +1306,7 @@ S.add(KEY, "sword", GROUPS, function(plan)
             if i % 24 == 1 then steps[#steps + 1] = string.format("%.1f", row[1]) end
         end
         local rest = n > 0 and trace.moved[n][2] or -1
-        return n >= 200 and stopped == 0 and first > 30 and last < 1 and jolt < 1 and his < 0.5 and trace.moved[24][2] > 1,
+        return n >= 200 and stopped == 0 and first > 20 and last < 1 and jolt < 1 and his < 0.5 and trace.moved[24][2] > 1,
             string.format("%d frames; the shot's steps %s, biggest jolt %.2f; Isaac's longest step in the last ten %.2f, his last %.2f; "
                 .. "updates while stopped=%d", n, table.concat(steps, " "), jolt, his, rest, stopped)
     end)
@@ -1324,6 +1456,406 @@ S.add(KEY, "looks", GROUPS, function(plan)
         end)
         plan.act(function() esc, trace = nil, nil end)
         plan.wait(10)
+    end
+end)
+S.rows[#S.rows].manual = true
+
+-- The camera while time slows (a measurement, run by name only; user report
+-- 2026-12-14 "시점이 매끄럽지않고 끊겨보이는데"): in a room wider than the
+-- screen Isaac walks right, the scene slows the world down, and every render
+-- frame logs how far the screen scrolled and how far Isaac moved on the
+-- screen. No R Key here: the scene stops once it has slowed down.
+local camTrace
+local function scrollX() return Game():GetRoom():GetRenderScrollOffset()[camTrace and camTrace.axis or "X"] end
+ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
+    if not camTrace or J().scene.phase() ~= "slow" then return end
+    local player = Isaac.GetPlayer(0)
+    local axis = camTrace.axis
+    local fixed = Isaac.WorldToScreen(camTrace.fixed)
+    local his = Isaac.WorldToScreen(player.Position)
+    if camTrace.lastFixed then
+        camTrace.rows[#camTrace.rows + 1] = { fixed[axis] - camTrace.lastFixed[axis], his[axis] - camTrace.lastHis[axis],
+            camTrace.updates, player.Position[axis], camTrace.afterUpdate or 0, camTrace.preRender or 0, scrollX() }
+    end
+    camTrace.lastFixed, camTrace.lastHis, camTrace.updates, camTrace.afterUpdate = fixed, his, 0, nil
+end)
+if type(ConchBlessing.AddPriorityCallback) == "function" then
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_UPDATE, 1000, function()
+        if not camTrace then return end
+        camTrace.updates = (camTrace.updates or 0) + 1
+        camTrace.afterUpdate = scrollX()
+    end)
+    if ModCallbacks.MC_PRE_RENDER then
+        ConchBlessing:AddPriorityCallback(ModCallbacks.MC_PRE_RENDER, -1000, function()
+            if camTrace then camTrace.preRender = scrollX() end
+        end)
+    end
+end
+
+local function stepsNote(rows, col, label)
+    local worst, at, out = 0, 1, {}
+    for i = 2, #rows do
+        local d = math.abs(rows[i][col] - rows[i - 1][col])
+        if d > worst then worst, at = d, i end
+    end
+    for i, row in ipairs(rows) do
+        if i <= 24 or math.abs(i - at) <= 6 or i % 20 == 0 then
+            out[#out + 1] = string.format("%d:%.2f/%d", i, row[col], row[3] or 0)
+        end
+    end
+    return string.format("%s: %d frames, worst jolt %.2f at %d; %s", label, #rows, worst, at, table.concat(out, " ")), worst
+end
+
+S.add(KEY, "slow_camera", GROUPS, function(plan)
+    requireModule(plan)
+    -- A room larger than the screen: walking right in a wide one, down in a tall one.
+    local PREFER = { [6] = 1, [8] = 2, [4] = 3, [10] = 4, [11] = 4, [9] = 5, [12] = 5, [7] = 6, [5] = 7 }
+    local TALL = { [4] = true, [5] = true }
+    local function findRoom(ctx)
+        local rooms, best, rank = Game():GetLevel():GetRooms(), nil, 99
+        for i = 0, rooms.Size - 1 do
+            local desc = rooms:Get(i)
+            local data = desc and desc.Data
+            local r = data and data.Type == RoomType.ROOM_DEFAULT and PREFER[data.Shape]
+            if r and r < rank then best, rank, ctx.shape = desc.SafeGridIndex, r, data.Shape end
+        end
+        ctx.wideRoom, ctx.tall = best, TALL[ctx.shape] == true
+        return best ~= nil
+    end
+    for _ = 1, 4 do
+        plan.act(function(_, ctx)
+            if ctx.wideRoom or findRoom(ctx) then return end
+            Isaac.ExecuteCommand("reseed")
+        end)
+        plan.wait(20)
+    end
+    plan.act(function(_, ctx) if ctx.wideRoom then Game():ChangeRoom(ctx.wideRoom) end end)
+    plan.require("a room wider than the screen on this floor", function(_, ctx)
+        return ctx.wideRoom and true or nil, string.format("room %s shape %s", tostring(ctx.wideRoom), tostring(ctx.shape))
+    end)
+    plan.waitUntil(function() return Game():GetRoom():GetRoomShape() ~= RoomShape.ROOMSHAPE_1x1 end, 60, "in the wide room")
+    plan.act(function(_, ctx)
+        local scene = J().scene
+        local done, mode = scene.done, scene.cameraMode
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        ctx.cleanupFns[#ctx.cleanupFns + 1] = function()
+            scene.done, scene.cameraMode = done, mode
+            scene.stop()
+            lookKeys, camTrace = nil, nil
+        end
+        scene.done = function() return false end -- no R Key here
+        for _, e in ipairs(Isaac.GetRoomEntities()) do
+            if e:ToNPC() or e.Type == EntityType.ENTITY_PROJECTILE then e:Remove() end
+        end
+        ctx.camRuns = {}
+    end)
+    for _, mode in ipairs({ "none", "snap" }) do
+        plan.act(function(player, ctx)
+            J().scene.cameraMode = mode
+            if player:GetCollectibleNum(jobId()) == 0 then player:AddCollectible(jobId(), 0, false) end
+            local r = room()
+            if ctx.tall then -- beside the doors' line
+                player.Position = Vector(r:GetCenterPos().X + 60, r:GetTopLeftPos().Y + 40)
+                lookKeys = { [ButtonAction.ACTION_DOWN] = true }
+            else
+                player.Position = Vector(r:GetTopLeftPos().X + 40, r:GetCenterPos().Y + 60)
+                lookKeys = { [ButtonAction.ACTION_RIGHT] = true }
+            end
+            player.Velocity = Vector.Zero
+        end)
+        plan.wait(40) -- walking, the screen scrolling with him
+        plan.act(function(player, ctx)
+            camTrace = { rows = {}, fixed = room():GetCenterPos(), axis = ctx.tall and "Y" or "X" }
+            ctx.camRuns[mode] = camTrace
+            ctx.started = J().scene.start(player)
+        end)
+        plan.waitUntil(function() return J().scene.phase() ~= "slow", tostring(J().scene.phase()) end, 400, "the slowing ends")
+        plan.act(function(player, ctx)
+            lookKeys = nil
+            J().scene.stop()
+            camTrace.endRoom = Game():GetRoom():GetRoomShape()
+        end)
+        plan.wait(20)
+        plan.note(mode .. ": the screen scrolling frame by frame (step, updates that ran)", function(_, ctx)
+            local run = ctx.camRuns[mode]
+            return (stepsNote(run.rows, 1, "scroll")) .. string.format(" (shape %s, end shape %s%s)", tostring(ctx.shape),
+                tostring(run.endRoom), ctx.started and "" or ", the scene did not start")
+        end)
+        plan.note(mode .. ": Isaac on the screen frame by frame (step, updates that ran)", function(_, ctx)
+            return (stepsNote(ctx.camRuns[mode].rows, 2, "Isaac on screen"))
+        end)
+    end
+end)
+S.rows[#S.rows].manual = true
+
+-- What SnapToPosition takes (a measurement, run by name only): in the same
+-- wide room, Isaac standing, the camera is put where the screen's middle
+-- already is, then 20 to the right of it, then back, and each frame logs
+-- the screen's middle in the room before and after.
+local probe
+-- The room position at the screen's middle, from two WorldToScreen points.
+local function screenMiddle()
+    local o, ux, uy = Isaac.WorldToScreen(Vector(0, 0)), Isaac.WorldToScreen(Vector(100, 0)), Isaac.WorldToScreen(Vector(0, 100))
+    local ax, ay = (ux.X - o.X) / 100, (uy.Y - o.Y) / 100
+    return Vector((Isaac.GetScreenWidth() / 2 - o.X) / ax, (Isaac.GetScreenHeight() / 2 - o.Y) / ay), ax
+end
+if ModCallbacks.MC_PRE_RENDER and type(ConchBlessing.AddPriorityCallback) == "function" then
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_PRE_RENDER, 1000, function()
+        if not probe or probe.n >= 30 then return end
+        local cam = Game():GetRoom():GetCamera()
+        local mid, scale = screenMiddle()
+        probe.n = probe.n + 1
+        local dx = (probe.n > 10 and probe.n <= 20) and 40 or 0
+        probe.base = probe.base or mid
+        probe.scale = scale
+        probe.rows[probe.n] = { mid.X, mid.Y, Game():GetRoom():GetRenderScrollOffset().X, dx }
+        if probe.n > 3 then cam:SnapToPosition(Vector(probe.base.X + dx, probe.base.Y)) end
+    end)
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_RENDER, 1000, function()
+        if not probe or not probe.rows[probe.n] or probe.rows[probe.n][5] then return end
+        local mid = screenMiddle()
+        local row = probe.rows[probe.n]
+        row[5], row[6], row[7] = mid.X, mid.Y, Game():GetRoom():GetRenderScrollOffset().X
+    end)
+end
+
+S.add(KEY, "camera_probe", GROUPS, function(plan)
+    requireModule(plan)
+    local PREFER = { [6] = 1, [8] = 2, [7] = 3, [9] = 4, [10] = 4, [11] = 4, [12] = 4 }
+    for _ = 1, 10 do
+        plan.act(function(_, ctx)
+            if ctx.wideRoom then return end
+            local rooms = Game():GetLevel():GetRooms()
+            for i = 0, rooms.Size - 1 do
+                local desc = rooms:Get(i)
+                if desc.Data and desc.Data.Type == RoomType.ROOM_DEFAULT and PREFER[desc.Data.Shape] then
+                    ctx.wideRoom, ctx.shape = desc.SafeGridIndex, desc.Data.Shape
+                    return
+                end
+            end
+            Isaac.ExecuteCommand("reseed")
+        end)
+        plan.wait(20)
+    end
+    plan.act(function(_, ctx) if ctx.wideRoom then Game():ChangeRoom(ctx.wideRoom) end end)
+    plan.require("a room wider than the screen", function(_, ctx) return ctx.wideRoom and true or nil, tostring(ctx.shape) end)
+    plan.wait(20)
+    plan.act(function(player, ctx)
+        for _, e in ipairs(Isaac.GetRoomEntities()) do if e:ToNPC() then e:Remove() end end
+        player.Position = room():GetCenterPos()
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        ctx.cleanupFns[#ctx.cleanupFns + 1] = function() probe = nil end
+    end)
+    plan.wait(60)
+    plan.act(function() probe = { n = 0, rows = {} } end)
+    plan.waitUntil(function() return probe.n >= 30 and probe.rows[30][5] ~= nil end, 120, "30 frames")
+    plan.note("the screen's middle before / after each snap (x, y, scroll x; asked dx)", function(player)
+        local out = {}
+        for i, r in ipairs(probe.rows) do
+            out[#out + 1] = string.format("%d:dx%d %.1f,%.1f s%.1f -> %.1f,%.1f s%.1f", i, r[4], r[1], r[2], r[3],
+                r[5] or 0, r[6] or 0, r[7] or 0)
+        end
+        return string.format("Isaac %.1f,%.1f room centre %.1f,%.1f screen %dx%d scale %.3f; ", player.Position.X,
+            player.Position.Y, room():GetCenterPos().X, room():GetCenterPos().Y, Isaac.GetScreenWidth(),
+            Isaac.GetScreenHeight(), probe.scale or 0) .. table.concat(out, " ")
+    end)
+end)
+S.rows[#S.rows].manual = true
+
+-- Every kind of thing while it slows down (a measurement, run by name only;
+-- the room is 1x1, so the camera stands still):
+-- Isaac stands shooting right with Brother Bobby and Guardian Angel, a
+-- Gaper, an Attack Fly, a Hopper and a Pooter (its shots) come at him, a coin
+-- slides and a bomb rolls. Each render frame, before the scene places things
+-- for the next one, each kind's drawn parts are read: its place on the
+-- screen, PositionOffset, a tear's or shot's Height and SpriteOffset. A part
+-- that changes only in the updates that run stands still between them and
+-- then jumps (it holds); a smooth part changes a little every frame.
+local entTrace
+local ENT_KINDS = {
+    { "tear", function(e) return e.Type == EntityType.ENTITY_TEAR end },
+    { "shot", function(e) return e.Type == EntityType.ENTITY_PROJECTILE end },
+    { "bobby", function(e) return e.Type == EntityType.ENTITY_FAMILIAR and e.Variant == FamiliarVariant.BROTHER_BOBBY end },
+    { "orbital", function(e) return e.Type == EntityType.ENTITY_FAMILIAR and e.Variant == FamiliarVariant.GUARDIAN_ANGEL end },
+    { "gaper", function(e) return e.Type == EntityType.ENTITY_GAPER end },
+    { "fly", function(e) return e.Type == EntityType.ENTITY_ATTACKFLY end },
+    { "hopper", function(e) return e.Type == EntityType.ENTITY_HOPPER end },
+    { "pooter", function(e) return e.Type == EntityType.ENTITY_POOTER end },
+    { "coin", function(e) return e.Type == EntityType.ENTITY_PICKUP and e.Variant == PickupVariant.PICKUP_COIN end },
+    { "bomb", function(e) return e.Type == EntityType.ENTITY_BOMB end },
+}
+local ENT_PARTS = { "place", "offset", "height", "sprite" }
+-- A tear's PositionOffset as the engine left it, before the scene glides it.
+if type(ConchBlessing.AddPriorityCallback) == "function" then
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_UPDATE, -1000, function()
+        local t = entTrace and entTrace.on and entTrace.kinds.tear
+        local e = t and t.ptr and t.ptr.Ref
+        if e then t.raw = e.PositionOffset.Y end
+    end)
+    -- and as the scene left it for the next frame, and just before that frame is drawn
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_RENDER, 1000, function()
+        local t = entTrace and entTrace.on and entTrace.kinds.tear
+        local e = t and t.ptr and t.ptr.Ref
+        if e then t.late = e.PositionOffset.Y end
+    end)
+    if ModCallbacks.MC_PRE_RENDER then
+        ConchBlessing:AddPriorityCallback(ModCallbacks.MC_PRE_RENDER, 1000, function()
+            local t = entTrace and entTrace.on and entTrace.kinds.tear
+            local e = t and t.ptr and t.ptr.Ref
+            if e then t.pre = e.PositionOffset.Y end
+        end)
+    end
+end
+-- Only the slowing is read: in normal play the engine moves things between
+-- updates itself, so the normal run's numbers are no measure of smoothness.
+
+local function entParts(e)
+    -- The place in room units: WorldToScreen rounds to half pixels.
+    local s, po, so = e.Position, e.PositionOffset, e.SpriteOffset
+    local moving = e:ToTear() or e:ToProjectile()
+    return { { s.X, s.Y }, { po.X, po.Y }, { 0, moving and moving.Height or 0 }, { so.X, so.Y } }
+end
+
+ConchBlessing:AddCallback(ModCallbacks.MC_POST_RENDER, function()
+    if not entTrace or not entTrace.on then return end
+    if entTrace.slow and J().scene.phase() ~= "slow" then return end
+    local updates = updatesRun - (entTrace.lastUpdates or updatesRun)
+    entTrace.lastUpdates = updatesRun
+    local entities
+    for _, kind in ipairs(ENT_KINDS) do
+        local name, match = kind[1], kind[2]
+        local t = entTrace.kinds[name]
+        if not t then
+            t = { frames = 0, stats = {} }
+            for _, part in ipairs(ENT_PARTS) do t.stats[part] = { worst = 0, holds = 0, moving = 0 } end
+            entTrace.kinds[name] = t
+        end
+        local e = t.ptr and t.ptr.Ref
+        if not e or not e:Exists() or e:IsDead() then
+            e, t.last, t.step = nil, nil, nil
+            entities = entities or Isaac.GetRoomEntities()
+            local young
+            for _, c in ipairs(entities) do
+                if match(c) and c:Exists() and not c:IsDead() and (not young or c.FrameCount < young.FrameCount) then young = c end
+            end
+            if young then e, t.ptr = young, EntityPtr(young) end
+        end
+        if e then
+            local parts = entParts(e)
+            if t.last then
+                local steps = {}
+                for i, part in ipairs(ENT_PARTS) do
+                    local dx, dy = parts[i][1] - t.last[i][1], parts[i][2] - t.last[i][2]
+                    local len = math.sqrt(dx * dx + dy * dy)
+                    steps[i] = { dx, dy, len }
+                    local st = t.stats[part]
+                    if t.step then
+                        local before = t.step[i]
+                        local jolt = math.sqrt((dx - before[1]) ^ 2 + (dy - before[2]) ^ 2)
+                        if jolt > st.worst then st.worst, st.at, st.updates = jolt, t.frames, updates end
+                        -- standing between two moves
+                        if len < 0.01 and before[3] > 0.3 then st.holds = st.holds + 1 end
+                    end
+                    if len > 0.01 then st.moving = st.moving + 1 end
+                end
+                t.step = steps
+                t.frames = t.frames + 1
+                t.seq = t.seq or {}
+                if #t.seq < 70 then
+                    t.seq[#t.seq + 1] = string.format("%.2f/%.2f/%.2f/%d%s", steps[1][3], parts[2][2], parts[3][2], updates,
+                        t.raw and string.format("/raw%.2f/late%.2f/pre%.2f", t.raw, t.late or 0, t.pre or 0) or "")
+                end
+            end
+            t.last = parts
+        end
+    end
+end)
+
+S.add(KEY, "slow_entities", GROUPS, function(plan)
+    requireModule(plan)
+    plan.act(function(player, ctx)
+        local scene = J().scene
+        local done, mode = scene.done, scene.cameraMode
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        ctx.cleanupFns[#ctx.cleanupFns + 1] = function()
+            scene.done, scene.cameraMode = done, mode
+            scene.stop()
+            lookKeys, entTrace = nil, nil
+        end
+        scene.done = function() return false end -- no R Key here
+        player:AddCollectible(CollectibleType.COLLECTIBLE_BROTHER_BOBBY, 0, false)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_GUARDIAN_ANGEL, 0, false)
+        if player:GetCollectibleNum(jobId()) == 0 then player:AddCollectible(jobId(), 0, false) end
+        player.Position = spot(-160, 0)
+        player:SetMinDamageCooldown(900)
+        ctx.runs = {}
+    end)
+    plan.wait(20)
+    for _, slow in ipairs({ false, true }) do
+        local label = slow and "slow" or "normal"
+        plan.act(function(player, ctx)
+            for _, e in ipairs(Isaac.GetRoomEntities()) do
+                if e:ToNPC() or e.Type == EntityType.ENTITY_PROJECTILE or e.Type == EntityType.ENTITY_BOMB
+                    or e.Type == EntityType.ENTITY_PICKUP then e:Remove() end
+            end
+            player.Position = spot(-160, 0)
+            player:SetMinDamageCooldown(900)
+            local function npc(kind, dx, dy)
+                local n = Isaac.Spawn(kind, 0, 0, spot(dx, dy), Vector.Zero, nil):ToNPC()
+                n.MaxHitPoints, n.HitPoints = 100000, 100000
+            end
+            npc(EntityType.ENTITY_GAPER, 160, -60)
+            npc(EntityType.ENTITY_ATTACKFLY, 160, 60)
+            npc(EntityType.ENTITY_HOPPER, 100, 0)
+            npc(EntityType.ENTITY_POOTER, 40, -90)
+            lookKeys = { [ButtonAction.ACTION_SHOOTRIGHT] = true }
+        end)
+        plan.wait(30)
+        plan.act(function(player, ctx)
+            Isaac.Spawn(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, spot(-100, 80),
+                Vector(9, -2), nil)
+            Isaac.Spawn(EntityType.ENTITY_BOMB, BombVariant.BOMB_NORMAL, 0, spot(-100, -80), Vector(8, 2), player)
+            entTrace = { on = true, slow = slow, kinds = {} }
+            ctx.runs[label] = entTrace
+            if slow then ctx.started = J().scene.start(player) end
+        end)
+        if slow then
+            plan.waitUntil(function() return J().scene.phase() ~= "slow", tostring(J().scene.phase()) end, 400, "the slowing ends")
+        else
+            plan.wait(90)
+        end
+        plan.act(function()
+            entTrace.on = false
+            lookKeys = nil
+            J().scene.stop()
+        end)
+        plan.wait(10)
+        plan.note(label .. ": each kind, frames read, then per part the worst jolt (frame, updates that ran there), frames it moved, frames it held", function(_, ctx)
+            local run, out = ctx.runs[label], {}
+            for _, kind in ipairs(ENT_KINDS) do
+                local t = run.kinds[kind[1]]
+                if t and t.frames > 0 then
+                    local parts = {}
+                    for _, part in ipairs(ENT_PARTS) do
+                        local st = t.stats[part]
+                        if st.moving > 0 then
+                            parts[#parts + 1] = string.format("%s %.2f(@%s/%s) moved %d held %d", part, st.worst,
+                                tostring(st.at), tostring(st.updates), st.moving, st.holds)
+                        end
+                    end
+                    out[#out + 1] = string.format("[%s %d: %s]", kind[1], t.frames, table.concat(parts, ", "))
+                else
+                    out[#out + 1] = string.format("[%s: none]", kind[1])
+                end
+            end
+            return table.concat(out, " ") .. (slow and not ctx.started and " (the scene did not start)" or "")
+        end)
+        for _, name in ipairs({ "tear", "gaper", "orbital", "fly", "coin" }) do
+            plan.note(label .. ": " .. name .. " frame by frame (screen step, PositionOffset.Y, Height, updates that ran)", function(_, ctx)
+                local t = ctx.runs[label].kinds[name]
+                return t and t.seq and table.concat(t.seq, " ") or "none"
+            end)
+        end
     end
 end)
 S.rows[#S.rows].manual = true

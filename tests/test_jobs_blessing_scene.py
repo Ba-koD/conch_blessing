@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / 'tests'))
 from test_jobs_blessing import SETUP, source  # noqa: E402
 
 PHASES = 'slow hush dark light halo rest rise fade'
-FRAMES = 210 + 20 + 60 + 60 + 90 + 36 + 120 + 30
+FRAMES = 300 + 20 + 60 + 60 + 90 + 36 + 120 + 30
 
 # Engine doubles the scene draws and sounds with, on top of the item's own.
 ENGINE = r'''
@@ -74,7 +74,11 @@ sounds={}
 function SFXManager() return recorder(sounds) end
 Isaac.GetScreenWidth=function() return 480 end
 Isaac.GetScreenHeight=function() return 270 end
-Isaac.WorldToScreen=function(v) return Vector(v.X,v.Y) end
+-- The screen's middle shows camAt (the engine's camera); a snap moves that
+-- frame only, as in the game.
+camAt=Vector(240,135)
+snaps={}
+Isaac.WorldToScreen=function(v) return Vector(v.X-camAt.X+240,v.Y-camAt.Y+135) end
 Isaac.WorldToRenderPosition=function(v) return Vector(v.X,v.Y) end
 Isaac.GetFrameCount=function() return frame end
 Isaac.GetTime=function() return frame*33 end
@@ -85,7 +89,8 @@ function Game()
     g.GetHUD=function() return {IsVisible=function() return true end} end
     g.GetRoom=function() return {GetType=function() return 1 end,
         GetRenderScrollOffset=function() return Vector(0,0) end, GetRenderMode=function() return 1 end,
-        GetCenterPos=function() return Vector(240,135) end, GetBottomRightPos=function() return Vector(440,240) end} end
+        GetCenterPos=function() return Vector(240,135) end, GetBottomRightPos=function() return Vector(440,240) end,
+        GetCamera=function() return {SnapToPosition=function(_,v) snaps[#snaps+1]={v.X,v.Y} end} end} end
     return g
 end
 local oldPlayer=player
@@ -189,10 +194,103 @@ class SceneTests(unittest.TestCase):
             end
             local still=shot.Position.X==stood
             Scene.onPreUpdate()
-            return own, back, longest<4.1, steps[#steps]<0.1, ran[1]>2*ran[2], ran[1]+ran[2]>40 and ran[1]+ran[2]<65, frozen,
+            return own, back, longest<4.1, steps[#steps]<0.1, ran[1]>2*ran[2], ran[1]+ran[2]>Scene.data.slow*0.19 and ran[1]+ran[2]<Scene.data.slow*0.31, frozen,
                 still, shot.Velocity.X, (shot.Position.X-100)%8
         ''')
         self.assertEqual(result, (True, 0, True, True, True, True, 0, True, 8, 0))
+
+    def test_an_update_left_out_shows_the_glide_again(self):
+        # The engine puts back, before it offers an update, the place a frame
+        # without one gave an entity; the scene shows its glide again.
+        result = self.run_lua('''
+            local p=player(); local shot=thing(9)
+            Scene.start(p); Scene.onPostUpdate()
+            local checked,kept=0,true
+            for i=1,Scene.data.slow do
+                if i%2==0 then
+                    local shown=shot.Position
+                    shot.Position=Vector(shown.X-50,shown.Y)          -- the engine's put-back
+                    if Scene.onPreUpdate()==true then
+                        checked=checked+1
+                        kept=kept and shot.Position.X==shown.X
+                    else
+                        shot.Position=shot.Position+shot.Velocity; Scene.onPostUpdate()
+                    end
+                end
+                Scene.onRender()
+            end
+            return checked>10, kept
+        ''')
+        self.assertEqual(result, (True, True))
+
+    def test_a_falling_tears_height_glides_and_is_given_back_for_each_update(self):
+        # The engine sets a tear's PositionOffset from its Height in updates
+        # only; while time slows it glides between them like its place.
+        result = self.run_lua('''
+            local p=player(); local tear=thing(2); tear.PositionOffset=Vector(0,-20)
+            Scene.start(p); Scene.onPostUpdate()
+            local last,steps,given,falls=nil,{},true,0
+            for i=1,Scene.data.slow do
+                if i%2==1 and i>1 and Scene.onPreUpdate()~=true then
+                    given=given and tear.PositionOffset.Y==-20+falls     -- its own height back for the update
+                    falls=falls+1
+                    tear.PositionOffset=Vector(0,tear.PositionOffset.Y+1)   -- one engine update: it falls
+                    tear.Position=tear.Position+tear.Velocity; Scene.onPostUpdate()
+                end
+                Scene.onRender()
+                local y=tear.PositionOffset.Y
+                if last then steps[#steps+1]=y-last end
+                last=y
+            end
+            local still,biggest=0,0
+            for i=3,#steps-10 do -- from its first fall on, when its step is known
+                if steps[i]==0 then still=still+1 end
+                biggest=math.max(biggest,steps[i])
+            end
+            return still, biggest<=0.55, given
+        ''')
+        self.assertEqual(result, (0, True, True))
+
+    def test_the_camera_follows_smoothly_whatever_the_engine_does(self):
+        result = self.run_lua('''
+            local p=player(); gamePlayers={p}; roomEntities[#roomEntities+1]=p
+            Scene.start(p); Scene.onPostUpdate()
+            local engine={}
+            for i=1,Scene.data.slow do
+                -- the engine's camera: ahead after an update, back after a frame without one
+                camAt=Vector(camAt.X+(i%2==0 and 3 or -1), camAt.Y)
+                engine[#engine+1]=camAt.X
+                if i%2==0 and Scene.onPreUpdate()~=true then
+                    p.Position=p.Position+Vector(4,0); Scene.onPostUpdate()
+                end
+                Scene.onPreRender(); Scene.onRender()
+            end
+            local first=snaps[1] and snaps[1][1]
+            local worst=0
+            for i=3,#snaps do
+                worst=math.max(worst, math.abs((snaps[i][1]-snaps[i-1][1])-(snaps[i-1][1]-snaps[i-2][1])))
+            end
+            -- it starts where the engine had it on its third frame
+            return #snaps==Scene.data.slow-2, first==engine[3], worst<0.5, snaps[#snaps][1]>first
+        ''')
+        self.assertEqual(result, (True, True, True, True))
+
+    def test_the_camera_is_let_go_with_the_key_and_starts_over_in_a_new_room(self):
+        result = self.run_lua('''
+            local p=player(); gamePlayers={p}
+            Scene.start(p); Scene.onPostUpdate()
+            for _=1,5 do Scene.onPreRender(); Scene.onRender() end
+            local held=#snaps
+            Scene.onNewRoom()                                   -- walked out while it slows down
+            Scene.onPreRender(); Scene.onPreRender()
+            local watched=#snaps==held
+            Scene.onPreRender()
+            local again=#snaps==held+1
+            Scene.close()                                       -- the key: the engine has it back
+            Scene.onPreRender()
+            return held, watched, again, #snaps==held+1
+        ''')
+        self.assertEqual(result, (3, True, True, True))
 
     def test_a_held_up_item_and_a_room_transition_are_waited_for_at_full_speed(self):
         result = self.run_lua('''

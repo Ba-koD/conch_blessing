@@ -727,7 +727,7 @@ return {
             name = "Job's Blessing",
             description = "Twice as much as he had before",
             eid = {
-                "Passive items, pickups, smelted trinkets and healing are doubled",
+                "Passive items, pickups, smelted trinkets and healing are multiplied by the number of Job's Blessings held",
                 "#{{Pill}} Held pills become horse pills",
                 "#{{Warning}} After a hit: 1/10000 chance every 4 frames to use {c:R_KEY} R Key and lose this item",
                 "#{{Warning}} Requires REPENTOGON!",

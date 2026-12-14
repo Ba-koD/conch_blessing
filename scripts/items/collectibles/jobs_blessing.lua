@@ -1,8 +1,16 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- 욥의 축복 (Job's Blessing), the Magic Conch's positive answer to Damocles
 -- (user design 2026-11-18): everything its holder acquires comes twice
--- ("이전 모든 소유보다 갑절을 주신지라", Job 42:10). Nothing is paid twice, and
--- one copy or many are alike.
+-- ("이전 모든 소유보다 갑절을 주신지라", Job 42:10). Nothing is paid twice.
+--
+-- Copies stack (user decision 2026-12-14): everything comes as many times as
+-- the Job's Blessings the player holds, never fewer than twice. Taking it is
+-- an acquisition like any other, so it brings as many of itself as were held
+-- before (at least two): the first one comes as two, a third while holding
+-- two makes four, then eight. The user had seen the first pickup's second
+-- copy as a bug and chose this count rule to describe it; with two or more
+-- held it is the count, and the "never fewer than twice" only shows while
+-- someone holds exactly one (a copy handed back without its pickup).
 --
 -- Damocles' sword hangs over it too (user decision 2026-12-08), but it does
 -- not kill: once the holder has been hit it may fall on any fourth update, and
@@ -16,8 +24,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- items or sources:
 -- * Items: every collectible acquisition is one engine event, AddCollectible
 --   with its FirstTime flag (REPENTOGON's MC_POST_ADD_COLLECTIBLE). A passive
---   or familiar that enters the inventory for the first time brings one more
---   copy, with its own pickup consumables, wherever it came from: a pedestal,
+--   or familiar that enters the inventory for the first time brings more
+--   copies (one fewer than the multiplier), with their own pickup consumables, wherever it came from: a pedestal,
 --   a shop or deal, or another effect handing over a new item (Golden Items'
 --   golden pedestal, Two Faced Penny's payout). A Quarter therefore gives 50
 --   cents: two Quarters, 25 each; the coins themselves are not doubled again.
@@ -28,7 +36,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   acquisition: the engine itself adds it with FirstTime false.
 -- * Trinkets: every way a trinket is absorbed (smelted) is one engine event,
 --   REPENTOGON's MC_POST_TRIGGER_TRINKET_ADDED, with the trinket landing in the
---   smelted inventory; that inventory then grows once more by the same amount
+--   smelted inventory; that inventory then grows again by the same amount
 --   (Smelter, Gulp!, Marbles, a debris absorbed at a touch, another mod's
 --   AddSmeltedTrinket). Measured 2026-11-19: the Smelter's event fires before
 --   its smelted count rises and AddSmeltedTrinket's after, and every smelted
@@ -42,7 +50,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   nothing is spawned or changed on the floor (the user, 2026-11-19: "소환,
 --   생성 등등 전부 건들지말라고"); what the pickup added is added once more.
 --   The holder's numbers are read as the engine's collision starts and after
---   it ends, and every number that rose rises by the same amount again: coins
+--   it ends, and every number that rose rises again by the same amount: coins
 --   (a nickel 5 more), keys, bombs, giga bombs, poop, active charge and luck
 --   (a lucky penny). Hearts double through the healing rule below. A price
 --   paid is a fall and stays as it is. Other mods' own pickups get no handling
@@ -52,7 +60,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   taken. Cards, runes and pills are kept to be used, not absorbed, and stay
 --   single; every pill in the holder's pocket becomes its horse pill (user
 --   request 2026-12-08), while one on the floor stays as it is.
--- * Healing: every heart added to the holder is added twice, a pickup's or
+-- * Healing: every heart added to the holder is multiplied, a pickup's or
 --   anything else's (an active, a room reward, an item's own consumables).
 --   Heart containers come with the item copies and broken hearts are a cost;
 --   neither is healing. Health that does not fit is lost, as a double heart's
@@ -102,6 +110,7 @@ M.notAbsorbed = {
 M.data = {
     swordChance = 0.0001, -- each roll once the holder has been hit
     swordInterval = 4,    -- updates between two rolls, as Damocles rolls
+    least = 2,            -- the multiplier with fewer copies held (the first pickup's two)
 }
 M.settleUpdates = 1 -- whole updates with an empty item queue before an item copy arrives
 M.smeltSweep = 30   -- updates between full smelted-inventory checks (silent changes)
@@ -135,7 +144,7 @@ local addHearts = callbackId("MC_PRE_PLAYER_ADD_HEARTS")
 local addedHearts = callbackId("MC_POST_PLAYER_ADD_HEARTS")
 M.available = addCollectible ~= nil and pickupCollision ~= nil and prePickupCollision ~= nil
 
-local pending = {}   -- [GetPtrHash(player)] = { list = { collectible ids }, empty = updates seen empty }
+local pending = {}   -- [GetPtrHash(player)] = { list = { { id, copies } }, empty = updates seen empty }
 local smelted = {}   -- [GetPtrHash(player)] = { counts = { [id] = { n, g } }, dirty = { [id] = true }, gains, at }
 local touching = {}  -- [GetPtrHash(player)] = the holder's numbers as the engine's pickup collision began
 local giving = nil   -- GetPtrHash of the player a copy is being given to right now
@@ -167,8 +176,42 @@ local function holds(player)
     return id > 0 and alive(player) and player:GetCollectibleNum(id) > 0
 end
 
+-- How many times everything comes: the copies held, never fewer than
+-- M.data.least.
+local function multiplier(held)
+    return math.max(M.data.least, math.floor(tonumber(held) or 0))
+end
+
+-- The Job's Blessings a player holds, counting the copies still on the way
+-- (they wait for the item queue): anything taken or healed meanwhile is
+-- multiplied as it will be once they arrive, so the order things are taken in
+-- never changes the result (the user, 2026-12-14: "처리 순서").
+local function heldCount(player)
+    local item = itemId()
+    local n = player:GetCollectibleNum(item)
+    local entry = pending[GetPtrHash(player)]
+    if entry then
+        for _, copy in ipairs(entry.list) do
+            if copy.id == item then n = n + copy.copies end
+        end
+    end
+    return n
+end
+
+-- The multiplier right now (heals, pickups, absorptions).
+local function timesNow(player) return multiplier(heldCount(player)) end
+
+-- The multiplier for an acquisition of `id`, fixed as it lands: Job's
+-- Blessing itself counts the copies held before it (the one that just landed
+-- is not one of them, the ones still on the way are).
+local function timesFor(player, id)
+    local held = heldCount(player)
+    if id == itemId() then held = held - 1 end
+    return multiplier(held)
+end
+
 -- Whether a collectible entering the inventory for the first time comes
--- twice: every one but an active, glitched items (negative IDs) included.
+-- again: every one but an active, glitched items (negative IDs) included.
 local function collectibleDoubles(id, config)
     if type(id) ~= "number" or id == 0 or not config then return false end
     return config.Type ~= ItemType.ITEM_ACTIVE
@@ -179,11 +222,11 @@ local function absorbedOnTouch(variant)
     return type(variant) == "number" and not M.notAbsorbed[variant]
 end
 
--- The amount a heart addition becomes: healing doubles, nothing else does.
-local function healAmount(amount, healthType)
+-- The amount a heart addition becomes: healing is multiplied, nothing else is.
+local function healAmount(amount, healthType, times)
     if type(amount) ~= "number" or amount <= 0 then return nil end
     if type(healthType) ~= "number" or healthType & HEAL == 0 or healthType & ~HEAL ~= 0 then return nil end
-    return amount * 2
+    return amount * (times or M.data.least)
 end
 
 -- ------------------------------------------------------------------ pickup numbers
@@ -274,24 +317,27 @@ local function addLuck(player, amount)
     player:EvaluateItems()
 end
 
--- Add once more everything a pickup added.
-local function repeatRises(player, gained)
+-- Add everything a pickup added `extra` more times.
+local function repeatRises(player, gained, extra)
+    extra = extra or (M.data.least - 1)
+    if extra <= 0 then return end
     for _, number in ipairs(NUMBERS) do
         local amount = gained[number.name]
         if amount then
-            number.add(player, amount)
-            evidence.added[number.name] = (evidence.added[number.name] or 0) + amount
+            number.add(player, amount * extra)
+            evidence.added[number.name] = (evidence.added[number.name] or 0) + amount * extra
         end
     end
     for slot, row in pairs(gained.charge) do
+        local amount = row.amount * extra
         if method(player, "AddActiveCharge") then
-            player:AddActiveCharge(row.amount, slot, true, row.overcharge, false)
+            player:AddActiveCharge(amount, slot, true, row.overcharge, false)
         else
-            player:SetActiveCharge(player:GetActiveCharge(slot) + player:GetBatteryCharge(slot) + row.amount, slot)
+            player:SetActiveCharge(player:GetActiveCharge(slot) + player:GetBatteryCharge(slot) + amount, slot)
         end
-        evidence.added.charge = (evidence.added.charge or 0) + row.amount
+        evidence.added.charge = (evidence.added.charge or 0) + amount
     end
-    if gained.luck then addLuck(player, gained.luck) end
+    if gained.luck then addLuck(player, gained.luck * extra) end
 end
 
 -- ------------------------------------------------------------------ the sword
@@ -377,15 +423,21 @@ local function growPills(player)
     end
 end
 
-local function giveCollectible(player, id)
+local function giveCollectible(player, id, copies)
     local hash = GetPtrHash(player)
     giving = hash
-    local ok, err = pcall(function() player:AddCollectible(id, 0, true) end)
+    local done = 0
+    local ok, err = pcall(function()
+        for _ = 1, copies or 1 do
+            player:AddCollectible(id, 0, true)
+            done = done + 1
+        end
+    end)
     giving = nil
     given[hash] = given[hash] or {}
     given[hash][id] = Game():GetFrameCount()
-    if ok then evidence.collectibles = evidence.collectibles + 1
-    else ConchBlessing.printError("Job's Blessing: giving a copy of item " .. tostring(id) .. " failed: " .. tostring(err)) end
+    evidence.collectibles = evidence.collectibles + done
+    if not ok then ConchBlessing.printError("Job's Blessing: giving a copy of item " .. tostring(id) .. " failed: " .. tostring(err)) end
 end
 
 -- ------------------------------------------------------------------ smelted inventory
@@ -418,7 +470,8 @@ local function noteSmelted(entry, counts, id)
     return false
 end
 
--- Absorb once more every absorption noted since the last update.
+-- Absorb again every absorption noted since the last update, so each comes
+-- as many times as the multiplier.
 local function settleSmelted(player, entry)
     local counts = readSmelted(player)
     if not counts then
@@ -438,12 +491,13 @@ local function settleSmelted(player, entry)
     if #entry.gains == 0 then return end
     local gains = entry.gains
     entry.gains = {}
+    local extra = timesNow(player) - 1
     giving = GetPtrHash(player)
     local ok, err = pcall(function()
         for _, gain in ipairs(gains) do
-            for _ = 1, gain.normal do player:AddSmeltedTrinket(gain.id, false) end
-            for _ = 1, gain.golden do player:AddSmeltedTrinket(gain.id | GOLDEN, false) end
-            evidence.trinkets = evidence.trinkets + gain.normal + gain.golden
+            for _ = 1, gain.normal * extra do player:AddSmeltedTrinket(gain.id, false) end
+            for _ = 1, gain.golden * extra do player:AddSmeltedTrinket(gain.id | GOLDEN, false) end
+            evidence.trinkets = evidence.trinkets + (gain.normal + gain.golden) * extra
         end
     end)
     giving = nil
@@ -509,7 +563,7 @@ function M.onAddCollectible(_, id, _charge, firstTime, _slot, _varData, player)
         entry = { list = {}, empty = 0 }
         pending[hash] = entry
     end
-    entry.list[#entry.list + 1] = id
+    entry.list[#entry.list + 1] = { id = id, copies = timesFor(player, id) - 1 }
     entry.empty = 0
     evidence.queued = evidence.queued + 1
 end
@@ -524,8 +578,8 @@ function M.onTrinketRemoved(_, player, trinket)
     if player and giving ~= GetPtrHash(player) then trinketEvent(player, trinket, false) end
 end
 
--- Every heal doubles, a heart pickup's included; an addition the engine makes
--- inside another one is part of the outer one and is not doubled again, and
+-- Every heal is multiplied, a heart pickup's included; an addition the engine
+-- makes inside another one is part of the outer one and is not multiplied again, and
 -- hearts an item gives as it is added come with the item and its copy.
 function M.onAddHearts(_, player, amount, healthType)
     if not player then return nil end
@@ -537,9 +591,9 @@ function M.onAddHearts(_, player, amount, healthType)
         evidence.itemHearts = evidence.itemHearts + 1
         return nil
     end
-    local doubled = healAmount(amount, healthType)
-    if doubled then evidence.heals = evidence.heals + 1 end
-    return doubled
+    local healed = healAmount(amount, healthType, timesNow(player))
+    if healed then evidence.heals = evidence.heals + 1 end
+    return healed
 end
 
 function M.onAddedHearts(_, player)
@@ -578,7 +632,7 @@ function M.onPickupCollision(_, pickup, collider)
     -- A lucky penny's luck has risen by now (measured 2026-11-19: 0 before
     -- the collision, 1 after it).
     evidence.pickups = evidence.pickups + 1
-    repeatRises(player, rises(before, readNumbers(player)))
+    repeatRises(player, rises(before, readNumbers(player)), timesNow(player) - 1)
 end
 
 function M.onEvaluateCache(_, player, flag)
@@ -616,7 +670,7 @@ function M.onPlayerUpdate(_, player)
     entry.empty = entry.empty + 1
     if entry.empty <= M.settleUpdates then return end
     pending[hash] = nil
-    for _, id in ipairs(entry.list) do giveCollectible(player, id) end
+    for _, copy in ipairs(entry.list) do giveCollectible(player, copy.id, copy.copies) end
 end
 
 -- Nothing stays open across updates (an addition whose closing callback never came).
@@ -657,6 +711,9 @@ M._test = {
     collectibleDoubles = collectibleDoubles,
     absorbedOnTouch = absorbedOnTouch,
     healAmount = healAmount,
+    multiplier = multiplier,
+    heldCount = heldCount,
+    timesFor = timesFor,
     swordFalls = swordFalls,
     noteSmelted = noteSmelted,
     readNumbers = readNumbers,

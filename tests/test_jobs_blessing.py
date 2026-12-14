@@ -299,6 +299,170 @@ class JobsBlessingTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (0, 0, 1, 0, True))
 
+    def test_the_multiplier_is_the_copies_held_and_never_below_two(self):
+        result = self.run_lua('''
+            return T.multiplier(0), T.multiplier(1), T.multiplier(2), T.multiplier(3), T.multiplier(7)
+        ''')
+        self.assertEqual(result, (2, 2, 2, 3, 7))
+
+    def test_with_three_copies_everything_comes_three_times(self):
+        result = self.run_lua('''
+            local p=player(); p.inv[JOB]=3
+            tick(p)                                                       -- the trinket baseline
+            M.onAddCollectible(nil,1,0,true,0,0,p)                        -- a passive lands
+            p.inv[1]=1
+            tick(p,3)
+            local items=p.inv[1]
+            collide(p,newPickup(PickupVariant.PICKUP_COIN,2),function(x) x.coins=x.coins+5 end)   -- a nickel
+            local heal=M.onAddHearts(nil,p,2,AddHealthType.RED); M.onAddedHearts(nil,p)
+            p:AddSmeltedTrinket(7,true)
+            tick(p)
+            return items, p.coins, heal, p.smelted[7][1]
+        ''')
+        self.assertEqual(result, (3, 15, 6, 3))
+
+    def test_taking_it_brings_as_many_of_itself_as_were_held_before(self):
+        result = self.run_lua('''
+            -- each pickup well after the last copy (a hold-up alone is longer
+            -- than M.reactionWindow)
+            local p=player()
+            p:AddCollectible(JOB,0,true)                  -- the first one: two
+            tick(p,6)
+            local first=p.inv[JOB]
+            p:AddCollectible(JOB,0,true)                  -- with two held: four
+            tick(p,6)
+            local second=p.inv[JOB]
+            p:AddCollectible(JOB,0,true)                  -- with four held: eight
+            tick(p,6)
+            return first, second, p.inv[JOB]
+        ''')
+        self.assertEqual(result, (2, 4, 8))
+
+    def test_a_copy_counts_the_copies_held_when_the_item_landed(self):
+        result = self.run_lua('''
+            local p=player(); p.inv[JOB]=4
+            p.queueEmpty=false
+            M.onAddCollectible(nil,1,0,true,0,0,p)        -- lands while four are held
+            p.inv[1]=1
+            p.inv[JOB]=2                                  -- two go before the copies arrive
+            p.queueEmpty=true
+            tick(p,3)
+            return p.inv[1]
+        ''')
+        self.assertEqual(result, 4)
+
+    def test_two_taken_before_any_copy_arrives_end_as_one_after_the_other(self):
+        result = self.run_lua('''
+            local p=player()
+            p.queueEmpty=false
+            p:AddCollectible(JOB,0,true)                  -- both land while the first is still held up
+            p:AddCollectible(JOB,0,true)
+            local waiting=T.heldCount(p)
+            p.queueEmpty=true
+            tick(p,3)
+            local given=T.evidence().collectibles
+            tick(p,6)
+            return waiting, p.inv[JOB], given, T.evidence().collectibles
+        ''')
+        # the first: none before -> two; the second: two before (one landed, one on the way) -> two
+        self.assertEqual(result, (4, 4, 2, 2))
+
+    def test_what_is_taken_while_its_copies_are_on_the_way_counts_them(self):
+        result = self.run_lua('''
+            local p=player(); p.inv[JOB]=2
+            tick(p)                                       -- the trinket baseline
+            p.queueEmpty=false
+            p:AddCollectible(JOB,0,true)                  -- two held: two more on the way
+            p:AddCollectible(1,0,true)                    -- a passive lands before they arrive
+            local heal=M.onAddHearts(nil,p,2,AddHealthType.RED); M.onAddedHearts(nil,p)
+            collide(p,newPickup(PickupVariant.PICKUP_COIN,1),function(x) x.coins=x.coins+1 end)
+            p.queueEmpty=true
+            tick(p,3)
+            p:AddSmeltedTrinket(7,true)
+            tick(p)
+            return p.inv[JOB], p.inv[1], heal, p.coins, p.smelted[7][1]
+        ''')
+        self.assertEqual(result, (4, 4, 8, 4, 4))
+
+    def test_a_passive_after_it_comes_the_same_whether_or_not_its_copies_have_arrived(self):
+        result = self.run_lua('''
+            local function run(waitForCopies)
+                local p=player(); p.inv[JOB]=2
+                p.queueEmpty=false
+                p:AddCollectible(JOB,0,true)              -- two held: two more on the way
+                if waitForCopies then
+                    p.queueEmpty=true; tick(p,3); frame=frame+5; p.queueEmpty=false
+                end
+                p:AddCollectible(1,0,true)
+                p.queueEmpty=true
+                tick(p,6)
+                return p.inv[JOB], p.inv[1]
+            end
+            local a,b=run(false)
+            local c,d=run(true)
+            return a,b,c,d
+        ''')
+        self.assertEqual(result, (4, 4, 4, 4))
+
+    # Another mod handing over an item by code (Golden Items' golden pedestal
+    # gives one more copy as the item is taken; a payout comes later): each is
+    # an acquisition of its own and comes as many times as the copies held.
+    def run_grant(self, setup):
+        return self.run_lua(setup + '''
+            p.queueEmpty=true
+            tick(p,6)
+            frame=frame+10
+            return p.inv[JOB] or 0, p.inv[1] or 0
+        ''')
+
+    def test_a_copy_another_mod_adds_inside_the_items_own_add_comes_as_many_times(self):
+        nested = '''
+            local p=player(); p.inv[JOB]=%d
+            local add=p.AddCollectible
+            local granted=false
+            -- Golden Items-like: as the taken item lands, one more by code
+            p.onItemAdded=function(self,id)
+                if id==1 and not granted then granted=true; self:AddCollectible(1,0,true) end
+            end
+            p.queueEmpty=false
+            p:AddCollectible(1,0,true)
+        '''
+        self.assertEqual(self.run_grant(nested % 2), (2, 4))      # 2 alone -> 2 x 2
+        self.assertEqual(self.run_grant(nested % 3), (3, 6))      # 2 alone -> 2 x 3
+
+    def test_a_copy_another_mod_adds_later_comes_as_many_times(self):
+        result = self.run_grant('''
+            local p=player(); p.inv[JOB]=2
+            p.queueEmpty=false
+            p:AddCollectible(1,0,true)                    -- the pedestal's item
+            p.queueEmpty=true
+            tick(p,6)
+            frame=frame+10
+            p:AddCollectible(1,0,true)                    -- a payout by code, later
+        ''')
+        self.assertEqual(result, (2, 4))
+
+    def test_job_s_blessing_given_twice_by_code_ends_as_two_after_each_other(self):
+        result = self.run_grant('''
+            local p=player()
+            local granted=false
+            p.onItemAdded=function(self,id)
+                if id==JOB and not granted then granted=true; self:AddCollectible(JOB,0,true) end
+            end
+            p.queueEmpty=false
+            p:AddCollectible(JOB,0,true)                  -- a golden Job's Blessing taken
+        ''')
+        # alone: two of it; with its effect: the first comes as two, the second
+        # (two held before it) as two more
+        self.assertEqual(result, (4, 0))
+
+    def test_an_item_handed_back_by_code_stays_single_with_any_copies(self):
+        result = self.run_grant('''
+            local p=player(); p.inv[JOB]=4
+            p:AddCollectible(1,0,false)                   -- handed back, no first pickup
+        ''')
+        self.assertEqual(result, (4, 1))
+
     def test_handed_back_actives_and_non_holders_stay_single(self):
         result = self.run_lua('''
             local p=player(); p.inv[JOB]=1
@@ -623,7 +787,7 @@ class RegistryTests(unittest.TestCase):
         self.assertIn('origin = { id = CollectibleType.COLLECTIBLE_DAMOCLES, type = "collectible" }', row)
         self.assertIn('flag = "positive"', row)
         self.assertIn('type = "passive"', row)
-        self.assertNotIn('stackable', row)            # one copy or many: always twice
+        self.assertIn('stackable = true', row)        # as many times as the copies held (2026-12-14)
         # Before the zodiac block (new collectibles go there).
         self.assertLess(start, items.index('    RAT = {'))
         kr = (ROOT / 'scripts' / 'locale' / 'kr.lua').read_text(encoding='utf-8')

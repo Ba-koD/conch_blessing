@@ -20,7 +20,7 @@ local Scene = {}
 
 Scene.PHASES = { "slow", "hush", "dark", "light", "halo", "rest", "rise", "fade" }
 Scene.data = { -- render frames
-    slow = 210,
+    slow = 300, -- 5 seconds of slowing down (user request 2026-12-15; it was 3.5)
     hush = 20,
     dark = 60,
     light = 60,
@@ -49,6 +49,7 @@ local function callbackId(name)
     return type(id) == "number" and id or nil
 end
 local preUpdate, hudRender = callbackId("MC_PRE_UPDATE"), callbackId("MC_POST_HUD_RENDER")
+local preRender = callbackId("MC_PRE_RENDER")
 local playerRender = callbackId("MC_PRE_PLAYER_RENDER")
 
 -- Not Game:IsPaused, which is also true inside MC_PRE_UPDATE and on every render
@@ -108,20 +109,148 @@ end
 -- one every second render frame), so everything is always shown somewhere on
 -- its way through its last three places and glides. It has no velocity then
 -- (the engine draws ahead by it), and stands where the engine put it again
--- before the next update.
+-- before the next update. Should an update come late, it goes on past its
+-- newest place along its velocity for up to one more, instead of standing.
+--
+-- The engine puts back, just before it offers each update, every place a
+-- render frame without an update gave an entity (measured 2026-12-14 with
+-- `cb test jobs_blessing sword`: set to 580.2 after a frame, 576.7 again as
+-- the next update was offered). An update that runs is put back anyway; one
+-- the scene leaves out would leave the entity a frame behind and then jump
+-- (the stutter the user saw), so the glide is shown again when one is left
+-- out.
 local function pace() return (1 + math.cos(math.pi * scene.progress)) / 2 end
 
+-- The camera moves on every render frame, toward where the players are; in an
+-- update they stand where the engine put them, a step ahead of where they
+-- are shown, so it ran ahead after each update and back after each frame
+-- without one (measured 2026-12-14 in a room wider than the screen, `cb test
+-- jobs_blessing slow_camera`: +3 to +7 pixels, then -0.5 to -2.5; telling it
+-- to look at where they are shown, SetFocusPosition, changed nothing). So the
+-- scene holds the camera itself from its first frame to its last: just
+-- before each frame is drawn it is put where a smooth follow of the players,
+-- as they are shown, has brought it, starting from where the engine had it
+-- and as fast as it was moving (over its first two frames, an update and a
+-- frame between, so the engine's step back and forth evens out). In a new
+-- room it starts over from the engine's camera there. Putting the camera
+-- just before a frame is drawn moves that frame only; the engine's own camera
+-- goes on as before and has it back as soon as the scene lets go.
+Scene.cameraMode = "snap" -- "none" leaves the camera to the engine (for the bench)
+Scene.cameraLag = 18      -- render frames the follow takes to settle (critically damped)
+
+local function camera()
+    local room = Game():GetRoom()
+    local cam = type(room.GetCamera) == "function" and room:GetCamera()
+    return cam and type(cam.SnapToPosition) == "function" and cam or nil
+end
+
+-- The room position at the middle of the screen, the one SnapToPosition takes
+-- (measured 2026-12-15, `cb test jobs_blessing camera_probe`: asked 40
+-- further right, the middle moved 40 and the scroll 26). Worked out from two
+-- WorldToScreen points: ScreenToWorld answered differently before and after
+-- a frame was drawn (90 apart), while the camera stood still.
+local function screenCenter()
+    if type(Isaac.WorldToScreen) ~= "function" or type(Isaac.GetScreenWidth) ~= "function" then return nil end
+    local o = Isaac.WorldToScreen(Vector(0, 0))
+    local ax = (Isaac.WorldToScreen(Vector(100, 0)).X - o.X) / 100
+    local ay = (Isaac.WorldToScreen(Vector(0, 100)).Y - o.Y) / 100
+    if ax == 0 or ay == 0 then return nil end
+    return Vector((Isaac.GetScreenWidth() / 2 - o.X) / ax, (Isaac.GetScreenHeight() / 2 - o.Y) / ay)
+end
+
+local function focus()
+    local game, x, y, n = Game(), 0, 0, 0
+    for i = 0, game:GetNumPlayers() - 1 do
+        local player = game:GetPlayer(i)
+        if player and player:Exists() and not player:IsDead() then
+            x, y, n = x + player.Position.X, y + player.Position.Y, n + 1
+        end
+    end
+    if n == 0 then return nil end
+    return x / n, y / n
+end
+
+-- One axis of a critically damped follow (Unity's SmoothDamp), one frame long.
+local function follow(at, speed, target)
+    local omega = 2 / Scene.cameraLag
+    local e = 1 / (1 + omega + 0.48 * omega * omega + 0.235 * omega * omega * omega)
+    local change = at - target
+    local temp = speed + omega * change
+    return target + (change + temp) * e, (speed - omega * temp) * e
+end
+
+local showOffsets -- with show(), below
+
+function Scene.onPreRender()
+    if scene and scene.phase == "slow" and showOffsets then showOffsets() end
+    if not scene or Scene.cameraMode ~= "snap" or scene.leaving then return end
+    local cam, here = camera(), screenCenter()
+    if not cam or not here then return end
+    local c = scene.cam
+    if not c then
+        -- Two frames watched, then taken over where the engine had it and
+        -- as fast as it went over them.
+        local seen = scene.camSeen or {}
+        scene.camSeen = seen
+        seen[#seen + 1] = { here.X, here.Y }
+        if #seen < 3 then return end
+        c = { here.X, here.Y, (here.X - seen[1][1]) / 2, (here.Y - seen[1][2]) / 2 }
+        scene.cam, scene.camSeen = c, nil
+    elseif scene.phase == "slow" then
+        local fx, fy = focus()
+        if fx then
+            c[1], c[3] = follow(c[1], c[3], fx)
+            c[2], c[4] = follow(c[2], c[4], fy)
+        end
+    end
+    cam:SnapToPosition(Vector(c[1], c[2]))
+end
+
+-- A part's place `part` of the way through its last three places (0 to 2).
+local function through3(at, part)
+    local i = part < 1 and 1 or 3
+    local share = part < 1 and part or part - 1
+    return at[i] + (at[i + 2] - at[i]) * share, at[i + 1] + (at[i + 3] - at[i + 1]) * share
+end
+
+local function partNow() return math.max(0, math.min(3, scene.acc - scene.updates + 2)) end
+
+-- The height a tear or a shot is drawn at (its PositionOffset, which changes
+-- only in updates) glides the same way; past its newest it goes on by its
+-- last step, having no velocity of its own. The engine sets it back on every
+-- frame without an update, just before drawing (measured 2026-12-15, `cb test
+-- jobs_blessing slow_entities`: what the scene set after one frame was the
+-- engine's own value again by MC_PRE_RENDER), so it is set there too.
+showOffsets = function()
+    local part = partNow()
+    for _, row in ipairs(scene.rows) do
+        local entity, off = row.ref.Ref, row.off
+        if entity and off then
+            if part <= 2 then
+                entity.PositionOffset = Vector(through3(off, part))
+            else
+                entity.PositionOffset = Vector(off[5] + (off[5] - off[3]) * (part - 2), off[6] + (off[6] - off[4]) * (part - 2))
+            end
+        end
+    end
+end
+
 local function show()
-    local part = math.max(0, math.min(2, scene.acc - scene.updates + 2))
+    local part = partNow()
     for _, row in ipairs(scene.rows) do
         local entity, at = row.ref.Ref, row.at
         if entity then
-            local i = part < 1 and 1 or 3
-            local share = part < 1 and part or part - 1
-            entity.Position = Vector(at[i] + (at[i + 2] - at[i]) * share, at[i + 1] + (at[i + 3] - at[i + 1]) * share)
+            local x, y
+            if part <= 2 then
+                x, y = through3(at, part)
+            else
+                x, y = at[5] + row.vx * (part - 2), at[6] + row.vy * (part - 2)
+            end
+            entity.Position = Vector(x, y)
             entity.Velocity = Vector(0, 0)
         end
     end
+    showOffsets()
 end
 
 local function putBack()
@@ -129,9 +258,17 @@ local function putBack()
         local entity = row.ref.Ref
         if entity then
             entity.Position, entity.Velocity = Vector(row.at[5], row.at[6]), Vector(row.vx, row.vy)
+            if row.off then entity.PositionOffset = Vector(row.off[5], row.off[6]) end
         end
     end
     scene.rows = {}
+end
+
+-- The last three of a part, the newest last; a longer step than `Scene.jump`
+-- starts it over.
+local function shift(at, x, y)
+    if at and (x - at[5]) ^ 2 + (y - at[6]) ^ 2 < Scene.jump ^ 2 then return { at[3], at[4], at[5], at[6], x, y } end
+    return { x, y, x, y, x, y }
 end
 
 function Scene.onPostUpdate()
@@ -140,16 +277,14 @@ function Scene.onPostUpdate()
     if scene.waiting then scene.acc = scene.updates end
     local rows, places = {}, {}
     for _, entity in ipairs(Isaac.GetRoomEntities()) do
-        local hash, now, velocity = GetPtrHash(entity), entity.Position, entity.Velocity
-        local x, y, at = now.X, now.Y, scene.places[hash]
-        if at and (x - at[5]) ^ 2 + (y - at[6]) ^ 2 < Scene.jump ^ 2 then
-            at = { at[3], at[4], at[5], at[6], x, y }
-        else
-            at = { x, y, x, y, x, y }
-        end
-        places[hash] = at
-        if at[1] ~= x or at[2] ~= y or velocity.X ~= 0 or velocity.Y ~= 0 then
-            rows[#rows + 1] = { ref = EntityPtr(entity), at = at, vx = velocity.X, vy = velocity.Y }
+        local hash, now, velocity, po = GetPtrHash(entity), entity.Position, entity.Velocity, entity.PositionOffset
+        local x, y, was = now.X, now.Y, scene.places[hash]
+        local at = shift(was and was.at, x, y)
+        local off = po and shift(was and was.off, po.X, po.Y)
+        places[hash] = { at = at, off = off }
+        local offMoved = off and (off[1] ~= po.X or off[2] ~= po.Y)
+        if at[1] ~= x or at[2] ~= y or velocity.X ~= 0 or velocity.Y ~= 0 or offMoved then
+            rows[#rows + 1] = { ref = EntityPtr(entity), at = at, vx = velocity.X, vy = velocity.Y, off = offMoved and off or nil }
         end
     end
     scene.rows, scene.places = rows, places
@@ -194,7 +329,7 @@ end
 
 function Scene.start(player)
     if not preUpdate or not playerRender or broken or scene then return false end
-    scene = { ref = EntityPtr(player), at = { 0, 0 }, clock = 0, acc = -1, stalled = 0, rows = {}, places = {}, updates = -1 }
+    scene = { ref = EntityPtr(player), at = { 0, 0 }, clock = 0, acc = 0, stalled = 0, rows = {}, places = {}, updates = -1 }
     setPhase()
     return true
 end
@@ -258,6 +393,7 @@ function Scene.onPreUpdate()
         fail("no render frame came")
         return nil
     end
+    if scene.phase == "slow" then show() end
     return true
 end
 
@@ -433,7 +569,11 @@ end
 
 -- Walking out while the world slows down does not stop it.
 function Scene.onNewRoom()
-    if scene and scene.phase == "slow" then scene.rows, scene.places = {}, {} else Scene.stop() end
+    if scene and scene.phase == "slow" then
+        scene.rows, scene.places, scene.cam, scene.camSeen = {}, {}, nil, nil
+    else
+        Scene.stop()
+    end
 end
 Scene.onGameStarted = function() Scene.stop() end
 Scene.onGameExit = function() Scene.stop() end
@@ -441,11 +581,17 @@ function Scene.unload(_, mod)
     if mod == ConchBlessing or mod == ConchBlessing.originalMod then Scene.stop() end
 end
 
+-- Test hooks: the scene's own clock (dev benches read it each frame).
+Scene._test = {
+    state = function() return scene end,
+}
+
 if preUpdate and playerRender then
     local priority = rawget(_G, "CallbackPriority")
     local first, late = priority and priority.IMPORTANT or -200, priority and priority.LATE or 100
     ConchBlessing:AddPriorityCallback(preUpdate, late, function() return Scene.onPreUpdate() end)
     ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_RENDER, late, function() Scene.onRender() end)
+    if preRender then ConchBlessing:AddPriorityCallback(preRender, late, function() Scene.onPreRender() end) end
     if hudRender then
         -- Over the HUD, so it darkens too.
         ConchBlessing:AddPriorityCallback(hudRender, late, function()
