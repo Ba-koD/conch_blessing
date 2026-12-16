@@ -746,6 +746,12 @@ local function strike(wave, target, at, nx, ny, plain, frame)
         record.frozen = wave.freeze
         evidence.frozen = (evidence.frozen or 0) + 1
     end
+    -- A wave sent with `onStrike` (Mjolnir's, to roll its lightning) reports
+    -- each target it strikes, after the damage.
+    if wave.onStrike then
+        local ok, err = pcall(wave.onStrike, target)
+        if not ok then record.error = tostring(err) end
+    end
     local last = evidence.last
     last[#last + 1] = record
     if #last > 64 then table.remove(last, 1) end
@@ -1763,7 +1769,8 @@ end
 -- the ring is an option here rather than a helper of its own.) `opts`, for
 -- another item's waves: `tech` makes it Technology's wave whatever the holder
 -- has, `damage` replaces the tear's damage, and `freeze` freezes each enemy
--- it strikes for that many updates, tinted `freezeColor` (a Color) meanwhile.
+-- it strikes for that many updates, tinted `freezeColor` (a Color) meanwhile;
+-- `onStrike(target)` is called for each target it strikes, after the damage.
 function M.fireFrom(player, position, direction, seed, ring, opts)
     if ID <= 0 or not player or not position or not direction then return false end
     if player:GetCollectibleNum(ID) <= 0 or not isActingPlayer(player) then return false end
@@ -1784,7 +1791,7 @@ function M.fireFrom(player, position, direction, seed, ring, opts)
     local base = tonumber(opts.damage) or (tear and tear.CollisionDamage) or player.Damage
     local fields = withTraits({ carrier = tear and EntityPtr(tear) or nil, owner = EntityPtr(player),
         base = base, reach = reachOf(player), speed = speed, freeze = tonumber(opts.freeze),
-        freezeColor = opts.freezeColor }, traits)
+        freezeColor = opts.freezeColor, onStrike = type(opts.onStrike) == "function" and opts.onStrike or nil }, traits)
     local half = math.rad(angleOf(player)) / 2
     if ring or hasFlag(tear, "orbit") or hasFlag(tear, "orbit2") then half = math.pi end
     local frame = Game():GetFrameCount()

@@ -1401,17 +1401,40 @@ ConchBlessing.ItemData = {
         -- The club makes the engine lengthen the attack delay (MaxFireDelay 10 -> 21
         -- on Isaac), so a gain or loss re-evaluates the fire delay with the weapon.
         cache = "firedelay weapon",
-        -- The attacks it takes away (`cb test mjolnir matrix`, `chargethrow`: a
-        -- charge with Brimstone, Lung, Cursed Eye, Chocolate Milk or C Section
-        -- throws the hammer). Epic Fetus is turned into the hammer's lob and
-        -- Ludovico keeps its tear, so they are synergy lines instead. 지뢰 turns
-        -- the bone off, but the club is set after it, so its mines never come.
-        eidOverrides = { "TECHNOLOGY", "DR_FETUS", "MOMS_KNIFE", "BRIMSTONE", "TECH_X", "SPIRIT_SWORD",
-            "MONSTROS_LUNG", "C_SECTION", "CURSED_EYE", "CHOCOLATE_MILK", "own:LANDMINE" },
+        -- What every item does with the hammer is a synergy line (user: "시너지
+        -- 적는거 싹다적어줘"): the charged attacks it turns into the throw
+        -- (`cb test mjolnir matrix`, `chargethrow`: Brimstone, Lung, Cursed Eye,
+        -- Chocolate Milk, C Section), what rides on the swing and throw
+        -- (`synergies`), multishot and the familiars' hammers. Only the weapons
+        -- that go with nothing in their place stay overrides: Spirit Sword,
+        -- 지뢰, which turns the bone off but is set before the club, so its
+        -- mines never come, Dr. Fetus, whose bomb is taken away (user:
+        -- "Dr. Fetus는 일단 무효화해줄수있나?"), and C Section, whose fetuses the
+        -- throw replaces with nothing of its own left (user: "C section도
+        -- 무효화일텐데"; `cb test mjolnir matrix`: no fetus with a tap or a charge).
+        eidOverrides = { "SPIRIT_SWORD", "own:LANDMINE", "DR_FETUS", "C_SECTION" },
         synergies = {
             [{ id = Isaac.GetItemIdByName("Wave"), type = "collectible" }] = "wave",
             [{ id = CollectibleType.COLLECTIBLE_EPIC_FETUS, type = "collectible" }] = "epic_fetus",
+            [{ id = CollectibleType.COLLECTIBLE_FLAT_STONE, type = "collectible" }] = "flat_stone",
             [{ id = CollectibleType.COLLECTIBLE_LUDOVICO_TECHNIQUE, type = "collectible" }] = "ludovico_technique",
+            [{ id = CollectibleType.COLLECTIBLE_INCUBUS, type = "collectible" }] = "incubus",
+            [{ id = CollectibleType.COLLECTIBLE_TWISTED_PAIR, type = "collectible" }] = "twisted_pair",
+            [{ id = CollectibleType.COLLECTIBLE_INNER_EYE, type = "collectible" }] = "inner_eye",
+            [{ id = CollectibleType.COLLECTIBLE_MUTANT_SPIDER, type = "collectible" }] = "mutant_spider",
+            [{ id = CollectibleType.COLLECTIBLE_20_20, type = "collectible" }] = "20_20",
+            [{ id = CollectibleType.COLLECTIBLE_THE_WIZ, type = "collectible" }] = "the_wiz",
+            [{ id = CollectibleType.COLLECTIBLE_MONSTROS_LUNG, type = "collectible" }] = "monstros_lung",
+            [{ id = CollectibleType.COLLECTIBLE_BRIMSTONE, type = "collectible" }] = "brimstone",
+            [{ id = CollectibleType.COLLECTIBLE_CURSED_EYE, type = "collectible" }] = "cursed_eye",
+            [{ id = CollectibleType.COLLECTIBLE_CHOCOLATE_MILK, type = "collectible" }] = "chocolate_milk",
+            [{ id = CollectibleType.COLLECTIBLE_TECHNOLOGY, type = "collectible" }] = "technology",
+            [{ id = CollectibleType.COLLECTIBLE_TECH_X, type = "collectible" }] = "tech_x",
+            [{ id = CollectibleType.COLLECTIBLE_TECHNOLOGY_2, type = "collectible" }] = "technology_2",
+            [{ id = CollectibleType.COLLECTIBLE_IPECAC, type = "collectible" }] = "ipecac",
+            [{ id = CollectibleType.COLLECTIBLE_JACOBS_LADDER, type = "collectible" }] = "jacobs_ladder",
+            [{ id = CollectibleType.COLLECTIBLE_HAEMOLACRIA, type = "collectible" }] = "haemolacria",
+            [{ id = CollectibleType.COLLECTIBLE_MOMS_KNIFE, type = "collectible" }] = "moms_knife",
         },
         pool = { RoomType.ROOM_ANGEL }, -- user decision: angel rooms only
         quality = 4,
@@ -1429,6 +1452,8 @@ ConchBlessing.ItemData = {
             postEffectInit = "mjolnir.onEffectInit",
             postEffectUpdate = "mjolnir.onEffectUpdate",
             postTearUpdate = "mjolnir.onTearUpdate",
+            postBombInit = "mjolnir.onBombInit",
+            postBombUpdate = "mjolnir.onBombUpdate",
             preSfxPlay = "mjolnir.onPreSfxPlay",
             weaponFiredOptional = "mjolnir.onWeaponFired",
             entityTakeDmg = "mjolnir.onEntityTakeDamage",

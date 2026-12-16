@@ -2,7 +2,7 @@
 
 The user keeps the game running; you start benches without touching the game window (no computer use). Queue only while the game runs and is in a run (`isaac-ng.exe` is running and `log.txt` keeps growing).
 
-1. After any Lua change, queue a reload first: `__CBQ__CMD|luamod conch_blessing`. XML, ANM2, sound or spritesheet changes need a full game restart instead; ask the user and wait for it.
+1. After any Lua change, queue a reload first: `__CBQ__CMD|luamod conch_blessing`, and only once the bench before it has printed its END: a reload in the middle of a bench cuts it short and leaves the game in that bench's state. XML, ANM2, sound or spritesheet changes need a full game restart instead; ask the user and wait for it.
 2. Queue the bench by appending a new line to `<Isaac install>/data/conch_blessing/save1.dat` (the game's `data` folder, not the mod folder). The game rewrites that file without a final newline, so write a newline before the command:
    ```
    printf '\n__CBQ__CMD|cb test <item> <case>\n' >> ".../The Binding of Isaac Rebirth/data/conch_blessing/save1.dat"

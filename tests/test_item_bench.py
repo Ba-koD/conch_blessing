@@ -387,7 +387,7 @@ class BenchTests(unittest.TestCase):
                     total=total+1
                 end
             end
-            assert(total==190,'update the documented synergy inventory when it changes')
+            assert(total==208,'update the documented synergy inventory when it changes')
             for _,name in ipairs({'cb test kronos detail','cb test live_eye detail','cb test appraisal detail'}) do
                 bench.register({command=name,build=function() end})
             end
@@ -438,7 +438,7 @@ class BenchTests(unittest.TestCase):
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'kronos detail')
             assert(started=='cb test kronos detail')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'all')
-            assert(label=='cb test' and #selected==501,'update the documented suite count when it changes (got '..#selected..')')
+            assert(label=='cb test' and #selected==533,'update the documented suite count when it changes (got '..#selected..')')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'rat characters')
             assert(label=='cb test rat characters' and #selected==34,'every selectable character once')
             for _,name in ipairs(selected) do assert(name:match('^cb test rat same_')) end
@@ -908,6 +908,28 @@ class BenchTests(unittest.TestCase):
             assert(checks['lock-on warning does not replay when the missile lands']==nil)
             ctx=fresh(); assert(removed(player,ctx))
             ctx=fresh(); playing=true; assert(not removed(player,ctx), 'a warning without the item is caught')
+        """)
+
+    def test_held_keys_survive_reloads_without_stacking_and_unload_restores(self):
+        # User: "지금 수동으로 묠니르 수거가안되는데 버근가" after a reload mid-bench:
+        # the old wrapper still held a fire key until the game restarted.
+        self.run_lua("""
+            local raw = function(action) return action == 99 end
+            Input = { IsActionPressed = raw }
+            local held = true
+            package.loaded['scripts.dev.held_keys'] = nil
+            local Keys = require('scripts.dev.held_keys')
+            assert(Keys.install(function(action) return held and action == 3 end))
+            assert(Input.IsActionPressed(3, 0) and Input.IsActionPressed(99, 0))
+            -- a reload: a new module wraps the game's own function, not the old wrapper
+            package.loaded['scripts.dev.held_keys'] = nil
+            local Again = require('scripts.dev.held_keys')
+            assert(Again.install(function() return false end))
+            assert(not Input.IsActionPressed(3, 0), 'the old bench key still reads as held')
+            assert(Input.IsActionPressed(99, 0))
+            assert(Again.uninstall() and Input.IsActionPressed == raw)
+            ConchBlessingDevRawIsActionPressed = nil
+            Input = nil
         """)
 
     def test_lua_syntax(self):
