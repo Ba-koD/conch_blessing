@@ -9,6 +9,9 @@ Removed from each file:
 - every line ending in `-- dev-only`;
 - every line from `-- dev-only:begin` to `-- dev-only:end`.
 
+Code left behind that still names a stripped `X._test` (outside comments) fails
+the package: it would compile and then die when the mod loads.
+
 The repository keeps them; tests/test_workshop_package.py compiles the result.
 """
 import re
@@ -62,7 +65,7 @@ def lua_block_end(text, start):
 def strip_dev_lua(text):
     """The released copy of one Lua source (line endings kept as they were)."""
     lines = text.splitlines(keepends=True)
-    out, i, skipping = [], 0, False
+    out, i, skipping, stripped = [], 0, False, set()
     while i < len(lines):
         line = lines[i]
         bare = line.strip()
@@ -77,6 +80,7 @@ def strip_dev_lua(text):
         elif skipping or bare.endswith("-- dev-only"):
             pass
         elif TEST_TABLE.match(line):
+            stripped.add(line.split("._test", 1)[0].strip())
             comment = len(out)
             while comment > 0 and out[comment - 1].lstrip().startswith("--"):
                 comment -= 1
@@ -92,6 +96,11 @@ def strip_dev_lua(text):
         i += 1
     if skipping:
         raise ValueError("-- dev-only:begin without an end")
+    for name in stripped:
+        uses = re.compile(r"(?<![\w.])" + re.escape(name) + r"\._test\b")
+        for line in out:
+            if uses.search(line.split("--", 1)[0]):
+                raise ValueError("released code still uses the stripped " + name + "._test: " + line.strip())
     return "".join(out)
 
 

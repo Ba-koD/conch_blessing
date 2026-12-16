@@ -254,13 +254,13 @@ local FETUS_TEAR = TearVariant and TearVariant.FETUS
 local BRIMSTONE_BIT = WeaponModifier and WeaponModifier.BRIMSTONE or 4
 local boltSoundDue = false
 
-M._test = {}
-function M._test.copyScale(copies) return 1 + M.data.copyBonus * math.max(0, copies - 1) end
-function M._test.boltChance(luck) return M.data.boltChance + M.data.boltChancePerLuck * (luck or 0) end
-function M._test.rolls(roll, luck) return roll < M._test.boltChance(luck) end
-function M._test.fieldRadius(tearRange) return tearRange * M.data.fieldRangeShare end
-function M._test.state(player) return player and states[GetPtrHash(player)] end
-function M._test.orbs() return orbs end
+local function copyScale(copies) return 1 + M.data.copyBonus * math.max(0, copies - 1) end
+local function boltChance(luck) return M.data.boltChance + M.data.boltChancePerLuck * (luck or 0) end
+local function rolls(roll, luck) return roll < boltChance(luck) end
+local function fieldRadius(tearRange) return tearRange * M.data.fieldRangeShare end
+-- Set only by `cb test mjolnir chargemode` (through the hook table at the end)
+-- to watch the engine's own charge without the throw lock.
+local holdOpen = false
 
 local function copies(player)
     return ID > 0 and player and player:GetCollectibleNum(ID) or 0
@@ -548,7 +548,7 @@ local function holdField(player, st, scale)
     local damage = player.Damage * d.fieldDamage * scale
     local ref = EntityRef(player)
     local held, from = {}, {}
-    st.radius = M._test.fieldRadius(player.TearRange)
+    st.radius = fieldRadius(player.TearRange)
     for i, planted in ipairs(st.spots or { { spot = st.spot } }) do
         if pulsing then pulse(player, planted.spot, scale) end
         for _, npc in ipairs(enemiesNear(planted.spot, st.radius)) do
@@ -627,7 +627,7 @@ end
 local function plant(player, club, st, scale, at)
     at = at or club.Position
     st.phase, st.spot, st.tick, st.scale = "planted", Vector(at.X, at.Y), 0, scale
-    st.radius, st.plantedAt = M._test.fieldRadius(player.TearRange), Isaac.GetFrameCount()
+    st.radius, st.plantedAt = fieldRadius(player.TearRange), Isaac.GetFrameCount()
     st.spots = { { spot = st.spot } }
     for _, extra in ipairs(extrasOf(club)) do
         st.spots[#st.spots + 1] = { spot = Vector(extra.Position.X, extra.Position.Y), club = EntityPtr(extra) }
@@ -703,7 +703,7 @@ local function landHammer(player, st, at, scale)
     local d = M.data
     if not st.spots or #st.spots == 0 then
         st.spot, st.tick, st.scale = Vector(at.X, at.Y), 0, scale
-        st.radius, st.plantedAt, st.spots = M._test.fieldRadius(player.TearRange), Isaac.GetFrameCount(), {}
+        st.radius, st.plantedAt, st.spots = fieldRadius(player.TearRange), Isaac.GetFrameCount(), {}
     end
     local planted = { spot = Vector(at.X, at.Y) }
     st.spots[#st.spots + 1] = planted
@@ -926,7 +926,7 @@ local function chargeHold(player, club, st, scale, press)
             st.chargeMode = true
         end
         if st.chargeMode and st.hold >= d.throwHold and #lobsOf(st) == 0 and not rocketsComing(player)
-            and not M._test.holdOpen then
+            and not holdOpen then
             lockBone(player, nil, st)
             clearCharge(player)
         end
@@ -989,7 +989,7 @@ local function updatePlayer(player, frame)
         return
     end
     st = st or stateOf(player)
-    local scale = M._test.copyScale(n)
+    local scale = copyScale(n)
     cancelRecoil(player, st, frame)
     for i = 1, #st.pending do
         local npc = st.pending[i].Ref and st.pending[i].Ref:ToNPC()
@@ -1095,7 +1095,6 @@ local function attackOf(source, extra)
     if player and copies(player) > 0 then return player, kind, variant end
     return nil
 end
-M._test.attackOf = attackOf
 
 -- REPENTOGON's damage override sets the club's hits to the user's numbers,
 -- keeping any change an earlier callback made to the native amount.
@@ -1104,7 +1103,7 @@ function M.onEntityTakeDamage(_, entity, amount, _, source, _, extra)
     local player, kind, variant = attackOf(source, extra)
     if not player then return end
     local d = M.data
-    local scale = M._test.copyScale(copies(player))
+    local scale = copyScale(copies(player))
     local native = d.native[variant] or d.native[CLUB]
     if kind == "swing" then
         local st = stateOf(player)
@@ -1127,7 +1126,7 @@ function M.onPostEntityTakeDamage(_, entity, amount, _, source, _, extra)
     if not player or not acting(player) then return end
     local st = stateOf(player)
     if kind == "swing" then
-        if M._test.rolls(player:GetCollectibleRNG(ID):RandomFloat(), player.Luck) then
+        if rolls(player:GetCollectibleRNG(ID):RandomFloat(), player.Luck) then
             st.pending[#st.pending + 1] = EntityPtr(npc)
         end
     else
@@ -1179,7 +1178,7 @@ local function dressIfHeld(knife)
     end
     local owner = ownerOf(club)
     local n = owner and copies(owner) or 0
-    if n > 0 and acting(owner) then dressClub(club, M._test.copyScale(n)) end
+    if n > 0 and acting(owner) then dressClub(club, copyScale(n)) end
 end
 function M.onKnifeInit(_, knife) dressIfHeld(knife) end
 function M.onPreKnifeRender(_, knife) dressIfHeld(knife) end
@@ -1940,5 +1939,18 @@ function M.onModUnload()
     states = {}
     resetRoom()
 end
+
+-- Hooks for the offline tests and the `cb test mjolnir` benches. Runtime code
+-- never reads this table: the Workshop copy strips it (.github/scripts/release_lua.py).
+M._test = {
+    copyScale = copyScale,
+    boltChance = boltChance,
+    rolls = rolls,
+    fieldRadius = fieldRadius,
+    attackOf = attackOf,
+    state = function(player) return player and states[GetPtrHash(player)] end,
+    orbs = function() return orbs end,
+    setHoldOpen = function(on) holdOpen = on and true or false end,
+}
 
 return M

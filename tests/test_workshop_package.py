@@ -132,6 +132,15 @@ class StripTests(unittest.TestCase):
             'local M = {}', 'local a = "}" .. [[ { ]] -- { in a comment', '',
             '-- An ordinary comment.', 'M.live = true', 'return M', '']))
 
+    def test_code_still_using_a_stripped_hook_table_fails_the_package(self):
+        # The Workshop copy of Mjolnir dropped `M._test = {}` but kept
+        # `function M._test.x()` and runtime calls, so it died on load.
+        broken = 'local M = {}\nM._test = {}\nfunction M._test.f() end\nreturn M\n'
+        with self.assertRaises(ValueError):
+            Release.strip_dev_lua(broken)
+        noted = 'local M = {}\nM._test = { f = 1 }\nM.live = true -- not M._test\nreturn M\n'
+        self.assertEqual(Release.strip_dev_lua(noted), 'local M = {}\nM.live = true -- not M._test\nreturn M\n')
+
     def test_unbalanced_markers_fail_loudly(self):
         for broken in ('-- dev-only:begin\nx = 1\n', '-- dev-only:end\n',
                        '-- dev-only:begin\n-- dev-only:begin\n-- dev-only:end\n'):
@@ -177,8 +186,8 @@ class WorkshopPackageTests(unittest.TestCase):
             text = self.source(path)
             code = without_comments(text)
             name = str(path.relative_to(self.content))
-            if re.search(r'\._test\s*=', code):
-                offenders.append((name, '_test table'))
+            if re.search(r'\._test\b', code):
+                offenders.append((name, '_test table or a use of one'))
             if 'dev-only' in text:
                 offenders.append((name, 'dev-only marker'))
             for word in ('scripts.dev', 'scripts/dev', 'ConchBlessingOptionalRequire', 'DevOrigins',

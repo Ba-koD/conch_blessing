@@ -2061,9 +2061,9 @@ end)
 S.add("MJOLNIR", "chargemode", { probe = true }, function(plan, id)
     setup(plan, id)
     plan.act(function(_, ctx)
-        ConchBlessing.mjolnir._test.holdOpen = true -- the engine's own charge, not Mjolnir's throw lock
+        ConchBlessing.mjolnir._test.setHoldOpen(true) -- the engine's own charge, not Mjolnir's throw lock
         ctx.cleanupFns = ctx.cleanupFns or {}
-        table.insert(ctx.cleanupFns, function() ConchBlessing.mjolnir._test.holdOpen = nil end)
+        table.insert(ctx.cleanupFns, function() ConchBlessing.mjolnir._test.setHoldOpen(false) end)
     end)
     local sets = { "NOTHING", "EPIC_FETUS", "EPIC_FETUS+BRIMSTONE", "EPIC_FETUS+MONSTROS_LUNG", "EPIC_FETUS+CURSED_EYE",
         "EPIC_FETUS+CHOCOLATE_MILK", "EPIC_FETUS+C_SECTION", "BRIMSTONE" }
