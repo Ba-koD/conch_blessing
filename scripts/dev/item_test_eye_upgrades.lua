@@ -338,9 +338,12 @@ end
 
 S.add("AR_GLASSES", "choice", {conditions=true}, function(plan,id)
     glassesSetup(plan,id)
-    -- The picker opens on neutral, then on the last choice, so one step right
-    -- each time picks negative, then positive, then neutral.
-    for round,row in ipairs({{kind="negative",start=2},{kind="positive",start=3},{kind="neutral",start=1}}) do
+    -- Each use opens idempotently on neutral (index 2).
+    for round,row in ipairs({
+        {kind="positive",action="ACTION_SHOOTLEFT"},
+        {kind="neutral",action=nil},
+        {kind="negative",action="ACTION_SHOOTRIGHT"},
+    }) do
         local kind=row.kind
         plan.waitUntil(function() return MagicConch.API.GetState()=="idle" end,180,"Conch idle")
         plan.wait(6)
@@ -349,13 +352,13 @@ S.add("AR_GLASSES", "choice", {conditions=true}, function(plan,id)
             H.use(player,id)
         end)
         plan.waitUntil(function(player) return ticket().picking(player),"no picker" end,10,"the picker opens over the head")
-        plan.require((round==1 and "a use opens one picker on neutral" or "the next use opens on the last choice")
+        plan.require((round==1 and "a use opens one picker on neutral" or "the next use also opens on neutral")
             .." and reserves or uses nothing yet",function(player,ctx)
             local pick=glassesPick(player)
-            return pick.glasses==1 and (pick.open or 0)==0 and pick.index==row.start and #ticket().queue()==0
+            return pick.glasses==1 and (pick.open or 0)==0 and pick.index==2 and #ticket().queue()==0
                 and reservedKind()==nil and MagicConch:GetCurrentRoomUsage()==ctx.before, pickText(player)
         end)
-        tapKey(plan,"ACTION_SHOOTRIGHT")
+        if row.action then tapKey(plan,row.action) end
         tapKey(plan,"ACTION_PILLCARD")
         plan.check("the card key does not confirm an AR Glasses picker",function(player)
             return ticket().picking(player) and #ticket().queue()==0, pickText(player)

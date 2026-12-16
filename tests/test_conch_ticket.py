@@ -223,8 +223,8 @@ class ConchTicketTests(unittest.TestCase):
             press(P1, ButtonAction.ACTION_PILLCARD, false); fire(ModCallbacks.MC_POST_UPDATE)
             tap(P1, ButtonAction.ACTION_SHOOTLEFT); tap(P1, ButtonAction.ACTION_PILLCARD)
             assert(T.picking(P1), 'the second ticket is still waiting')
-            assert(playerSaves[1].conchTicketPick.index == 1, 'it opens on the last choice')
-            tap(P1, ButtonAction.ACTION_SHOOTRIGHT); tap(P1, ButtonAction.ACTION_SHOOTRIGHT); tap(P1, ButtonAction.ACTION_PILLCARD)
+            assert(playerSaves[1].conchTicketPick.index == 2, 'the second ticket opens on neutral')
+            tap(P1, ButtonAction.ACTION_SHOOTRIGHT); tap(P1, ButtonAction.ACTION_PILLCARD)
             assert(not T.picking(P1))
             assert(T.queue()[1] == 'positive' and T.queue()[2] == 'negative' and #T.queue() == 2)
             assert(reserved() == 'positive', 'the first answer is the one reserved')
@@ -232,6 +232,12 @@ class ConchTicketTests(unittest.TestCase):
             assert(reserved() == 'negative', 'then the second one')
             newRoom(90); assert(provider.activate() == 'negative'); fire(ModCallbacks.MC_POST_UPDATE)
             assert(#T.queue() == 0)
+            -- Separate uses across cards and AR Glasses also start idempotently at neutral
+            useTicket(P1); press(P1, ButtonAction.ACTION_PILLCARD, false); fire(ModCallbacks.MC_POST_UPDATE)
+            assert(playerSaves[1].conchTicketPick.index == 2, 'a new ticket starts on neutral')
+            tap(P1, ButtonAction.ACTION_SHOOTLEFT); tap(P1, ButtonAction.ACTION_PILLCARD)
+            useGlasses(P1); press(P1, ButtonAction.ACTION_ITEM, false); fire(ModCallbacks.MC_POST_UPDATE)
+            assert(playerSaves[1].conchTicketPick.index == 2, 'AR Glasses after a ticket also starts on neutral')
         """)
 
     def test_an_unconfirmed_picker_reopens_after_continue(self):
@@ -513,7 +519,7 @@ class ConchTicketTests(unittest.TestCase):
             assert(text:find('ui.conch_ticket.hint:ui.conch_ticket.confirm_glasses', 1, true)
                 and not text:find('confirm_card', 1, true), text)
             tap(P1, ButtonAction.ACTION_ITEM)
-            assert(not T.picking(P1) and T.queue()[2] == 'positive', 'the glasses confirm the same choice')
+            assert(not T.picking(P1) and T.queue()[2] == 'neutral', 'the glasses reset to neutral after ticket confirmation')
         """)
 
     def test_a_departed_ar_glasses_picker_opens_on_the_heir(self):

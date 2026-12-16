@@ -264,6 +264,7 @@ local function step(player)
         end
     end
     if confirmed then
+        pick.index = 2
         pickers[key] = openCounts(pick)
         track(player, key)
         save()
@@ -371,6 +372,7 @@ function M.open(player, sourceName)
     if not a then return false, reason end
     local pick = pickSave(player, true)
     if not pick then return false, "NO_SAVE" end
+    if not openCounts(pick) then pick.index = 2 end
     pick[source.field] = pick[source.field] + 1
     save()
     local key = GetPtrHash(player)

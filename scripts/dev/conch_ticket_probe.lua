@@ -170,7 +170,7 @@ end)
 
 case("use", "the Magic Conch gives the reserved answers in order", function(plan)
     pick(plan, 2, "the first ticket confirms positive")
-    pick(plan, 2, "the second ticket confirms negative")
+    pick(plan, 1, "the second ticket confirms negative")
     plan.check("two answers wait in order", function() return queueText() == "{positive,negative}", queueText() end)
     askConch(plan)
     plan.check("the Conch says the first reserved answer", function()
