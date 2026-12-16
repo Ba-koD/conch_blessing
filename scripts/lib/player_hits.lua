@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/player_hits.md (read before changing this file)
 -- What counts as the player being hit, for every item that reacts to it: the
 -- minus trinkets, the Time = series, Time = Money, Tyrfing and Two Faced Penny.
 --

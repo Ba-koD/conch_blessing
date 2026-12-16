@@ -1,0 +1,7 @@
+# 우루즈 (`URUZ`, Uruz)
+
+Binding project memory for this subject: user decisions, verbatim-copy rules, engine facts and bench cases. Read it before changing the subject and record new decisions here as rules, not history.
+
+## Design and rules
+
+- Uruz (ᚢ, 우루즈, `URUZ`) is Tyrfing's rune (user design 2026-11-09), the way Thurisaz is Kronos's. Used in a room, every monster that dies in that room for the rest of the visit gives the user Tyrfing's +0.05 damage for good, counted the way Tyrfing counts it (every `EnemyUtils.isMonsterKind` death in `MC_POST_NPC_DEATH`, whoever dealt the blow; dead players and co-op ghosts earn nothing). Hits never take any of it away (it has no hit handler), each further use in the same room adds the reward once more like another Tyrfing copy, and leaving the room ends it (runtime only, keyed by the user's `GetPtrHash`; a Continue mid-room ends it too). What was earned is the user's run save `uruz` (`damage`, `kills`), applied in `MC_EVALUATE_CACHE` through `ConchBlessing.stats.damage.applyAddition` and read only once SaveManager is loaded after game start (or a mid-run `luamod`'s `POST_DATA_LOAD`). Its EID reads like an ordinary room card (The Magician's) and does not say it ends on leaving (user request); it uses only the base API, so no REPENTOGON line. Its art is Thurisaz's shard with ᚢ inlaid in gold and an amber glow (`generate_pocket_assets.py`). `cb test uruz` runs kills, stack, room_ends, hit_keeps, clear_rune and card; `give [N]`, `spawn` and `earned` are manual helpers.

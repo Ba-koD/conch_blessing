@@ -1,0 +1,1045 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>천둥 망치 손맛 미리보기</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #12131a; color: #e4e6ef; font: 13px/1.45 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; }
+  .wrap { display: flex; gap: 14px; padding: 14px; align-items: flex-start; flex-wrap: wrap; }
+  canvas { background: #000; image-rendering: pixelated; border: 1px solid #343852; display: block; }
+  .panel { width: 380px; display: flex; flex-direction: column; gap: 10px; }
+  .box { background: #1b1d29; border: 1px solid #343852; border-radius: 6px; padding: 10px 12px; }
+  h1 { font-size: 15px; margin: 0 0 4px; }
+  h2 { font-size: 13px; margin: 0 0 6px; color: #9fd0ff; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  button { background: #262a3c; color: #e4e6ef; border: 1px solid #454b6a; border-radius: 4px; padding: 5px 9px; cursor: pointer; font: inherit; }
+  button.on { background: #2f5a8a; border-color: #7fb6ee; color: #fff; }
+  button.preset { min-width: 76px; }
+  .row { display: grid; grid-template-columns: 132px 1fr 50px; align-items: center; gap: 6px; margin: 3px 0; }
+  .row input[type=range] { width: 100%; }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; color: #fff; }
+  .check { display: flex; gap: 6px; align-items: center; margin: 3px 0; }
+  .stats { display: grid; gap: 2px 10px; font-variant-numeric: tabular-nums; }
+  .stats b { color: #fff; font-weight: 600; text-align: right; }
+  .bar { height: 10px; border-radius: 3px; background: #343852; overflow: hidden; display: flex; margin-top: 6px; }
+  .bar span { display: block; height: 100%; }
+  .note { color: #9a9eb5; font-size: 12px; }
+  .desc { color: #d7e9ff; font-size: 12.5px; margin-top: 6px; min-height: 36px; }
+  kbd { background: #262a3c; border: 1px solid #454b6a; border-radius: 3px; padding: 0 4px; font-size: 11px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <canvas id="c" width="936" height="624"></canvas>
+    <div class="note" style="margin-top:6px">
+      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동 ·
+      방향키 <b>짧게</b> = 휘두르기 · 방향키 <b>길게 눌렀다 떼기</b> = 던지기 (머리 위 막대가 차면 던져짐) · 회수가 켜져 있으면 박힌 망치를 방향키로 불러옴 ·
+      직접 누르면 자동 조작이 꺼집니다 · <kbd>R</kbd> 다시 시작 · <kbd>P</kbd> 일시정지
+    </div>
+    <div class="box" style="margin-top:10px;width:912px">
+      <h2>최근 10초</h2>
+      <div class="stats" style="grid-template-columns: repeat(5, 1fr auto)">
+        <span>초당 피해 (휘두르기)</span><b id="s-swing">0</b>
+        <span>초당 피해 (던지기)</span><b id="s-throw">0</b>
+        <span>초당 피해 (번개)</span><b id="s-bolt">0</b>
+        <span>초당 피해 (마비 장판)</span><b id="s-field">0</b>
+        <span>초당 피해 (합)</span><b id="s-total">0</b>
+        <span>초당 번개</span><b id="s-bolts">0</b>
+        <span>처치 (분당)</span><b id="s-kills">0</b>
+        <span>번개 비중</span><b id="s-share">0</b>
+        <span>폭풍 게이지</span><b id="s-storm">-</b>
+        <span>마비된 적</span><b id="s-stun">0</b>
+      </div>
+      <div class="bar"><span id="b-swing" style="background:#c9c3b6;width:34%"></span><span id="b-throw" style="background:#8fa8d8;width:33%"></span><span id="b-bolt" style="background:#ffe066;width:33%"></span></div>
+      <div class="note">회색 = 휘두르기 · 파랑 = 던진 망치 · 노랑 = 번개 (Holy Light 원본에서는 회색 = 눈물, 노랑 = 빛기둥)</div>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="box">
+      <h1>천둥 망치 손맛 미리보기 (Holy Light 강화안)</h1>
+      <div class="note">게임과 같은 1초 30업데이트, 1칸 = 40유닛으로 돌리는 시험판입니다. 숫자는 모두 초안이고, 망치는 임시로 코드로 그렸습니다.
+        휘두르기·던지기·귀환은 게임의 The Forgotten 뼈 몽둥이 동작을 흉내 냈습니다.</div>
+    </div>
+    <div class="box">
+      <h2>추천 조합</h2>
+      <div class="btns" id="presets"></div>
+      <div class="desc" id="preset-desc"></div>
+    </div>
+    <div class="box">
+      <h2>휘두르기에 맞으면</h2>
+      <div class="btns" id="swings"></div>
+      <div class="desc" id="swing-desc"></div>
+    </div>
+    <div class="box">
+      <h2>던졌다가 돌아오면 (여러 개 겹쳐 고를 수 있음)</h2>
+      <div class="btns" id="rets"></div>
+      <div class="desc" id="ret-desc"></div>
+      <label class="check"><input type="checkbox" id="partial"> 덜 모아도 던지기: 0.2초 넘게 눌렀다 떼면 모은 만큼 날아감 (최소 사거리의 30%, 다 모으면 사거리 끝까지)</label>
+      <label class="check"><input type="checkbox" id="recall"> 회수: 던진 망치가 끝에 박혀 있다가 공격키를 누르면 돌아옴 (날아가는 중에 눌러도 돌아옴). 표식은 박힐 때와 손에 돌아올 때 터지고, 피뢰침을 켜면 박혀 있는 동안 계속 번개를 부릅니다.</label>
+      <label class="check"><input type="checkbox" id="zap"> 회수일 때 박힌 망치가 마비 장판이 됨: 망치에서 원 안의 적마다 노란 전류가 이어져 붙잡고, 그 적은 움직이지 못하고 1초에 5번 공격력의 0.5배씩 받음 (번개와 별개, 불러올 때까지 유지). 장판 반지름은 사거리 × 0.4칸, 던지기를 모으는 시간은 연사에 반비례 (설명에는 안 적음)</label>
+      <label class="check"><input type="checkbox" id="ringstick"> 회수일 때 망치가 박히는 순간에도 천둥 고리</label>
+      <label class="check"><input type="checkbox" id="storm"> 폭풍 게이지: 휘두르기로 10번 맞히면 다음 던지기가 폭풍 (지나가는 길마다 번개 + 받을 때 큰 천둥)</label>
+    </div>
+    <div class="box">
+      <h2>번개 그림</h2>
+      <div class="btns" id="looks"></div>
+    </div>
+    <div class="box">
+      <h2>적</h2>
+      <div class="btns" id="scens"></div>
+    </div>
+    <div class="box">
+      <h2>수치</h2>
+      <div id="params"></div>
+      <div class="note" id="chance-note"></div>
+    </div>
+    <div class="box">
+      <label class="check"><input type="checkbox" id="demo" checked> 자동 조작 (방향키를 누르면 꺼짐)</label>
+      <label class="check"><input type="checkbox" id="sound" checked> 소리</label>
+      <label class="check"><input type="checkbox" id="bars" checked> 적 체력 막대</label>
+      <label class="check"><input type="checkbox" id="nums"> 피해 숫자</label>
+    </div>
+  </div>
+</div>
+<script>
+const DATA = /*DATA*/null;
+const S = 26 / 40;            // sprite pixels per world unit
+const DS = 2;                 // display scale
+const TILE = 40;
+const ROOM = { x0: 60, x1: 580, y0: 140, y1: 420 };
+const px = (x, y) => [234 + (x - 320) * S, 156 + (y - 280) * S];
+
+// ---------------------------------------------------------------- the choices
+const SWINGS = {
+  none:   ["피해만", "휘두르기는 피해만 줍니다 (번개 없음, 비교용)"],
+  chance: ["확률 낙뢰", "맞힌 적마다 확률로 번개가 떨어집니다. 확률은 Holy Light처럼 행운으로 오르지만 더 높습니다."],
+  combo:  ["3연타 확정", "확률 낙뢰에 더해, 1초 안에 3번 연속으로 맞히면 3번째 휘두르기에 맞은 적 모두에게 번개가 반드시 떨어집니다."],
+  chain:  ["연쇄 번개", "확률로 번개가 터지면 맞힌 적에서 가까운 적들로 차례로 튀어 갑니다 (2마리 + 행운 3마다 1마리, 튈 때마다 60% 피해)."],
+};
+const RETS = {
+  none:  ["효과 없음", "던진 망치는 피해만 주고 돌아옵니다 (비교용)."],
+  marks: ["맞힌 적 낙뢰", "날아가며 맞힌 적에게 전기 표식이 붙고, 망치를 받는 순간 표식 붙은 적 모두에게 번개가 떨어집니다. 무리를 꿰뚫게 던질수록 많이 터집니다."],
+  near:  ["주변 적 낙뢰", "망치를 받는 순간 내 주변 3칸 안의 모든 적에게 번개가 떨어집니다."],
+  eight: ["사방 번개", "망치를 받는 순간 내 몸에서 8방향으로 번개 줄기가 뻗습니다."],
+  ring:  ["천둥 고리", "망치를 받는 순간 충격파가 퍼져 주변 적을 때리고 밀어냅니다."],
+  trail: ["번개 길", "날아가고 돌아오는 동안 1칸마다 번개가 떨어집니다 (받을 때 효과는 없음)."],
+  rod:   ["피뢰침", "망치가 끝에서 1초 멈춰 피뢰침이 되고, 근처 적에게 번개를 연달아 부른 뒤 돌아옵니다."],
+};
+const has = k => C.rets.includes(k);   // return effects can be stacked
+const LOOKS = { jin: "진 번개 (우리 모드)", holy: "성광 (Holy Light 빛기둥)", code: "푸른 번개 (코드 그림)" };
+const PRESETS = {
+  N: { name: "묠니르", swing: "chance", rets: ["marks", "ring"], recall: true, zap: true, partial: true, storm: false, look: "jin",
+       desc: "묠니르 (Holy Light 중립 답, 천사방): 휘두르면 확률 번개. 던진 망치는 끝에 박혀 있다가 공격키를 누르면 돌아옵니다. 날아갈 때와 돌아올 때 모두 지나간 길의 적에게 표식이 붙고, 망치가 땅에 박힐 때와 손에 돌아올 때 표식이 터져 번개가 떨어집니다. 박혀 있는 동안에는 주변이 마비 장판이 되어 적이 움직이지 못하고 계속 피해를 받으며, 불러올 때까지 유지됩니다. 손에 돌아오면 천둥 고리가 퍼집니다." },
+  A: { name: "정석", swing: "chance", rets: ["marks"], storm: false, look: "jin",
+       desc: "가장 단순한 안: 휘두르면 확률 번개, 던져서 맞힌 적은 돌아올 때 한꺼번에 번개." },
+  B: { name: "콤보", swing: "combo", rets: ["near"], storm: false, look: "jin",
+       desc: "핵앤슬래쉬 손맛 위주: 3연타 마무리 번개, 받을 때 주변 적 낙뢰." },
+  C: { name: "폭풍", swing: "chance", rets: ["eight"], storm: true, look: "code",
+       desc: "휘두르며 폭풍 게이지를 모아 한 번에 터뜨리는 안: 사방 번개 + 폭풍 던지기." },
+  D: { name: "피뢰침", swing: "chain", rets: ["rod"], storm: false, look: "code",
+       desc: "던진 망치를 피뢰침으로 세워 두는 안: 연쇄 번개와 함께 자리 장악형." },
+  E: { name: "천둥 고리", swing: "combo", rets: ["ring"], storm: false, look: "holy",
+       desc: "받을 때 충격파로 밀어내는 안: 붙어 싸우다 빠질 틈을 만듭니다." },
+  M: { name: "합본", swing: "chance", rets: ["marks", "rod", "ring"], storm: false, look: "jin",
+       desc: "정석 + 피뢰침 + 천둥 고리를 한 번 던지기에 이어 붙인 안: 날아가며 맞힌 적에게 표식 → 끝에서 1초 피뢰침 → 받는 순간 표식 낙뢰와 천둥 고리. 휘두르기는 위에서 바꿔 보세요." },
+  F: { name: "번개 길", swing: "chance", rets: ["trail"], storm: false, look: "holy",
+       desc: "던진 길을 따라 번개가 깔리는 안: 길게 던질수록 넓게 칩니다." },
+  H: { name: "Holy Light 원본", holy: true, look: "holy",
+       desc: "비교 기준: 원본 Holy Light. 눈물을 쏘고, 약 10% (행운 9 부근에서 50%) 확률로 맞힌 자리에 공격력 3배 빛기둥." },
+};
+const SCENARIOS = {
+  crowd: { name: "게이퍼 무리", enemyHp: 12, enemySize: 13, count: 9, speed: 1.25 },
+  tough: { name: "단단한 적", enemyHp: 70, enemySize: 16, count: 4, speed: 1.0 },
+  boss:  { name: "보스", enemyHp: 700, enemySize: 30, count: 1, speed: 0.8 },
+};
+const W = { damage: 3.5, tears: 2.73, luck: 0, range: 6.5, swingMul: 2, throwMul: 1.5, boltMul: 2, scenario: "crowd" };
+Object.assign(W, SCENARIOS.crowd);
+const C = { swing: "chance", rets: ["marks", "ring"], recall: true, zap: true, partial: true, ringStick: false, storm: false, look: "jin", holy: false, preset: "N" };
+const PARAMS = [
+  ["damage", "공격력", 1, 20, 0.5, v => v.toFixed(1)],
+  ["tears", "연사", 1, 8, 0.05, v => v.toFixed(2)],
+  ["luck", "행운", -3, 15, 1, v => v.toFixed(0)],
+  ["range", "사거리 (칸)", 3, 12, 0.5, v => v.toFixed(1)],
+  ["swingMul", "휘두르기 피해 x", 0.5, 5, 0.25, v => v.toFixed(2)],
+  ["throwMul", "던지기 피해 x", 0.5, 5, 0.25, v => v.toFixed(2)],
+  ["boltMul", "번개 피해 x", 0.5, 6, 0.25, v => v.toFixed(2)],
+];
+
+// the numbers each rule runs on, in updates (30 a second) and world units
+const fireInterval = () => 30 / Math.max(0.5, W.tears);
+const swingInterval = () => Math.max(5, Math.round(fireInterval()));
+const chargeTime = () => Math.round(fireInterval() * 2);
+const swingChance = () => Math.max(0, Math.min(1, 0.25 + 0.05 * W.luck));
+const holyChance = () => W.luck >= 8 ? 0.5 : Math.max(0.02, Math.min(0.5, 1 / (10 - W.luck)));
+const SWING_REACH = 46, SWING_HALF = 75 * Math.PI / 180;
+const THROW_OUT = 13, THROW_BACK = 15, BOLT_SPLASH = 28, NEAR = 3 * TILE, STORM_MAX = 10;
+const ZAP_EVERY = 6, ZAP_MUL = 0.5;   // a planted hammer is a paralysis field: everyone inside stands still and takes 0.5x damage 5 times a second until it is called back
+const MIN_HOLD = 6, MIN_THROW = 0.3;   // a partly charged throw: held over 0.2 s, flies its share of the range, at least 30%
+const FIELD_PER_RANGE = 0.4;          // field radius in tiles per range point (hidden from the description, user decision)
+const fieldR = () => W.range * FIELD_PER_RANGE * TILE;
+
+// ---------------------------------------------------------------- images and animation
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+ctx.imageSmoothingEnabled = false;
+const IMG = [], GOLD = [];
+let ROOMIMG;
+function loadImage(src) { return new Promise(res => { const i = new Image(); i.onload = () => res(i); i.src = src; }); }
+function tint(img, r, g, b) {
+  const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+  const x = c.getContext("2d"); x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { p[i] = Math.min(255, p[i] * r); p[i + 1] = Math.min(255, p[i + 1] * g); p[i + 2] = Math.min(255, p[i + 2] * b); }
+  x.putImageData(d, 0, 0); return c;
+}
+function frameAt(layer, t, anim) {
+  const total = anim.frames;
+  const tt = anim.loop ? t % total : Math.min(t, total - 1);
+  let acc = 0;
+  for (const f of layer.frames) { if (tt < acc + f[11]) return f; acc += f[11]; }
+  return anim.loop ? layer.frames[0] : layer.frames[layer.frames.length - 1];
+}
+function drawAnim(key, name, t, x, y, o = {}) {
+  const anim = DATA.anims[key][name];
+  if (!anim) return;
+  for (const L of anim.layers) {
+    const f = frameAt(L, t, anim);
+    if (!f || !f[12]) continue;
+    const img = (o.gold ? GOLD : IMG)[L.sheet];
+    ctx.save();
+    ctx.translate(x, y);
+    if (o.rot) ctx.rotate(o.rot);
+    const sc = o.scale || 1;
+    ctx.scale(sc * (o.flip ? -1 : 1), sc);
+    ctx.translate(f[6], f[7]);
+    if (f[10]) ctx.rotate(f[10] * Math.PI / 180);
+    ctx.scale(f[8], f[9]);
+    ctx.globalAlpha = (o.alpha ?? 1) * f[13];
+    if (o.filter) ctx.filter = o.filter;
+    ctx.drawImage(img, f[0], f[1], f[2], f[3], -f[4], -f[5], f[2], f[3]);
+    ctx.restore();
+  }
+}
+
+// ---------------------------------------------------------------- sound (quiet: these repeat a lot)
+let audio = null, noise = null, lastThunder = -9, lastWhoosh = -9;
+function ensureAudio() {
+  if (audio || !document.getElementById("sound").checked) return;
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  noise = audio.createBuffer(1, audio.sampleRate * 0.6, audio.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 1.5);
+}
+function soundOn() { return !silent && audio && document.getElementById("sound").checked; }
+function noiseBurst(type, freq, vol, dur, rate = 1) {
+  const t = audio.currentTime, src = audio.createBufferSource(); src.buffer = noise; src.playbackRate.value = rate;
+  const f = audio.createBiquadFilter(); f.type = type; f.frequency.value = freq;
+  const g = audio.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  src.connect(f).connect(g).connect(audio.destination); src.start(t); src.stop(t + dur + 0.05);
+}
+function whoosh() { if (!soundOn() || tick - lastWhoosh < 3) return; lastWhoosh = tick; noiseBurst("bandpass", 900, 0.05, 0.12, 1.6); }
+function crackle() { if (!soundOn() || tick - lastWhoosh < 2) return; lastWhoosh = tick; noiseBurst("highpass", 3200, 0.03, 0.06, 1.4); }
+function thud() { if (!soundOn()) return; noiseBurst("lowpass", 380, 0.08, 0.1, 0.7); }
+function thunder(big) {
+  if (!soundOn() || tick - lastThunder < (big ? 0 : 3)) return;
+  lastThunder = tick;
+  noiseBurst("lowpass", big ? 420 : 900, big ? 0.22 : 0.07, big ? 0.9 : 0.3, big ? 0.5 : 0.9);
+  noiseBurst("highpass", 2500, big ? 0.05 : 0.025, 0.05, 1.2);
+}
+function clang() {
+  if (!soundOn()) return;
+  const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
+  o.type = "triangle"; o.frequency.setValueAtTime(520, t); o.frequency.exponentialRampToValueAtTime(330, t + 0.12);
+  g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+  o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.2);
+}
+
+// ---------------------------------------------------------------- world
+let tick = 0, resetTick = 0, paused = false, shake = 0, flash = 0, silent = false;
+let player, enemies, effects, texts, bolts, tears, log, spawnCd, ai;
+const keys = new Set();
+let tally = null;   // measure() counts here, apart from the 10-second log
+function record(kind, amount = 0) {
+  log.push({ tick, kind, amount });
+  if (tally) tally[kind] = (tally[kind] || 0) + (kind === "strike" || kind === "kill" ? 1 : amount);
+}
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+function reset() {
+  tick = 0; resetTick = 0; shake = 0; flash = 0;
+  player = { x: 200, y: 280, vx: 0, vy: 0, dir: "Down", head: "Down", walkT: 0, cd: 0, holdDir: null, hold: 0,
+             swing: null, hammer: null, combo: 0, comboT: 0, storm: 0, shootT: 0, fireCd: 0 };
+  enemies = []; effects = []; texts = []; bolts = []; tears = []; log = []; spawnCd = 0;
+  ai = { mode: "idle", t: 0, dir: null, lastThrow: -999, rest: 0 };
+  for (let i = 0; i < W.count; i++) spawnEnemy(true);
+}
+function spawnEnemy(now) {
+  for (let n = 0; n < 40; n++) {
+    const x = rnd(ROOM.x0 + 30, ROOM.x1 - 30), y = rnd(ROOM.y0 + 30, ROOM.y1 - 30);
+    if (Math.hypot(x - player.x, y - player.y) < 170) continue;
+    enemies.push({ x, y, vx: 0, vy: 0, kx: 0, ky: 0, hp: W.enemyHp, max: W.enemyHp, size: W.enemySize,
+                   appear: now ? 1 : 0, t: 0, flash: 0, mark: false });
+    return;
+  }
+}
+function alive(e) { return e.hp > 0 && e.appear >= 1; }
+function clampRoom(o, m) { o.x = clamp(o.x, ROOM.x0 + m, ROOM.x1 - m); o.y = clamp(o.y, ROOM.y0 + m, ROOM.y1 - m); }
+function inRoom(x, y) { return x >= ROOM.x0 && x <= ROOM.x1 && y >= ROOM.y0 && y <= ROOM.y1; }
+function segDist(qx, qy, ax, ay, bx, by) {
+  const vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy || 1;
+  const k = clamp(((qx - ax) * vx + (qy - ay) * vy) / l2, 0, 1);
+  return Math.hypot(qx - ax - vx * k, qy - ay - vy * k);
+}
+function nearest(x, y, reach = 1e9, skip) {
+  let best = null, bd = reach;
+  for (const e of enemies) {
+    if (!alive(e) || (skip && skip.has(e))) continue;
+    const d = Math.hypot(e.x - x, e.y - y);
+    if (d < bd) { bd = d; best = e; }
+  }
+  return best;
+}
+function hurt(e, amount, kind) {
+  if (!alive(e)) return;
+  e.hp -= amount; e.flash = 3;
+  record(kind, amount + Math.min(0, e.hp));
+  if (document.getElementById("nums").checked)
+    texts.push({ x: e.x + rnd(-6, 6), y: e.y - 24, t: 0, s: amount.toFixed(1), c: kind === "bolt" || kind === "beam" ? "#ffe066" : kind === "field" ? "#9fe8ff" : "#ffffff" });
+  if (e.hp <= 0) {
+    record("kill");
+    effects.push({ kind: "blood", x: e.x, y: e.y, t: 0, dur: 22 });
+  }
+}
+
+// ---------------------------------------------------------------- lightning
+function strike(x, y, delay, target, o = {}) {
+  bolts.push({ x, y, t: -delay, target, mul: o.mul ?? 1, kind: o.kind || "bolt", look: o.look || C.look, big: !!o.big });
+}
+function updateBolts() {
+  for (const b of bolts) {
+    if (b.t++ !== 0) continue;   // a bolt waits its delay, then strikes on the update its count reaches 0
+    if (b.target && alive(b.target)) { b.x = b.target.x; b.y = b.target.y; }
+    const dmg = W.damage * (b.kind === "beam" ? 3 : W.boltMul) * b.mul;
+    for (const e of enemies) if (alive(e) && Math.hypot(e.x - b.x, e.y - b.y) <= BOLT_SPLASH + e.size) hurt(e, dmg, b.kind);
+    record("strike");
+    effects.push({ kind: "strike", x: b.x, y: b.y, t: 0, dur: b.look === "holy" ? 20 : 9, look: b.look, v: (Math.random() * 4) | 0, flip: Math.random() < 0.5 });
+    effects.push({ kind: "scorch", x: b.x, y: b.y, t: 0, dur: 40 });
+    shake = Math.max(shake, b.big ? 4 : 1.2);
+    thunder(b.big);
+  }
+  bolts = bolts.filter(b => b.t < 1);
+}
+function arcLine(x0, y0, x1, y1, look, dur = 8) { effects.push({ kind: "arc", x: x0, y: y0, x1, y1, t: 0, dur, look, seed: Math.random() * 1000 }); }
+function chainFrom(e) {
+  const hit = new Set([e]);
+  let from = e, n = 2 + Math.floor(Math.max(0, W.luck) / 3);
+  for (let i = 0; i < n; i++) {
+    const next = nearest(from.x, from.y, 110, hit);
+    if (!next) break;
+    hit.add(next);
+    arcLine(from.x, from.y, next.x, next.y, C.look, 8 + i * 2);
+    strike(next.x, next.y, 2 + i * 2, next, { mul: 0.6 });
+    from = next;
+  }
+}
+function swingProc(hits, finisher) {
+  for (const e of hits) {
+    const sure = finisher;
+    if (!sure && Math.random() >= swingChance()) continue;
+    strike(e.x, e.y, 1, e);
+    if (C.swing === "chain") chainFrom(e);
+  }
+}
+
+// ---------------------------------------------------------------- the hammer
+const DIRS = { Right: [1, 0], Left: [-1, 0], Up: [0, -1], Down: [0, 1] };
+const ANG = { Right: 0, Down: Math.PI / 2, Left: Math.PI, Up: -Math.PI / 2 };
+function dirTo(dx, dy) { return Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "Right" : "Left") : (dy > 0 ? "Down" : "Up"); }
+function trySwing(dir) {
+  if (player.hammer || player.cd > 0 || C.holy) return;
+  player.cd = swingInterval();
+  player.swing = { t: 0, dur: 8, ang: ANG[dir], dir };
+  player.shootT = 6;
+  whoosh();
+  const hits = [];
+  for (const e of enemies) {
+    if (!alive(e)) continue;
+    const dx = e.x - player.x, dy = e.y - player.y, d = Math.hypot(dx, dy);
+    if (d > SWING_REACH + e.size) continue;
+    let da = Math.atan2(dy, dx) - ANG[dir];
+    while (da > Math.PI) da -= 2 * Math.PI; while (da < -Math.PI) da += 2 * Math.PI;
+    if (Math.abs(da) > SWING_HALF && d > e.size + 8) continue;
+    hits.push(e);
+  }
+  for (const e of hits) {
+    hurt(e, W.damage * W.swingMul, "swing");
+    const d = Math.hypot(e.x - player.x, e.y - player.y) || 1;
+    e.kx += (e.x - player.x) / d * 5; e.ky += (e.y - player.y) / d * 5;
+  }
+  if (hits.length) {
+    thud();
+    if (C.storm) player.storm = Math.min(STORM_MAX, player.storm + 1);
+    let finisher = false;
+    if (C.swing === "combo") {
+      player.combo = tick - player.comboT <= 30 ? player.combo + 1 : 1;
+      player.comboT = tick;
+      if (player.combo >= 3) { finisher = true; player.combo = 0; texts.push({ x: player.x, y: player.y - 40, t: 0, s: "3연타!", c: "#ffe066" }); }
+    }
+    if (C.swing !== "none") swingProc(hits, finisher);
+  } else if (C.swing === "combo") player.combo = 0;
+}
+function throwHammer(dir, k = 1) {
+  if (player.hammer || C.holy) return;
+  const [dx, dy] = DIRS[dir];
+  const storm = C.storm && player.storm >= STORM_MAX;
+  if (storm) { player.storm = 0; texts.push({ x: player.x, y: player.y - 40, t: 0, s: "폭풍!", c: "#9fd0ff" }); }
+  player.hammer = { x: player.x, y: player.y - 4, vx: dx * THROW_OUT, vy: dy * THROW_OUT, state: "out", dist: 0,
+                    max: W.range * TILE * (k >= 1 ? 1 : Math.max(MIN_THROW, k)), hitOut: new Set(), hitBack: new Set(), marked: new Set(), spin: 0, rodT: 0, trail: 0, storm };
+  player.shootT = 8;
+  whoosh();
+}
+function updateHammer() {
+  const h = player.hammer;
+  if (!h) return;
+  h.spin += 0.55;
+  const hitSet = h.state === "back" ? h.hitBack : h.hitOut;
+  if (h.state === "out") {
+    h.x += h.vx; h.y += h.vy; h.dist += THROW_OUT; h.trail += THROW_OUT;
+    if (h.dist >= h.max || !inRoom(h.x, h.y)) {
+      h.x = clamp(h.x, ROOM.x0, ROOM.x1); h.y = clamp(h.y, ROOM.y0, ROOM.y1);
+      if (C.recall) { h.state = "stuck"; h.rodT = 0; landHammer(h); }
+      else if (has("rod")) { h.state = "rod"; h.rodT = 0; } else h.state = "back";
+    }
+  } else if (h.state === "rod" || h.state === "stuck") {
+    h.rodT++;
+    if (has("rod") && h.rodT % (h.state === "stuck" ? 10 : 6) === 1) {
+      const e = nearest(h.x, h.y, 140);
+      if (e) { arcLine(h.x, h.y - 26, e.x, e.y, C.look, 6); strike(e.x, e.y, 1, e); }
+    }
+    if (h.state === "stuck" && C.zap) fieldTick(h);
+    if (h.state === "rod" && h.rodT >= 30) h.state = "back";
+  } else {
+    const dx = player.x - h.x, dy = player.y - 4 - h.y, d = Math.hypot(dx, dy);
+    if (d <= THROW_BACK + 4) { catchHammer(h); return; }
+    h.x += dx / d * THROW_BACK; h.y += dy / d * THROW_BACK; h.trail += THROW_BACK;
+  }
+  if (h.state === "out" || h.state === "back") {
+    for (const e of enemies) {
+      if (!alive(e) || hitSet.has(e)) continue;
+      if (Math.hypot(e.x - h.x, e.y - h.y) > 14 + e.size) continue;
+      hitSet.add(e);
+      hurt(e, W.damage * W.throwMul, "throw");
+      if (has("marks")) { h.marked.add(e); e.mark = true; }
+      thud();
+    }
+    if ((has("trail") || h.storm) && h.trail >= TILE) {
+      h.trail -= TILE;
+      strike(h.x + rnd(-6, 6), h.y + rnd(-6, 6), 0, null);
+    }
+  }
+}
+function fieldTick(h) {
+  const dmg = h.rodT % ZAP_EVERY === 1;
+  let n = 0;
+  for (const e of enemies) {
+    if (!alive(e) || Math.hypot(e.x - h.x, e.y - h.y) > fieldR() + e.size) continue;
+    e.stun = 2;   // refreshed every update, so it lasts exactly as long as the field
+    if (dmg) { hurt(e, W.damage * ZAP_MUL, "field"); n++; }
+  }
+  if (n) crackle();
+}
+function recallHammer() {
+  const h = player.hammer;
+  if (!h || (h.state !== "stuck" && h.state !== "out")) return false;
+  h.state = "back"; whoosh();
+  return true;
+}
+// the marks go off where the hammer stops: when it strikes the floor and when it is back in hand
+function detonate(h, x, y) {
+  let i = 0;
+  for (const e of h.marked) { e.mark = false; if (alive(e)) { arcLine(x, y - 20, e.x, e.y, C.look, 6); strike(e.x, e.y, 1 + i, e); i++; } }
+  h.marked.clear();
+}
+function thunderRing(x, y) {
+  effects.push({ kind: "ring", x, y, t: 0, dur: 12, r: 150, hit: new Set() });
+  shake = Math.max(shake, 3); thunder(true);
+  record("strike");
+}
+function landHammer(h) {
+  thud(); shake = Math.max(shake, 1.5);
+  if (has("marks")) detonate(h, h.x, h.y);
+  if (C.ringStick) thunderRing(h.x, h.y);
+}
+function catchHammer(h) {
+  player.hammer = null;
+  player.cd = Math.max(player.cd, 4);
+  clang();
+  const x = player.x, y = player.y;
+  if (has("marks")) detonate(h, x, y);
+  if (has("near")) {
+    let i = 0;
+    for (const e of enemies) if (alive(e) && Math.hypot(e.x - x, e.y - y) <= NEAR + e.size) { strike(e.x, e.y, 1 + i, e); i++; }
+    effects.push({ kind: "circle", x, y, t: 0, dur: 10, r: NEAR });
+  }
+  if (has("eight")) {
+    for (let k = 0; k < 8; k++) {
+      const a = k * Math.PI / 4, len = 220, ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
+      arcLine(x, y - 10, ex, ey - 10, C.look, 10);
+      for (const e of enemies) {
+        if (!alive(e)) continue;
+        const t = clamp(((e.x - x) * Math.cos(a) + (e.y - y) * Math.sin(a)) / len, 0, 1);
+        const qx = x + Math.cos(a) * len * t, qy = y + Math.sin(a) * len * t;
+        if (Math.hypot(e.x - qx, e.y - qy) <= 12 + e.size) hurt(e, W.damage * W.boltMul, "bolt");
+      }
+    }
+    record("strike");
+    shake = Math.max(shake, 3); thunder(true);
+  }
+  if (has("ring")) thunderRing(x, y);
+  for (const e of h.marked) e.mark = false;
+  if (h.storm) {
+    flash = 8; shake = 6;
+    let i = 0;
+    for (const e of enemies) if (alive(e) && Math.hypot(e.x - x, e.y - y) <= 230 + e.size) { strike(e.x, e.y, 2 + i, e, { big: i === 0 }); i++; }
+    thunder(true);
+  }
+}
+
+// ---------------------------------------------------------------- Holy Light (the original, for comparison)
+function fireTear(dir) {
+  const [dx, dy] = DIRS[dir];
+  const holy = Math.random() < holyChance();
+  tears.push({ x: player.x + dx * 8, y: player.y - 4 + dy * 4, vx: dx * 10 + player.vx * 0.5, vy: dy * 10 + player.vy * 0.5, dist: 0, holy });
+  player.shootT = 4;
+}
+function updateTears() {
+  for (const t of tears) {
+    t.x += t.vx; t.y += t.vy; t.dist += 10;
+    const e = enemies.find(e => alive(e) && Math.hypot(e.x - t.x, e.y - t.y) <= 7 + e.size);
+    if (e) {
+      hurt(e, W.damage, "swing");
+      if (t.holy) strike(e.x, e.y, 0, e, { kind: "beam", look: "holy" });
+      effects.push({ kind: "poof", x: t.x, y: t.y, t: 0, dur: 14 });
+      t.dead = true;
+    } else if (t.dist > W.range * TILE || !inRoom(t.x, t.y)) {
+      effects.push({ kind: "poof", x: t.x, y: t.y, t: 0, dur: 14 }); t.dead = true;
+    }
+  }
+  tears = tears.filter(t => !t.dead);
+}
+
+// ---------------------------------------------------------------- the player and the autopilot
+function aiControls() {
+  // walks near the closest enemy, swings when it is in reach, throws now and then into the crowd
+  const target = nearest(player.x, player.y);
+  let mx = 0, my = 0, press = null;
+  if (target) {
+    const dx = target.x - player.x, dy = target.y - player.y, d = Math.hypot(dx, dy);
+    if (C.holy) {
+      // a shooter lines up with the target on one axis and keeps its distance on the other
+      const along = Math.abs(dx) > Math.abs(dy);
+      const gap = along ? Math.abs(dx) : Math.abs(dy), off = along ? dy : dx, sgn = along ? Math.sign(dx) : Math.sign(dy);
+      const keep = gap < 110 ? -1 : gap > 200 ? 1 : 0;
+      mx = along ? keep * sgn : clamp(off / 20, -1, 1);
+      my = along ? clamp(off / 20, -1, 1) : keep * sgn;
+      const m = Math.hypot(mx, my); if (m > 1) { mx /= m; my /= m; }
+      return { mx, my, press: dirTo(dx, dy) };
+    }
+    const want = 34 + target.size;
+    const side = Math.sin(tick * 0.05) * 0.6;
+    if (d > want + 8) { mx = dx / d + side * (-dy / d); my = dy / d + side * (dx / d); }
+    else if (d < want - 10) { mx = -dx / d; my = -dy / d; }
+    const m = Math.hypot(mx, my); if (m) { mx /= m; my /= m; }
+    const h = player.hammer;
+    if (h && C.recall && (h.state === "stuck" || h.state === "out")) {
+      if (h.state === "out") return { mx, my, press: null };
+      ai.stuckT = (ai.stuckT || 0) + 1;
+      let between = 0;
+      for (const e of enemies) if (alive(e) && segDist(e.x, e.y, h.x, h.y, player.x, player.y) < 16 + e.size) between++;
+      const zapping = C.zap && enemies.some(e => alive(e) && Math.hypot(e.x - h.x, e.y - h.y) <= fieldR() + e.size);
+      if (ai.rest > 0) ai.rest--;
+      else if ((!zapping && between >= 1 && ai.stuckT > 6) || (between >= 2 && ai.stuckT > 24) || ai.stuckT > (zapping ? 60 : 40)) {
+        ai.stuckT = 0; ai.rest = 1;
+        return { mx, my, press: dirTo(h.x - player.x, h.y - player.y) };
+      }
+      const ex = target.x - h.x, ey = target.y - h.y, el = Math.hypot(ex, ey) || 1;
+      const goal = { x: target.x + ex / el * 70, y: target.y + ey / el * 70 }; clampRoom(goal, 20);
+      let gx = goal.x - player.x, gy = goal.y - player.y; const gl = Math.hypot(gx, gy);
+      if (gl > 6) { gx /= gl; gy /= gl; } else gx = gy = 0;
+      return { mx: gx, my: gy, press: null };
+    }
+    if (ai.mode === "charge") {
+      press = ai.dir; ai.t++;
+      if (ai.t > chargeTime() + 1) { ai.mode = "idle"; press = null; ai.lastThrow = tick; }
+      return { mx: mx * 0.4, my: my * 0.4, press };
+    }
+    if (ai.rest > 0) { ai.rest--; return { mx, my, press: null }; }
+    let far = 0, cx = 0, cy = 0;
+    for (const e of enemies) if (alive(e)) { const dd = Math.hypot(e.x - player.x, e.y - player.y); if (dd > 70) { far++; cx += e.x; cy += e.y; } }
+    const crowd = far >= 2 || (W.count === 1 && d > 60);
+    // with recall the hammer is away until called back, so it is thrown less often and only into a crowd or at a far target
+    const throwGap = C.recall ? 120 : 70, worth = C.recall ? far >= 3 || (W.count === 1 && d > 120) : d > 70 || far >= 3;
+    if (!player.hammer && crowd && tick - ai.lastThrow > throwGap && worth) {
+      const tx = far ? cx / far : target.x, ty = far ? cy / far : target.y;
+      ai.mode = "charge"; ai.dir = dirTo(tx - player.x, ty - player.y); ai.t = 0;
+      return { mx: 0, my: 0, press: ai.dir };
+    }
+    if (!player.hammer && player.cd <= 0 && d <= SWING_REACH + target.size + 6) { press = dirTo(dx, dy); ai.rest = 1; }
+  } else { mx = (200 - player.x) / 100; my = (280 - player.y) / 100; }
+  return { mx, my, press };
+}
+function updatePlayer() {
+  const demo = document.getElementById("demo").checked;
+  let c;
+  if (demo) c = aiControls();
+  else {
+    let mx = 0, my = 0, press = null;
+    if (keys.has("KeyA")) mx -= 1; if (keys.has("KeyD")) mx += 1;
+    if (keys.has("KeyW")) my -= 1; if (keys.has("KeyS")) my += 1;
+    const m = Math.hypot(mx, my); if (m) { mx /= m; my /= m; }
+    for (const [k, d] of [["ArrowRight", "Right"], ["ArrowLeft", "Left"], ["ArrowUp", "Up"], ["ArrowDown", "Down"]]) if (keys.has(k)) press = d;
+    c = { mx, my, press };
+  }
+  const speed = 4.4;
+  player.vx = player.vx * 0.7 + c.mx * speed * 0.3;
+  player.vy = player.vy * 0.7 + c.my * speed * 0.3;
+  player.x += player.vx; player.y += player.vy; clampRoom(player, 12);
+  const moving = Math.hypot(player.vx, player.vy) > 0.4;
+  if (moving) { player.dir = dirTo(player.vx, player.vy); player.walkT++; }
+  player.head = c.press || (player.swing ? player.swing.dir : moving ? player.dir : "Down");
+  player.cd = Math.max(0, player.cd - 1);
+  if (player.shootT > 0) player.shootT--;
+  if (C.holy) {
+    player.fireCd = Math.max(0, player.fireCd - 1);
+    if (c.press && player.fireCd <= 0) { player.fireCd += fireInterval(); fireTear(c.press); }
+    return;
+  }
+  // the Forgotten's club: a press swings at once, holding charges, letting go when charged throws
+  if (c.press) {
+    if (!player.holdDir) { player.holdDir = c.press; player.hold = 0; if (!(C.recall && recallHammer())) trySwing(c.press); }
+    else { player.holdDir = c.press; if (!player.hammer) player.hold++; }
+  } else if (player.holdDir) {
+    const k = Math.min(1, player.hold / chargeTime());
+    if (k >= 1 || (C.partial && player.hold >= MIN_HOLD)) throwHammer(player.holdDir, k);
+    player.holdDir = null; player.hold = 0;
+  }
+  if (player.swing && ++player.swing.t >= player.swing.dur) player.swing = null;
+}
+function updateEnemies() {
+  for (const e of enemies) {
+    e.t++;
+    if (e.appear < 1) { e.appear = Math.min(1, e.appear + 0.06); continue; }
+    if (e.hp <= 0) continue;
+    if (e.stun > 0) {
+      e.stun--; e.t--; e.vx = 0; e.vy = 0;
+      e.x += e.kx; e.y += e.ky; e.kx *= 0.7; e.ky *= 0.7;
+      clampRoom(e, e.size);
+      if (e.flash > 0) e.flash--;
+      continue;
+    }
+    const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
+    const sp = W.speed * (d < 26 + e.size ? 0 : 1);
+    e.vx = e.vx * 0.8 + dx / d * sp * 0.2; e.vy = e.vy * 0.8 + dy / d * sp * 0.2;
+    for (const o of enemies) {
+      if (o === e || o.hp <= 0) continue;
+      const ox = e.x - o.x, oy = e.y - o.y, od = Math.hypot(ox, oy);
+      if (od > 0 && od < e.size + o.size) { e.vx += ox / od * 0.4; e.vy += oy / od * 0.4; }
+    }
+    e.x += e.vx + e.kx; e.y += e.vy + e.ky; e.kx *= 0.7; e.ky *= 0.7;
+    clampRoom(e, e.size);
+    if (e.flash > 0) e.flash--;
+  }
+  enemies = enemies.filter(e => e.hp > 0);
+  if (enemies.length < W.count && --spawnCd <= 0) { spawnEnemy(false); spawnCd = 18; }
+}
+function updateEffects() {
+  for (const f of effects) {
+    f.t++;
+    if (f.kind === "ring") {
+      const r = f.r * f.t / f.dur;
+      for (const e of enemies) {
+        if (!alive(e) || f.hit.has(e)) continue;
+        const d = Math.hypot(e.x - f.x, e.y - f.y);
+        if (d <= r + e.size) { f.hit.add(e); hurt(e, W.damage * W.boltMul, "bolt"); e.kx += (e.x - f.x) / (d || 1) * 11; e.ky += (e.y - f.y) / (d || 1) * 11; }
+      }
+    }
+  }
+  effects = effects.filter(f => f.t < f.dur);
+  for (const t of texts) t.t++;
+  texts = texts.filter(t => t.t < 24);
+}
+function update() {
+  tick++;
+  updatePlayer(); updateHammer(); updateTears(); updateBolts(); updateEnemies(); updateEffects();
+  shake *= 0.8; if (shake < 0.2) shake = 0;
+  if (flash > 0) flash--;
+  log = log.filter(l => tick - l.tick <= 300);
+  if (tick % 10 === 0) stats();
+}
+
+// ---------------------------------------------------------------- numbers on screen
+function stats() {
+  const span = Math.min(300, tick - resetTick) / 30 || 1;
+  const sum = k => log.filter(l => l.kind === k).reduce((a, l) => a + l.amount, 0);
+  const sw = sum("swing"), th = sum("throw"), bo = sum("bolt") + sum("beam"), fi = sum("field");
+  const total = sw + th + bo + fi || 1;
+  const set = (id, v) => document.getElementById(id).textContent = v;
+  set("s-swing", (sw / span).toFixed(1)); set("s-throw", (th / span).toFixed(1));
+  set("s-bolt", (bo / span).toFixed(1)); set("s-total", ((sw + th + bo + fi) / span).toFixed(1));
+  set("s-field", (fi / span).toFixed(1)); set("s-stun", enemies.filter(e => e.stun > 0).length);
+  set("s-bolts", (log.filter(l => l.kind === "strike").length / span).toFixed(2));
+  set("s-kills", (log.filter(l => l.kind === "kill").length / span * 60).toFixed(0));
+  set("s-share", Math.round(bo / total * 100) + "%");
+  set("s-storm", C.storm && !C.holy ? `${player.storm}/${STORM_MAX}` : "-");
+  document.getElementById("b-swing").style.width = (sw / total * 100) + "%";
+  document.getElementById("b-throw").style.width = (th / total * 100) + "%";
+  document.getElementById("b-bolt").style.width = (bo / total * 100) + "%";
+}
+function measure(o, seconds = 30) {
+  // runs a setup fast with the autopilot and returns its damage a second, for comparing setups
+  const keep = { ...C }; Object.assign(C, o); silent = true;
+  const demo = document.getElementById("demo"), was = demo.checked; demo.checked = true;
+  reset(); tally = {};
+  for (let i = 0; i < seconds * 30; i++) update();
+  const g = k => (tally[k] || 0) / seconds, out = {
+    swing: g("swing"), throw: g("throw"), bolt: g("bolt") + g("beam"), field: g("field"),
+    strikesPerSec: g("strike"), killsPerMin: g("kill") * 60,
+  };
+  out.total = out.swing + out.throw + out.bolt + out.field;
+  tally = null; Object.assign(C, keep); demo.checked = was; silent = false; reset();
+  return out;
+}
+
+// ---------------------------------------------------------------- drawing
+function shadow(x, y, w, h, a = 0.35) {
+  const [sx, sy] = px(x, y);
+  ctx.fillStyle = `rgba(0,0,0,${a})`;
+  ctx.beginPath(); ctx.ellipse(sx, sy, w, h, 0, 0, Math.PI * 2); ctx.fill();
+}
+const FIELD_COLOR = ["#fff8d0", "#ffd23a"];   // the paralysis field is always yellow (user)
+const LOOK_COLOR = { jin: ["#fff6c8", "#ffd84a"], holy: ["#fffbe6", "#ffcf4a"], code: ["#e8fbff", "#5ec8ff"] };
+function jag(x0, y0, x1, y1, seed, rough) {
+  const pts = [[x0, y0]], n = Math.max(3, Math.round(Math.hypot(x1 - x0, y1 - y0) / 7));
+  const nx = -(y1 - y0), ny = x1 - x0, nl = Math.hypot(nx, ny) || 1;
+  for (let i = 1; i < n; i++) {
+    const k = i / n, o = (Math.sin(seed + i * 12.9898) * 43758.5453 % 1) * rough;
+    pts.push([x0 + (x1 - x0) * k + nx / nl * o, y0 + (y1 - y0) * k + ny / nl * o]);
+  }
+  pts.push([x1, y1]); return pts;
+}
+function strokePts(pts, color, width) {
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.lineJoin = "round"; ctx.lineCap = "round";
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]); for (const p of pts.slice(1)) ctx.lineTo(p[0], p[1]); ctx.stroke();
+}
+function drawBoltLine(x0, y0, x1, y1, look, a, seed) {
+  const [core, glow] = LOOK_COLOR[look];
+  const pts = jag(x0, y0, x1, y1, seed + Math.floor(tick / 2), 5);
+  ctx.save(); ctx.globalAlpha = a;
+  strokePts(pts, glow, 3.2); strokePts(pts, core, 1.2);
+  ctx.restore();
+}
+function drawStrike(f) {
+  const [x, y] = px(f.x, f.y);
+  const a = 1 - f.t / f.dur;
+  if (f.look === "jin") {
+    drawAnim("bolt", f.v ? "Strike" + (f.v + 1) : "Strike", f.t, Math.round(x), Math.round(y), { flip: f.flip });
+  } else if (f.look === "holy") {
+    drawAnim("beam", "Spotlight", f.t + 6, Math.round(x), Math.round(y), { scale: 0.8 });
+  } else {
+    ctx.save(); ctx.globalAlpha = a * 0.5; ctx.fillStyle = "#bfeaff";
+    ctx.beginPath(); ctx.ellipse(x, y, 10 * a + 4, 4 * a + 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    drawBoltLine(x + rnd(-2, 2), y - 140, x, y, "code", a, f.x);
+  }
+}
+function drawHammer(x, y, ang, sc = 1, glow = false) {
+  ctx.save(); ctx.translate(Math.round(x), Math.round(y)); ctx.rotate(ang); ctx.scale(sc, sc);
+  if (glow) { ctx.shadowColor = "#9fd0ff"; ctx.shadowBlur = 8; }
+  ctx.fillStyle = "#1c1410"; ctx.fillRect(-1, -2, 12, 4);
+  ctx.fillStyle = "#7a4e2c"; ctx.fillRect(0, -1, 10, 2);
+  ctx.fillStyle = "#15161c"; ctx.fillRect(9, -6, 9, 12);
+  ctx.fillStyle = "#8d97ad"; ctx.fillRect(10, -5, 7, 10);
+  ctx.fillStyle = "#c9d2e4"; ctx.fillRect(10, -5, 7, 2);
+  ctx.fillStyle = "#d9a93c"; ctx.fillRect(13, -5, 1, 10);
+  ctx.restore();
+}
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const sx = (Math.random() * 2 - 1) * shake, sy = (Math.random() * 2 - 1) * shake;
+  ctx.setTransform(DS, 0, 0, DS, sx * DS, sy * DS);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(ROOMIMG, 0, 0);
+  for (const f of effects) if (f.kind === "scorch") {
+    const [x, y] = px(f.x, f.y);
+    drawAnim("bolt", "Scorch", Math.min(2, f.t / 12 | 0), Math.round(x), Math.round(y), { alpha: Math.min(1, 2 * (1 - f.t / f.dur)) });
+  }
+  for (const f of effects) if (f.kind === "circle") {
+    const [x, y] = px(f.x, f.y);
+    ctx.save(); ctx.globalAlpha = 0.5 * (1 - f.t / f.dur); ctx.strokeStyle = LOOK_COLOR[C.look][1]; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(x, y, f.r * S, f.r * S * 0.75, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  for (const f of effects) if (f.kind === "ring") {
+    const [x, y] = px(f.x, f.y), r = f.r * S * f.t / f.dur;
+    ctx.save(); ctx.globalAlpha = 1 - f.t / f.dur;
+    ctx.strokeStyle = LOOK_COLOR[C.look][1]; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.75, 0, 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = LOOK_COLOR[C.look][0]; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.75, 0, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
+  const list = [{ y: player.y, draw: drawPlayer }];
+  for (const e of enemies) list.push({ y: e.y, draw: () => drawEnemy(e) });
+  for (const t of tears) list.push({ y: t.y, draw: () => drawTear(t) });
+  if (player.hammer) list.push({ y: player.hammer.y + 4, draw: drawThrown });
+  for (const f of effects) if (f.kind === "poof" || f.kind === "blood") list.push({ y: f.y + 1, draw: () => drawPoof(f) });
+  list.sort((a, b) => a.y - b.y);
+  for (const it of list) it.draw();
+  for (const f of effects) if (f.kind === "strike") drawStrike(f);
+  for (const f of effects) if (f.kind === "arc") {
+    const [x0, y0] = px(f.x, f.y), [x1, y1] = px(f.x1, f.y1);
+    drawBoltLine(x0, y0 - 6, x1, y1 - 6, f.look, 1 - f.t / f.dur, f.seed);
+  }
+  if (player.hammer && player.hammer.state === "stuck" && C.zap && !C.holy) drawCurrents(player.hammer);
+  // charge bar over the head, as the Forgotten's
+  if (player.holdDir && !player.hammer && !C.holy && player.hold > 3) {
+    const [x, y] = px(player.x, player.y), k = Math.min(1, player.hold / chargeTime());
+    ctx.fillStyle = "#000"; ctx.fillRect(x - 10, y - 36, 20, 4);
+    ctx.fillStyle = k >= 1 ? (tick % 4 < 2 ? "#fff" : "#9fd0ff") : "#7fb6ee"; ctx.fillRect(x - 9, y - 35, 18 * k, 2);
+  }
+  if (C.storm && !C.holy) {
+    const [x, y] = px(player.x, player.y), k = player.storm / STORM_MAX;
+    ctx.fillStyle = "#000"; ctx.fillRect(x - 10, y + 6, 20, 3);
+    ctx.fillStyle = k >= 1 ? (tick % 6 < 3 ? "#ffffff" : "#ffe066") : "#ffe066"; ctx.fillRect(x - 9, y + 7, 18 * k, 1);
+  }
+  ctx.setTransform(1, 0, 0, 1, sx * DS, sy * DS);
+  ctx.font = "bold 13px 'Malgun Gothic', sans-serif"; ctx.textAlign = "center";
+  for (const t of texts) {
+    const [x, y] = px(t.x, t.y - t.t * 0.8);
+    ctx.globalAlpha = 1 - Math.max(0, t.t - 14) / 10;
+    ctx.lineWidth = 3; ctx.strokeStyle = "#000"; ctx.strokeText(t.s, x * DS, y * DS);
+    ctx.fillStyle = t.c; ctx.fillText(t.s, x * DS, y * DS);
+  }
+  ctx.globalAlpha = 1;
+  if (document.getElementById("bars").checked) {
+    for (const e of enemies) {
+      if (e.appear < 1) continue;
+      const [x, y] = px(e.x, e.y), w = e.size > 20 ? 80 : 30;
+      ctx.fillStyle = "#000"; ctx.fillRect(x * DS - w / 2, y * DS - 46 - e.size * 2, w, 5);
+      ctx.fillStyle = "#e0423a"; ctx.fillRect(x * DS - w / 2 + 1, y * DS - 45 - e.size * 2, (w - 2) * Math.max(0, e.hp / e.max), 3);
+    }
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (flash > 0) { ctx.fillStyle = `rgba(230,240,255,${0.45 * flash / 8})`; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+  const line = C.holy ? `Holy Light 원본 · 빛기둥 확률 ${(holyChance() * 100).toFixed(0)}%`
+    : `휘두르기: ${SWINGS[C.swing][0]} (${(swingChance() * 100).toFixed(0)}%) · 귀환: ${C.rets.length ? C.rets.map(k => RETS[k][0]).join(" + ") : "효과 없음"}${C.recall ? " · 회수" + (C.zap ? " · 박힌 망치 마비 장판" : "") + (C.ringStick ? " · 박힐 때도 고리" : "") : ""}${C.storm ? " · 폭풍 게이지" : ""} · 번개: ${LOOKS[C.look]}`;
+  ctx.textAlign = "left"; ctx.font = "bold 14px 'Malgun Gothic', sans-serif";
+  ctx.lineWidth = 4; ctx.strokeStyle = "#000"; ctx.strokeText(line, 14, canvas.height - 14);
+  ctx.fillStyle = "#d7e9ff"; ctx.fillText(line, 14, canvas.height - 14);
+  if (paused) {
+    ctx.textAlign = "center"; ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = "#fff"; ctx.font = "bold 22px 'Malgun Gothic'"; ctx.fillText("일시정지 (P)", canvas.width / 2, canvas.height / 2);
+  }
+}
+function drawPlayer() {
+  shadow(player.x, player.y, 9, 3.5);
+  const [x, y] = px(player.x, player.y);
+  const moving = Math.hypot(player.vx, player.vy) > 0.4;
+  const sw = player.swing;
+  // the hammer behind Isaac when he swings upward, in front otherwise
+  const hammerFirst = sw && sw.dir === "Up";
+  const drawHeld = () => {
+    if (C.holy || player.hammer) return;
+    if (sw) {
+      const k = sw.t / sw.dur, a = sw.ang - SWING_HALF + 2 * SWING_HALF * Math.min(1, k * 1.4);
+      ctx.save(); ctx.globalAlpha = 0.55 * (1 - k); ctx.strokeStyle = "#f4f8ff"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.arc(x, y - 8, 26, sw.ang - SWING_HALF, a); ctx.stroke(); ctx.restore();
+      drawHammer(x + Math.cos(a) * 6, y - 8 + Math.sin(a) * 6, a, 1.1);
+    } else {
+      const charged = player.holdDir && player.hold >= chargeTime();
+      const back = player.holdDir ? ANG[player.holdDir] + Math.PI * 0.85 : -Math.PI * 0.35;
+      drawHammer(x + 7, y - 9, back, 1, charged);
+    }
+  };
+  if (hammerFirst) drawHeld();
+  drawAnim("isaac", "Walk" + (moving ? player.dir : "Down"), moving ? player.walkT : 0, Math.round(x), Math.round(y));
+  drawAnim("isaac", "Head" + player.head, player.shootT > 2 ? 2 : 0, Math.round(x), Math.round(y));
+  if (!hammerFirst) drawHeld();
+}
+function drawCurrents(h) {
+  const [gx, gy] = px(h.x, h.y + 6), ox = gx, oy = gy - 8;   // the hammer head
+  const step = Math.floor(tick / 2);
+  ctx.save();
+  const pulse = 0.6 + 0.4 * Math.sin(tick * 0.8);
+  const grd = ctx.createRadialGradient(ox, oy, 0, ox, oy, 15);
+  grd.addColorStop(0, `rgba(255,240,150,${0.6 * pulse})`); grd.addColorStop(1, "rgba(255,210,60,0)");
+  ctx.fillStyle = grd; ctx.beginPath(); ctx.arc(ox, oy, 15, 0, Math.PI * 2); ctx.fill();
+  for (let k = 0; k < 4; k++) {   // short restless tendrils around the head
+    const s = step * 3.1 + k * 17.7, a = (Math.sin(s) * 43758.5453 % 1) * Math.PI * 2, len = 9 + Math.abs(Math.sin(s * 2.3)) * 12;
+    const pts = jag(ox, oy, ox + Math.cos(a) * len, oy + Math.sin(a) * len * 0.8, s, 3);
+    ctx.globalAlpha = 0.6; strokePts(pts, FIELD_COLOR[1], 2); ctx.globalAlpha = 1; strokePts(pts, FIELD_COLOR[0], 0.8);
+  }
+  let i = 0;
+  for (const e of enemies) {   // one live current to every enemy held
+    if (!(e.stun > 0) || !alive(e)) continue;
+    const sc = e.size / 13, [ex, ey] = px(e.x, e.y), tx = ex, ty = ey - 12 * sc;
+    const rough = Math.min(9, 3 + Math.hypot(tx - ox, ty - oy) / 18), s = step * 5.3 + i * 41.1;
+    const main = jag(ox, oy, tx, ty, s, rough), faint = jag(ox, oy, tx, ty, s + 99, rough * 1.4);
+    ctx.globalAlpha = 0.35; strokePts(faint, FIELD_COLOR[1], 1);
+    ctx.globalAlpha = 0.5; strokePts(main, FIELD_COLOR[1], 3.4);
+    ctx.globalAlpha = 1; strokePts(main, FIELD_COLOR[0], 1.2);
+    ctx.globalAlpha = 0.5 + 0.5 * Math.sin(tick + i); ctx.fillStyle = FIELD_COLOR[0];
+    ctx.beginPath(); ctx.arc(tx, ty, 2.2, 0, Math.PI * 2); ctx.fill();
+    i++;
+  }
+  ctx.restore();
+}
+function drawThrown() {
+  const h = player.hammer;
+  shadow(h.x, h.y + 14, 6, 2.5, 0.3);
+  const [x, y] = px(h.x, h.y - 10);
+  if (h.state === "rod" || h.state === "stuck") {
+    const [gx, gy] = px(h.x, h.y + 6), rod = has("rod");
+    if (C.zap) {
+      const [cx, cy] = px(h.x, h.y);
+      const rx = fieldR() * S, ry = rx * 0.75;
+      ctx.save();
+      ctx.globalAlpha = 0.06 + 0.03 * Math.sin(tick * 0.9); ctx.fillStyle = FIELD_COLOR[1];
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 0.3; ctx.strokeStyle = FIELD_COLOR[1]; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.strokeStyle = FIELD_COLOR[0]; ctx.globalAlpha = 0.5;   // short static sparks crawling over the floor
+      for (let k = 0; k < 3; k++) {
+        const s = Math.floor(tick / 2) * 13.1 + k * 57.3, a = (Math.sin(s) * 43758.5453 % 1) * Math.PI * 2, r = 0.25 + Math.abs(Math.sin(s * 1.7)) * 0.7;
+        const sx = cx + Math.cos(a) * rx * r, sy = cy + Math.sin(a) * ry * r;
+        ctx.beginPath(); ctx.moveTo(sx - 4, sy); ctx.lineTo(sx - 1, sy - 2); ctx.lineTo(sx + 1, sy + 1); ctx.lineTo(sx + 4, sy - 1); ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (rod) {
+      ctx.save(); ctx.globalAlpha = 0.25 + 0.2 * Math.sin(tick); ctx.fillStyle = LOOK_COLOR[C.look][1];
+      ctx.beginPath(); ctx.arc(gx, gy - 8, 12, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    ctx.save(); ctx.globalAlpha = 0.6; ctx.strokeStyle = "#2a1c14"; ctx.lineWidth = 1;   // cracks where it struck the floor
+    ctx.beginPath(); ctx.moveTo(gx - 9, gy + 1); ctx.lineTo(gx - 3, gy); ctx.moveTo(gx + 3, gy); ctx.lineTo(gx + 10, gy + 2); ctx.stroke(); ctx.restore();
+    drawHammer(gx, gy - 17, Math.PI / 2, 1.1, rod || C.zap);
+    return;
+  }
+  drawHammer(x - Math.cos(h.spin) * 8, y - Math.sin(h.spin) * 8, h.spin, 1.1, h.storm);
+}
+function drawEnemy(e) {
+  const sc = e.size / 13;
+  shadow(e.x, e.y, 9 * sc, 3.5 * sc, 0.35 * e.appear);
+  let [x, y] = px(e.x, e.y);
+  const stunned = e.stun > 0;
+  if (stunned) { x += (tick % 2 ? 1 : -1); }   // paralysed: a fast shiver in place
+  const hori = Math.abs(e.vx) > Math.abs(e.vy) || e.hori;
+  if (!stunned) e.hori = Math.abs(e.vx) > Math.abs(e.vy);
+  const o = { scale: sc, alpha: e.appear, flip: e.vx < 0 || (stunned && e.flipped), filter: e.flash > 0 ? "brightness(2.5)"
+    : stunned ? (tick % 4 < 2 ? "grayscale(1) brightness(2.4)" : "sepia(1) saturate(4) brightness(1.15)")
+    : e.mark ? "sepia(1) hue-rotate(170deg) saturate(3) brightness(1.2)" : null };
+  if (!stunned) e.flipped = e.vx < 0;
+  drawAnim("gaper", hori ? "WalkHori" : "WalkVert", e.t, Math.round(x), Math.round(y), o);
+  drawAnim("gaper", "Head", 0, Math.round(x), Math.round(y), o);
+  if (stunned) {   // static crawling over the body
+    ctx.save(); ctx.strokeStyle = FIELD_COLOR[1]; ctx.lineWidth = 1.5; ctx.globalAlpha = 1;
+    for (let k = 0; k < 3; k++) {
+      const s = Math.floor(tick / 2) * 7.3 + k * 91 + e.size + e.x, a = (Math.sin(s) * 43758.5453 % 1) * Math.PI * 2;
+      const cx = x + Math.cos(a) * 9 * sc, cy = y - 14 * sc + Math.sin(a) * 11 * sc;
+      ctx.beginPath(); ctx.moveTo(cx - 5, cy - 3); ctx.lineTo(cx - 1, cy + 1); ctx.lineTo(cx - 2, cy - 2); ctx.lineTo(cx + 5, cy + 3); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+function drawTear(t) {
+  shadow(t.x, t.y + 16, 4, 1.6, 0.3);
+  const [x, y] = px(t.x, t.y - 14);
+  drawAnim("tear", "RegularTear6", 0, Math.round(x), Math.round(y), { gold: t.holy });
+}
+function drawPoof(f) {
+  const [x, y] = px(f.x, f.y);
+  if (f.kind === "poof") drawAnim("poof", "Poof", f.t, Math.round(x), Math.round(y - 10));
+  else drawAnim("blood", "Poof", f.t, Math.round(x), Math.round(y - 8));
+}
+
+// ---------------------------------------------------------------- panel
+function buttons(id, table, label, on, click) {
+  const box = document.getElementById(id); box.innerHTML = "";
+  for (const k of Object.keys(table)) {
+    const b = document.createElement("button"); b.textContent = label(table[k], k); b.dataset.k = k;
+    b.onclick = () => click(k); box.appendChild(b);
+  }
+}
+function refresh() {
+  for (const [id, cur] of [["presets", C.preset], ["swings", C.holy ? null : C.swing], ["rets", null], ["looks", C.look], ["scens", W.scenario]])
+    for (const b of document.getElementById(id).children) b.classList.toggle("on", b.dataset.k === cur);
+  document.getElementById("preset-desc").textContent = C.preset ? PRESETS[C.preset].desc : "직접 고른 조합";
+  document.getElementById("swing-desc").textContent = C.holy ? "(원본 비교 중)" : SWINGS[C.swing][1];
+  for (const b of document.getElementById("rets").children)
+    b.classList.toggle("on", !C.holy && (b.dataset.k === "none" ? C.rets.length === 0 : has(b.dataset.k)));
+  document.getElementById("ret-desc").textContent = C.holy ? "(원본 비교 중)"
+    : C.rets.length ? C.rets.map(k => RETS[k][1]).join(" ") : RETS.none[1];
+  document.getElementById("storm").checked = C.storm;
+  document.getElementById("recall").checked = C.recall;
+  document.getElementById("ringstick").checked = C.ringStick;
+  document.getElementById("zap").checked = C.zap;
+  document.getElementById("partial").checked = C.partial;
+  document.getElementById("chance-note").textContent =
+    `지금 행운에서: 망치 번개 확률 ${(swingChance() * 100).toFixed(0)}% (25% + 행운당 5%) · Holy Light 원본 ${(holyChance() * 100).toFixed(0)}% · ` +
+    `휘두르기 간격 ${(swingInterval() / 30).toFixed(2)}초 · 던지기 모으기 ${(chargeTime() / 30).toFixed(2)}초`;
+}
+function choose(o) { Object.assign(C, o); reset(); refresh(); }
+buttons("presets", PRESETS, p => p.name, null, k => {
+  const p = PRESETS[k];
+  choose({ preset: k, holy: !!p.holy, swing: p.swing || C.swing, rets: p.rets ? [...p.rets] : C.rets, recall: !!p.recall, zap: !!p.zap, partial: !!p.partial, ringStick: !!p.ringStick, storm: !!p.storm, look: p.look || C.look });
+});
+buttons("swings", SWINGS, s => s[0], null, k => choose({ swing: k, holy: false, preset: null }));
+buttons("rets", RETS, r => r[0], null, k => choose({
+  rets: k === "none" ? [] : has(k) ? C.rets.filter(x => x !== k) : [...C.rets, k], holy: false, preset: null }));
+buttons("looks", LOOKS, l => l, null, k => { C.look = k; refresh(); });
+buttons("scens", SCENARIOS, s => s.name, null, k => { Object.assign(W, SCENARIOS[k]); W.scenario = k; reset(); refresh(); });
+document.getElementById("partial").addEventListener("change", ev => choose({ partial: ev.target.checked, holy: false, preset: null }));
+document.getElementById("zap").addEventListener("change", ev => choose({ zap: ev.target.checked, holy: false, preset: null }));
+document.getElementById("ringstick").addEventListener("change", ev => choose({ ringStick: ev.target.checked, holy: false, preset: null }));
+document.getElementById("recall").addEventListener("change", ev => choose({ recall: ev.target.checked, holy: false, preset: null }));
+document.getElementById("storm").addEventListener("change", ev => choose({ storm: ev.target.checked, holy: false, preset: null }));
+function buildParams() {
+  const box = document.getElementById("params"); box.innerHTML = "";
+  for (const [key, label, min, max, step, fmt] of PARAMS) {
+    const row = document.createElement("div"); row.className = "row";
+    row.innerHTML = `<span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${W[key]}"><output>${fmt(W[key])}</output>`;
+    const input = row.querySelector("input"), out = row.querySelector("output");
+    input.addEventListener("input", () => { W[key] = parseFloat(input.value); out.textContent = fmt(W[key]); refresh(); });
+    box.appendChild(row);
+  }
+}
+addEventListener("keydown", ev => {
+  ensureAudio();
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(ev.code)) ev.preventDefault();
+  if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyA", "KeyS", "KeyD"].includes(ev.code))
+    document.getElementById("demo").checked = false;
+  if (ev.code === "KeyR") reset();
+  if (ev.code === "KeyP") paused = !paused;
+  keys.add(ev.code);
+});
+addEventListener("keyup", ev => keys.delete(ev.code));
+addEventListener("pointerdown", ensureAudio);
+document.getElementById("sound").addEventListener("change", ensureAudio);
+
+(async function start() {
+  for (const src of DATA.sheets) { const img = await loadImage(src); IMG.push(img); GOLD.push(tint(img, 1.25, 1.1, 0.45)); }
+  ROOMIMG = await loadImage(DATA.room);
+  buildParams(); reset(); refresh();
+  let last = performance.now(), acc = 0;
+  function frame(now) {
+    acc += Math.min(250, now - last); last = now;
+    while (acc >= 1000 / 30) { if (!paused) update(); acc -= 1000 / 30; }
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

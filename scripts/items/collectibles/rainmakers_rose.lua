@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/rainmakers_rose.md (read before changing this file)
 -- 레인메이커의 장미 (Rose of the Rainmaker), the Magic Conch's positive answer
 -- to Depression (user design 2026-11-27). The Rainmaker, the Downpour boss
 -- that drops Depression, keeps a red rose; this is an homage to the rose of

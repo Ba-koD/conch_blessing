@@ -42,6 +42,11 @@ def expected_cues(effect, impact):
         cues += [('SOUND_ANGEL_WING', 18, 1, 1), ('SOUND_HOLY', impact, 1, 1)]
     if effect == 'rain':
         cues.append(('Conch Upgrade Rain', 5, 1, 1))
+    if effect == 'hammer':
+        # Mjolnir: thunder in the dark, the falling hammer's whoosh (the item's
+        # swing at 0.5), its ground pound and 진's strike on the change.
+        cues += [('SOUND_THUNDER', 20, 1, .8), ('SOUND_SHELLGAME', impact - 8, 1, .5),
+                 ('SOUND_HELLBOSS_GROUNDPOUND', impact, 1, 1), ('Conch Upgrade Thunder Strike', impact, 1, 1)]
     if 'clock' in effect:
         # 6:00 to 12:00: one 째깍 per minute turn, evenly from frame 0 to the
         # change: 째 (Tick) as the hand passes 6, 깍 (Tock) as it reaches 12.
@@ -113,7 +118,7 @@ class UpgradePresentationTests(unittest.TestCase):
         self.lua.execute("scene,p,before,after=runFull('%s',%s)" % (key, 'true' if debug else 'false'))
 
     def test_catalog_rows_parsed(self):
-        self.assertEqual(len(ROWS), 13)
+        self.assertEqual(len(ROWS), 14)
 
     def test_neglect_darkens_only_the_left_half_and_returns_gradually(self):
         self.lua.execute('''
@@ -309,6 +314,50 @@ class UpgradePresentationTests(unittest.TestCase):
         for f in range(70, 128):
             self.assertEqual(dark[f], 0)
         self.assertTrue(self.lua.eval('scene.pickupVisual.released'), 'native result shows from the commit')
+
+    def test_mjolnir_darkens_everything_drops_the_hammer_and_strikes_three_bolts(self):
+        # User requests 2026-12-16: the whole map darkens, thunder is heard, the
+        # light opens again on the item alone, the hammer falls, and as it
+        # touches the item a flash and three bolts strike that same spot at once.
+        self.lua.execute('shakes={}; local g=Game; Game=function() local r=g(); r.ShakeScreen=function(_,n) shakes[#shakes+1]=n end; return r end')
+        self.run_key('MJOLNIR')
+        dark = self.lua.eval('scene.samples.darkness')
+        self.assertEqual(dark[1], 0)
+        for f in range(3, 31):
+            self.assertGreater(dark[f], dark[f - 1])
+        for f in range(30, 91):
+            self.assertAlmostEqual(dark[f], .9, places=9)
+        for f in range(91, 127):
+            self.assertLess(dark[f], dark[f - 1])
+        for f in range(126, 151):
+            self.assertEqual(dark[f], 0)
+        # Over the whole screen; the light round the item opens only once it is dark.
+        self.assertEqual((self.lua.eval('scene.veilWidth'), self.lua.eval('scene.veilHeight')),
+                         (self.lua.eval('Isaac.GetScreenWidth()'), self.lua.eval('Isaac.GetScreenHeight()')))
+        spot = self.lua.eval('scene.samples.spot')
+        self.assertTrue(all(spot[f] == 0 for f in range(1, 45)))
+        self.assertTrue(all(spot[f] >= spot[f - 1] and spot[f] % 2 == 0 for f in range(45, 65)))
+        self.assertGreater(spot[54], 0)
+        self.assertTrue(all(spot[f] == 160 for f in range(64, 151)))
+        ends = self.lua.eval('(function() local out={} for k,b in ipairs(V.HAMMER.bolts) do out[k]=b[#b][1]..","..b[#b][2] end return table.concat(out," ") end)()')
+        self.assertEqual(ends, '0,-14 0,-14 0,-14')   # all three on the hammer
+        drop = self.lua.eval('scene.samples.hammerDrop')
+        self.assertEqual(sorted(drop.keys()), list(range(76, 91)))
+        self.assertAlmostEqual(drop[76], 230)
+        self.assertEqual(drop[90], 0)
+        steps = [drop[f - 1] - drop[f] for f in range(77, 91)]
+        self.assertTrue(all(b > a > 0 for a, b in zip(steps, steps[1:])), 'falls faster each frame')
+        bolts = self.lua.eval('scene.samples.bolts')
+        self.assertEqual([f for f in range(1, 151) if bolts[f]], list(range(90, 99)))
+        self.assertTrue(all(bolts[f] == 3 for f in range(90, 99)))
+        flash = self.lua.eval('scene.samples.flash')
+        self.assertEqual(flash[89], 0)
+        self.assertAlmostEqual(flash[90], .85)
+        self.assertEqual(flash[100], 0)
+        self.assertEqual(list(self.lua.eval('shakes').values()), [8])
+        # Nothing tints the item: the darkness lies over it.
+        tint = self.lua.eval('scene.samples.tint')
+        self.assertTrue(all(list(tint[f].values()) == [1, 1, 1, 1, 0, 0, 0] for f in range(1, 151)))
 
     def test_rain_drops_land_on_schedule_and_soak_then_dry(self):
         for key in ('MONEY_TEAR',):
@@ -756,11 +805,26 @@ class MorphBenchOracleTests(unittest.TestCase):
             'colour snaps at the change': ("KRONOS", "function(_,s) s.samples.tint[121]={1,1,1,1,0,0,0} end", 'changes gradually'),
             'rain dries at once': ("MONEY_TEAR", "function(_,s) s.samples.wet[97]=0 end", 'dries gradually'),
             'item left tinted': ("ANGELS_CROWN", "function(_,s) s.samples.tint[102]={.5,.5,.5,1,.5,.5,.5} end", 'ends on its own colour'),
+            'darkness snaps away': ("MJOLNIR", "function(_,s) s.samples.darkness[92]=0 end", 'lifts gradually'),
+            'darkness only round the item': ("MJOLNIR", "function(_,s) s.veilWidth=160 end", 'whole screen'),
+            'light never opens': ("MJOLNIR", "function(_,s) s.samples.spot[70]=0 end", 'light opens again'),
+            'light open from the start': ("MJOLNIR", "function(_,s) s.samples.spot[10]=160 end", 'light opens again'),
+            'hammer stops short': ("MJOLNIR", "function(_,s) s.samples.hammerDrop[90]=12 end", 'lands on the item'),
+            'hammer floats down': ("MJOLNIR", "function(_,s) s.samples.hammerDrop[84]=s.samples.hammerDrop[83]-1 end", 'lands on the item'),
+            'only two bolts': ("MJOLNIR", "function(_,s) s.samples.bolts[91]=2 end", 'three bolts'),
+            'no flash': ("MJOLNIR", "function(_,s) s.samples.flash[90]=0 end", 'three bolts'),
         }
         for name, (key, mutate, label) in cases.items():
             with self.subTest(defect=name):
                 failed = self.lua.eval("runChecks('%s',%s)" % (key, mutate))
                 self.assertIn(label, failed)
+
+
+    def test_mjolnir_check_catches_bolts_striking_apart(self):
+        # Its own test: the mutation changes the shared HAMMER table.
+        failed = self.lua.eval(
+            "runChecks('MJOLNIR',function() V.HAMMER.bolts[2][#V.HAMMER.bolts[2]]={-58,26} end)")
+        self.assertIn('three bolts', failed)
 
 
 if __name__ == '__main__':

@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/conch_ticket.md (read before changing this file)
 local RunSaveCache = require("scripts.lib.run_save_cache")
 -- Conch Ticket (소라 예약권): reserve the Magic Conch's next answers.
 --

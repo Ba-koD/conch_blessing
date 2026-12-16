@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/patch_notes.md (read before changing this file)
 -- 패치노트 (Patch Notes), the Magic Conch's neutral answer to Dataminer (user
 -- design 2026-12-02): every new floor brings a "balance patch" for its holder.
 -- An ordinary patch rolls two different stats of six, each up (x1.2) or down

@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/magic_conch_upgrades.md (read before changing this file)
 -- A real pickup keeps its native pedestal, shadow and overlay. Only its item
 -- layer is temporarily withheld so the shared effect can draw it in order.
 local PickupVisual = {}

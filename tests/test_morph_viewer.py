@@ -39,7 +39,8 @@ class MorphVisualTests(unittest.TestCase):
             SoundEffect={SOUND_HOLY=1,SOUND_THUNDER=2,SOUND_ROCKET_LAUNCH=3,SOUND_BOSS1_EXPLOSIONS=4,
                 SOUND_CANDLE_LIGHT=5,SOUND_FLAME_BURST=6,SOUND_FREEZE=7,SOUND_SMB_LARGE_CHEWS_4=8,SOUND_VAMP_GULP=9,
                 SOUND_PORTAL_OPEN=10,SOUND_BEEP=11,SOUND_ANGEL_WING=12,SOUND_LOW_INHALE=13,
-                SOUND_REDLIGHTNING_ZAP_STRONG=14,SOUND_BONE_SNAP=15,SOUND_LIGHTBOLT=16,SOUND_ROCKET_EXPLOSION=17,SOUND_SPIN_TO_WIN=18,SOUND_ROCK_SHINE=19,SOUND_MOTHER_SPIN_START=20,SOUND_SUMMONSOUND=21,SOUND_DR_REMOTE_WARNING=22}
+                SOUND_REDLIGHTNING_ZAP_STRONG=14,SOUND_BONE_SNAP=15,SOUND_LIGHTBOLT=16,SOUND_ROCKET_EXPLOSION=17,SOUND_SPIN_TO_WIN=18,SOUND_ROCK_SHINE=19,SOUND_MOTHER_SPIN_START=20,SOUND_SUMMONSOUND=21,SOUND_DR_REMOTE_WARNING=22,
+                SOUND_SHELLGAME=24,SOUND_HELLBOSS_GROUNDPOUND=25}
             function Vector(x,y) return {X=x,Y=y} end
             function GetPtrHash(entity) return tostring(entity) end
             EntityPtr=setmetatable({}, {__call=function(_,entity)
@@ -204,7 +205,7 @@ class MorphVisualTests(unittest.TestCase):
                     s.frame=f; V.renderFloor(s); V.render(s)
                 end
             end
-            assert(applied==13 and #errors==0 and #drawings>1000)
+            assert(applied==14 and #errors==0 and #drawings>1000)
         ''')
 
     def test_hidden_item_layer_holds_until_commit_without_hiding_pedestal(self):
@@ -822,7 +823,7 @@ class MorphVisualTests(unittest.TestCase):
         for index, row in enumerate(rows, 1):
             self.assertEqual(row['key'], catalog[index].key)
             self.assertEqual(row['applied'], bool(catalog[index].effect))
-        self.assertEqual(sum(row['applied'] for row in rows), 13)
+        self.assertEqual(sum(row['applied'] for row in rows), 14)
         self.assertFalse(next(row['applied'] for row in rows if row['key'] == 'ATROPOS'))
         self.assertIn('id="filter-applied"', html)
         self.assertIn('id="filter-pending"', html)

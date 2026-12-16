@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/cereal.md (read before changing this file)
 -- 시리얼 (Cereal), the Magic Conch's positive answer to Breakfast (user design
 -- 2026-11-24). Breakfast's icon is a milk carton; this is what goes in the milk.
 -- A zero-charge active:

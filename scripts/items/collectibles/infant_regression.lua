@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/infant_regression.md (read before changing this file)
 -- 유아 퇴행 (Infant Regression), the Magic Conch's positive answer to Binky
 -- (2026-12-01, made for the user's request to pair with Aging Curve). Isaac
 -- himself goes back toward the cradle (user decision: "내가 돌아가는게"): the

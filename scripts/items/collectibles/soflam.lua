@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/soflam.md (read before changing this file)
 ConchBlessing.soflam = {}
 
 local DamageProvenance = require("scripts.lib.damage_provenance")

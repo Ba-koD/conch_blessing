@@ -14,6 +14,9 @@ Prints every problem and exits 1 if there is one. It checks that
     description and EID lines under pockets (the name is its pocketitems.xml name),
     and every language mirrors them; no language has a pocket entry that does not exist
   * each synergy entry in ItemData names an English line, and each English line is used
+  * icon tokens never touch each other: EID reads a line-opening run of icons as one
+    number ({{Collectible118}}{{Collectible229}} -> 118229) and stops drawing the
+    description, so a space separates them
   * icon tokens resolve: {c:}, {t:} and {card:} names exist in the game's enums.lua
     (checked when the mod sits in the game's mods folder), {own:KEY} is an ItemData key
     and {pocket:KEY} a card or rune in scripts/items/cards/definitions.lua
@@ -45,6 +48,7 @@ POCKETS_PATH = os.path.join(ROOT, "scripts", "items", "cards", "definitions.lua"
 # synergies: a rune's own lines that replace a shared item's (scripts/lib/pocket_synergies.lua)
 POCKET_FIELDS = ("name", "description", "eid", "synergies")
 ICON = re.compile(r"\{(\w+):([^{}]+)\}")
+TOUCHING_ICONS = re.compile(r"\}\{(?:c|t|card|own|pocket):")
 DYNAMIC = re.compile(r"%([A-Z_]+)%")
 ENUM_TABLES = {"c": ("CollectibleType", "COLLECTIBLE_"), "t": ("TrinketType", "TRINKET_"), "card": ("Card", "CARD_")}
 CAPTION_GLYPHS_PATH = os.path.join(ROOT, "scripts", "items", "collectibles", "kronos_caption_glyphs.lua")
@@ -316,6 +320,8 @@ def main():
     for lang, table in tables.items():
         for path, text in strings(table, ""):
             path = path.lstrip(".")
+            if TOUCHING_ICONS.search(text):
+                error("%s.lua: %s: icon tokens touch; put a space between them (EID reads a run of icons as one number)" % (lang, path))
             for kind, name in ICON.findall(text):
                 if kind == "own":
                     if name not in registry:

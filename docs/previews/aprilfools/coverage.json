@@ -40,6 +40,16 @@
     "detail": "3D model not built yet (Landmine mine, added 2026-11-15)"
   },
   {
+    "source": "gfx/effects/conch_mjolnir_club.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Mjolnir hammer on the bone club, added 2026-12-16)"
+  },
+  {
+    "source": "gfx/effects/conch_mjolnir_orb_tears.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Mjolnir electric orb tears, added 2026-12-16)"
+  },
+  {
     "source": "gfx/effects/conch_ox.png",
     "status": "preserved",
     "detail": "retired sheet; runtime conch_ox.anm2 uses directions/equipped sleep"
@@ -298,6 +308,11 @@
     "source": "gfx/items/collectibles/live_eye.png",
     "status": "modelled",
     "detail": "gfx/items/collectibles/live_eye_af3d.png"
+  },
+  {
+    "source": "gfx/items/collectibles/mjolnir.png",
+    "status": "pending",
+    "detail": "3D model not built yet (Mjolnir, added 2026-12-16)"
   },
   {
     "source": "gfx/items/collectibles/money_tear.png",

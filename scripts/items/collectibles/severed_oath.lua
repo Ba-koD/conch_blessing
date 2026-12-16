@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/severed_oath.md (read before changing this file)
 local RoomKey = require("scripts.lib.room_key")
 ConchBlessing.severedoath = ConchBlessing.severedoath or {}
 local M = ConchBlessing.severedoath

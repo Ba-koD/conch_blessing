@@ -1,0 +1,9 @@
+# Change an existing item
+
+1. Read the item's module, its doc (`docs/items/<key>.md`, named on the module's first lines when it exists) and the matching `docs/rules` files. The doc's user decisions and verbatim-copy rules bind you; ask before contradicting one. A new request that reverses a recorded decision (or a rule in `docs/rules/design.md`) counts too, however explicit: quote the decision and any measurement that bears on the request, ask once whether to overturn it, and change nothing until the user answers; then record the new decision (step 5). A new value for a number the user chose needs no such question.
+2. Change behavior through the underlying event once (no special cases for known items); keep every existing capability guard.
+3. When visible behavior changes, update the EID and synergy lines in `en.lua`, `kr.lua` and `urimal.lua` together (user-designated lines stay verbatim; ask before changing them) and run `python check_locale.py`.
+4. Update or add bench cases that prove the new behavior from real game state; keep the old cases that still describe intended behavior. A changed number also changes the bench's own expectation constants (written apart from the module, like Landmine's `BLAST`) and the offline tests that pin them (`tests/test_<key>.py`).
+   A redrawn icon of a Magic Conch result needs `python sync_upgrade_preview.py` (the preview embeds the runtime PNG) and `python3 generate_xml.py` (death icons); its April Fools 3D copy now shows old art (`docs/rules/art.md`).
+5. Record new user decisions in the item doc as rules (what and why), not as a changelog; remove rules the user has overturned.
+6. Verify: `python check_all.py`, the item's bench (`docs/workflows/run_bench.md`), and say what remains unverified (visual, real Continue). Commit only when asked.

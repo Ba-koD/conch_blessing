@@ -1,0 +1,33 @@
+# Text, locale and EID rules
+
+Read before changing anything a player reads: `scripts/locale`, EID lines, synergy keys, item names, MCM text.
+
+Part of the documentation tiers described in `AGENTS.md`; record new rules of this kind here.
+
+## Player-Facing Text
+
+- Every visible string is in `scripts/locale/<lang>.lua`: `en.lua` (English, the fallback), `kr.lua`, `urimal.lua` (우리말, edited independently). ItemData holds no text: `Locale.applyItemData` fills `name`, `description`, `eid`, `specials` and synergy lines from `items.<KEY>`. A synergy's ItemData value is the key of its line under `items.<KEY>.synergies` (`rock_bottom`, `trinket_<name>`, or the own item's lower-case key).
+- Locale files are pure data read by `lua_data.py` without Lua (no concatenation or calls). Icon tokens: `{c:NAME}`, `{t:NAME}`, `{card:NAME}`, `{own:KEY}`, `{pocket:KEY}` (by English name); a token is markup only, so write the space after it, also between two tokens (EID reads touching icons at a line's start as one number and drops the whole description).
+- Item text shows as written. `ui` strings are `string.format` templates read through `Locale.text(path, ...)` or `Locale.textIn(lang, path, ...)` (`%s` arguments identical in every language, `%%` for a percent sign); code never picks text by language code.
+- Cards and runes keep their text under `pockets.<KEY>`. An item's English name is its `items.xml` name (`generate_xml.py` takes it from `en.lua`) and must equal the registry's `GetItemIdByName`/`GetTrinketIdByName` string.
+- 우리말: natural native Korean where the meaning stays clear (familiar → 길동무, absorb → 삼키다, damage → 때리는 힘), but readability beats purity: keep familiar Sino-Korean or technical words, names, units and terms when a coinage would obscure them. A technical item name may become a descriptive role name, and vanilla items in synergy prose and captions may get descriptive aliases with the same icon token and the same alias each time; external dependencies keep their official name in parentheses and their required/recommended status. Preserve every effect, condition, number, formula, icon, token and argument; never copy 우리말 wording into `kr.lua` or `en.lua`.
+- 우리말 stat terms: 때리는 힘, 쏘는 빠르기, 움직이는 빠르기, 닿는 거리, 날아가는 빠르기, 행운 (fixed-stat qualifiers kept). Percentages in 할·푼·리·모 order without zero parts (50% = 5할, 0.25% = 2리 5모); percentage-point formulas use 푼. Live values go through `Locale.formatPercent` (rounded once to the nearest 모; other languages keep their percent sign and the caller's precision); unit labels stay in locale data, and gameplay tests never depend on the formatter.
+- Only the language preference is saved (`auto` follows EID, then the game). On October 9 (local date) a base Korean selection shows 우리말 without changing the saved preference; explicit `urimal` always applies; `kr_standard` (MCM `Korean (Standard)`) is `kr` on every date. Guard `os.date`. EID sync changes only this mod's text in EID's current language slot; never change EID's global language or register `urimal` with EID.
+- MCM speaks the current language: labels, values, titles and infos are functions or `Display`s reading `ui.mcm` when drawn, and tab names are renamed with `ModConfigMenu.UpdateSubcategory` on language change (`ConchBlessing_MCM.refreshTabs`). Only the language setting and its help stay English (`ui.mcm.language*`, en.lua only; `check_locale.py` rejects them elsewhere). Core's dependency-failure overlay stays English in `conch_blessing_core.lua`.
+- A new language: add its file, list it in `Locale.LANGUAGES`, and make `conch_blessing_config.lua` and `eid_language.lua` resolve its code. Variants such as `urimal` are overlays, not provider codes. `check_locale.py` requires every language to mirror English entry for entry, with equal EID and synergy line counts; run it after any locale, synergy-key or English-name change.
+
+## REPENTOGON and EID
+
+- An item calling a REPENTOGON-only API says so in its EID in every locale with a fixed phrase only, unless the item's own user-designated copy excludes it:
+  - no fallback: `#{{Warning}} REPENTOGON이 필요합니다!` / en `#{{Warning}} Requires REPENTOGON!` / 우리말 `#{{Warning}} 덧붙임 도우미(REPENTOGON)가 있어야 합니다!`
+  - with a fallback: `#{{Warning}} REPENTOGON 권장` / en `#{{Warning}} REPENTOGON recommended` / 우리말 `#{{Warning}} 덧붙임 도우미(REPENTOGON)를 쓰면 좋습니다`
+  Keep it accurate when the usage changes; items without REPENTOGON calls have none.
+- When visible behavior changes, update EID and synergy entries in every locale, describing important cleanup and suppressed vanilla behavior, with multi-line entries kept parallel.
+- When the user designates one locale's wording as authoritative, keep it verbatim and translate the others line for line without drift. Internal nicknames ("gallery") stay out of player text when the user asked for neutral wording.
+- EID caches `EID:GetMaxCollectibleID()` on first call, and our items take the last IDs (mods load by metadata name). A mod calling it, or `GetTransformationsOfModdedItems`/`GetAllPassiveItems`, while loading hides our items from EID's lists for the session: fix that mod, never call those scans during our load or patch EID's cache. `eid_language.lua` reports it once at game start.
+- EID's mod name follows our language (`ui.eid.mod_name`, set through `ConchBlessing.EID.applyModIndicatorName` on every registration); the tag key stays "Conch's Blessing"; never set that name anywhere else.
+- A row's `eidOverrides` (CollectibleType names without `COLLECTIBLE_`) feed EID's `AddSynergyConditional` with EID's own "Overridden"/"Overrides" text at layer 1100, tagged `conchBlessing` = row key, removed first on reload or unload. List an item only when a bench shows its weapon really goes.
+- Collectible and trinket IDs overlap, so a synergy target keeps its declared `type` and shows only for that pickup type.
+- A rune in a pocket slot counts as holding its `synergyItem`: its lines open with its `{{Card<id>}}` icon and show only while nobody holds the item; its own replacement lines live under `pockets.<KEY>.synergies`.
+- `%TOKEN%` placeholders are filled from `ConchBlessing.EIDDynamicTokens[TOKEN]` at render time; keep resolvers cheap and pure.
+- A line naming another collectible, trinket or card puts its icon token right before the name in every locale. The renderer opens every synergy line with the icon of the other, held item of the pair (on the target's description our icon, on ours the target's), never the described item's own; a line that already opens with that icon keeps one. On a trinket whose `specials` is an array, put icons after the numbers the golden replacement consumes.

@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/systems/april_fools.md (read before changing this file)
 -- Cosmetic sheet/crop substitution. The engine still draws the original
 -- animation: pedestal, shadow, bob, colour, visibility and grip layers remain
 -- native. Never infer a hidden pedestal's visible picture from its SubType.

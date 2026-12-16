@@ -12,8 +12,9 @@
 -- mod's card or rune; a token is the icon alone, so write the space after it. %TOKEN% in a synergy line is a live EID value.
 --
 -- ui.* strings are string.format templates for code: %s takes an argument and a
--- literal percent sign is written %%. ui.mcm is English-only: Mod Config Menu reads
--- it in English because its fonts are not known to cover every language.
+-- literal percent sign is written %%. ui.mcm is read in the current language when
+-- MCM draws it; only ui.mcm.language* (the language setting and its help) stays
+-- English and lives in this file alone (docs/rules/text.md).
 --
 -- Run `python check_locale.py` after editing any locale file.
 return {
@@ -855,6 +856,25 @@ return {
                 continuum = "Waves return through the opposite wall and can hit the same enemy again",
                 my_reflection = "Waves come back",
                 lost_contact = "Waves erase enemy shots",
+            },
+        },
+        MJOLNIR = {
+            name = "Mjolnir",
+            description = "Strike, throw, call it back",
+            eid = {
+                "Your attack becomes a hammer (your damage)",
+                "#Swings: 20% lightning (+4% per luck)",
+                "#Charge: throw and plant it, press to recall",
+                "#Thrown hits: lightning on plant/return",
+                "#Lightning: 2x your damage",
+                "#Planted: paralyzes nearby, 50% damage/sec",
+                "#Returning: shockwave + knockback",
+                "#{{Warning}} Requires REPENTOGON!",
+            },
+            synergies = {
+                wave = "Swings send a wave; the planted hammer sends a ring wave every second (50% damage, 0.5 s freeze). With {c:BRIMSTONE} Brimstone, Brimstone waves",
+                epic_fetus = "The hammer is lobbed, explodes where it lands and stays planted",
+                ludovico_technique = "The steered tear becomes an electric orb",
             },
         },
 

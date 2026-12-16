@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/dragon.md (read before changing this file)
 -- 진 (Dragon), God of Weather.
 --
 -- While any player holds it, it always rains (and the rain is heard, a quiet

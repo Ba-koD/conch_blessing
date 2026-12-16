@@ -1,3 +1,4 @@
+-- Decisions: docs/items/giveaway.md (read before changing this file)
 -- 무료 배포 (Giveaway): Steam Sale's positive Magic Conch answer (user design
 -- 2026-11-30, after the weekly free games a game store gives away, which are
 -- free only for a limited time). While a living player holds it, each pickup

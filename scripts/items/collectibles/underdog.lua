@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/underdog.md (read before changing this file)
 -- 언더독 (Underdog), the Magic Conch's neutral answer to Sacred Orb (user design
 -- 2026-11-15). Sacred Orb throws low-quality items away; this one feeds on
 -- them. While a player holds it, every collectible they hold gives one stat by

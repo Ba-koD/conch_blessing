@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/appraisal.md (read before changing this file)
 -- Appraisal and Atropos use vanilla's EXIT door (a frame with a lit EXIT sign that
 -- flickers) re-skinned green, the way Angel's Crown re-skins the Treasure Room door:
 -- vanilla's ANM2 and sheet layout, only the spritesheet swapped, so every animation

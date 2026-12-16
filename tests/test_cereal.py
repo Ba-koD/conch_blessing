@@ -943,7 +943,8 @@ class CerealTests(unittest.TestCase):
 
     def test_registry_row_and_text(self):
         registry = (ROOT / 'scripts/conch_blessing_items.lua').read_text(encoding='utf-8')
-        row = registry[registry.index('    CEREAL = {'):registry.index('    -- The twelve zodiac items')]
+        start = registry.index('    CEREAL = {')  # this row only, not the rows appended after it
+        row = registry[start:registry.index('\n    },\n', start)]
         self.assertIn('origin = { id = CollectibleType.COLLECTIBLE_BREAKFAST, type = "collectible" }', row)
         self.assertIn('flag = "positive"', row)
         self.assertIn('type = "active"', row)

@@ -25,6 +25,7 @@ PREVIEW_SOUNDS = {
     'spin': 'SOUND_MOTHER_SPIN_START', 'summon': 'SOUND_SUMMONSOUND',
     'tick': 'Conch Upgrade Clock Tick', 'tock': 'Conch Upgrade Clock Tock', 'bell': 'Conch Upgrade Clock Bell',
     'rain': 'Conch Upgrade Rain', 'spewer': 'SOUND_POWERUP_SPEWER',
+    'whoosh': 'SOUND_SHELLGAME', 'pound': 'SOUND_HELLBOSS_GROUNDPOUND',
 }
 
 

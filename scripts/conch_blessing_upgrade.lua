@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/systems/magic_conch_upgrades.md (read before changing this file)
 -- Conch's Blessing - Upgrade System
 -- Item conversion system using Magic Conch API
 

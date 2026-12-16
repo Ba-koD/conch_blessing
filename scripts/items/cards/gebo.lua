@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/gebo.md (read before changing this file)
 -- Gebo (ᚷ, "gift", exchange): Cereal's rune (user design 2026-11-25), the way
 -- Thurisaz is Kronos's and Uruz is Tyrfing's. Its X is two strokes trading
 -- places, the user's pick for a rune that swaps an item number's digits.

@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/ox.md (read before changing this file)
 -- 축 (Ox): 누렁소 and 검은소, the two oxen of the 황희 tale (user design
 -- 2026-10-31). While someone holds it, every floor has a yellow ox walking
 -- slowly to the boss room and a black ox walking to the secret room. They

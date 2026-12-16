@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/magic_conch_upgrades.md (read before changing this file)
 -- Kronos's presentation: snapshots of the upgrading player's own familiars
 -- that Kronos absorbs ride the turned Saturn ring (ConchBlessing.kronos.devourable:
 -- never a blue fly, spider, locust, wisp or Kronos anchor). Never retain or

@@ -44,6 +44,8 @@ content/items.xml
 content/itempools.xml
 content/entities2.xml
 content/costumes2.xml
+content/pocketitems.xml
+content/gfx/ui_cardfronts.anm2
 content/gfx/death_items.anm2
 content/gfx/death_items.png
 scripts/version.lua

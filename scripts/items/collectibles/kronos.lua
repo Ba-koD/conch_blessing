@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/kronos.md (read before changing this file)
 local hiddenItemManager = require("scripts.lib.hidden_item_manager")
 local DamageProvenance = require("scripts.lib.damage_provenance")
 DamageProvenance.registerCallbacks(ConchBlessing)

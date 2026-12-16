@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/live_eye.md (read before changing this file)
 ConchBlessing.liveeye = {}
 
 local SaveManager = ConchBlessing.SaveManager or require("scripts.lib.save_manager")

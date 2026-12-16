@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/aging_curve.md (read before changing this file)
 -- 에이징 커브 (Aging Curve), the Magic Conch's neutral answer to Growth Hormones
 -- (user decision 2026-11-24). Growth Hormones gives the same stats all run;
 -- this gives a player's prime at once and spends it as they go. Since the

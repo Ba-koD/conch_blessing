@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/systems/appraisal.md (read before changing this file)
 local RunSaveCache = require("scripts.lib.run_save_cache")
 -- New visits use native Death Certificate rooms. Existing version-9 StageAPI
 -- saves keep their exact journals and graph until that floor has been settled.

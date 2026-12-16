@@ -3,7 +3,6 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- flag animation per flag and a rotating pedestal, through the real upgrade
 -- transaction on a bench-owned pedestal, and checks what the engine actually did.
 --
--- Oracles come from the approved presentation decisions recorded in AGENTS.md
 -- and docs/previews/README.md (cue frames, volumes, pitches, hold/return
 -- curves), not from the renderer's own tables. Pixels stay LOOK lines.
 local TestBench = require("scripts.dev.test_bench")
@@ -27,6 +26,7 @@ local LOOK = {
     void = "dark smoke motes swirl inward without fading, then vanish together as it changes",
     purify = "a halo settles, smoke burns away, the crown turns white, holy light and three glints",
     neglect = "the left half of the screen slowly turns black with a soft edge at the middle, the item changes while it is dark, and the left half slowly returns",
+    hammer = "the whole screen darkens and thunder rolls in the dark, the light opens again on the item alone, the hammer falls head first into it with a whoosh, and as it touches the item a ground pound, a white flash and three bolts strike that one spot at once as the darkness slowly lifts",
 }
 
 -- Expected cue schedule per effect: { sound name, scheduled frame, volume, pitch }.
@@ -52,6 +52,13 @@ local function expectedCues(effect, impact)
     elseif effect == "purify" then
         add("SOUND_ANGEL_WING", 18, 1)
         add("SOUND_HOLY", impact, 1)
+    elseif effect == "hammer" then
+        -- Thunder in the dark, the falling hammer's whoosh (the item's own
+        -- swing at 0.5), then its ground pound under 진's strike on the change.
+        add("SOUND_THUNDER", 20, 1, 0.8)
+        add("SOUND_SHELLGAME", impact - 8, 1, 0.5)
+        add("SOUND_HELLBOSS_GROUNDPOUND", impact, 1)
+        add("Conch Upgrade Thunder Strike", impact, 1)
     end
     if effect == "rain" then add("Conch Upgrade Rain", 5, 1) end
     if effect and effect:find("clock", 1, true) then
@@ -337,6 +344,81 @@ local function effectChecks(plan, key, profile)
             if not width then return nil, "Isaac.GetScreenWidth unavailable" end
             local mid = ctx.scene.neglectMid
             return mid ~= nil and near(mid, width / 2, 0.5), string.format("edge at x=%s for a %d px wide screen", tostring(mid), width)
+        end)
+    elseif effect == "hammer" then
+        -- Approved numbers (docs/systems/magic_conch_upgrades.md): dark 0.9 by
+        -- frame 30, the light opens round the item over frames 44-64 to 160 px,
+        -- the hammer falls 230 px over the 14 frames before the change, a flash
+        -- and three bolts on one spot for 9 frames, clear 36 frames later.
+        plan.check(key .. ": the whole view darkens gradually, holds until the hammer lands and lifts gradually", function(_, ctx)
+            local s = ctx.scene
+            local ok, detail = sampled(s, "darkness", 3, 30, function(v, f)
+                local step = v - s.samples.darkness[f - 1]
+                return v > 0 and step >= -1e-9 and step <= 0.08, "should darken by at most 0.08 per frame"
+            end)
+            if not ok then return ok, detail end
+            ok, detail = sampled(s, "darkness", 30, impact, function(v) return near(v, 0.9, 1e-9), "should hold 0.9" end)
+            if not ok then return ok, detail end
+            ok, detail = sampled(s, "darkness", impact + 1, impact + 36, function(v, f)
+                local step = s.samples.darkness[f - 1] - v
+                return step >= -1e-9 and step <= 0.05, "should lift by at most 0.05 per frame"
+            end)
+            if not ok then return ok, detail end
+            return sampled(s, "darkness", impact + 36, duration, function(v) return v == 0, "should be gone" end)
+        end)
+        plan.check(key .. ": the light opens again round the item alone after the room is dark", function(_, ctx)
+            local s = ctx.scene
+            local ok, detail = sampled(s, "spot", 1, 44, function(v) return v == 0, "the whole view should be dark" end)
+            if not ok then return ok, detail end
+            ok, detail = sampled(s, "spot", 45, 64, function(v, f)
+                return v >= s.samples.spot[f - 1] and v <= 160, "should open gradually"
+            end)
+            if not ok then return ok, detail end
+            return sampled(s, "spot", 64, duration, function(v) return v == 160, "should stay open at 160 px" end)
+        end)
+        plan.check(key .. ": the darkness covers the whole screen", function(_, ctx)
+            local width = Isaac.GetScreenWidth and Isaac.GetScreenWidth()
+            local height = Isaac.GetScreenHeight and Isaac.GetScreenHeight()
+            if not width or not height then return nil, "Isaac.GetScreenWidth/Height unavailable" end
+            local s = ctx.scene
+            return near(s.veilWidth, width, 0.5) and near(s.veilHeight, height, 0.5),
+                string.format("veil %sx%s on a %dx%d screen", tostring(s.veilWidth), tostring(s.veilHeight), width, height)
+        end)
+        plan.check(key .. ": the hammer falls faster and faster and lands on the item as it changes", function(_, ctx)
+            local s = ctx.scene
+            local drops = s.samples.hammerDrop or {}
+            if drops[impact - 15] ~= nil or drops[impact + 1] ~= nil then
+                return false, "the hammer was drawn outside its fall"
+            end
+            return sampled(s, "hammerDrop", impact - 14, impact, function(v, f)
+                if f == impact - 14 then return near(v, 230, 1e-6), "should start 230 px above the item" end
+                local step = drops[f - 1] - v
+                local before = f > impact - 13 and drops[f - 2] - drops[f - 1] or 0
+                if f == impact and not near(v, 0, 1e-6) then return false, "should land on the item" end
+                return step > before, "should fall faster each frame"
+            end)
+        end)
+        plan.check(key .. ": a white flash and three bolts strike together on the change", function(_, ctx)
+            local s = ctx.scene
+            local bolts = Visuals.HAMMER.bolts
+            for k = 2, #bolts do
+                local a, b = bolts[1][#bolts[1]], bolts[k][#bolts[k]]
+                if a[1] ~= b[1] or a[2] ~= b[2] then return false, "bolt " .. k .. " strikes another spot" end
+            end
+            local ok, detail = sampled(s, "bolts", 1, duration, function(v, f)
+                local want = (f >= impact and f < impact + 9) and 3 or 0
+                return v == want, "should be " .. want .. " bolts"
+            end)
+            if not ok then return ok, detail end
+            ok, detail = sampled(s, "flash", impact - 1, impact, function(v, f)
+                if f < impact then return v == 0, "no flash before the change" end
+                return near(v, 0.85, 1e-6), "should flash 0.85 white"
+            end)
+            if not ok then return ok, detail end
+            return sampled(s, "flash", impact + 1, impact + 10, function(v, f)
+                if f == impact + 10 then return v == 0, "should be gone" end
+                return v < s.samples.flash[f - 1], "should fade"
+            end)
         end)
     elseif effect == "purify" then
         plan.check(key .. ": the crown whitens fully, then returns to its colours before the end", function(_, ctx)

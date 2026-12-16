@@ -40,6 +40,9 @@ PENDING={
  'gfx/items/collectibles/plunder.png':'3D model not built yet (Plunder, added 2026-12-02)',
  'gfx/effects/conch_plunder_lock.png':'3D model not built yet (Plunder lock, added 2026-12-02)',
  'gfx/items/collectibles/wave.png':'3D model not built yet (Wave, added 2026-12-12)',
+ 'gfx/items/collectibles/mjolnir.png':'3D model not built yet (Mjolnir, added 2026-12-16)',
+ 'gfx/effects/conch_mjolnir_club.png':'3D model not built yet (Mjolnir hammer on the bone club, added 2026-12-16)',
+ 'gfx/effects/conch_mjolnir_orb_tears.png':'3D model not built yet (Mjolnir electric orb tears, added 2026-12-16)',
 }
 
 

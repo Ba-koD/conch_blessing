@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/plunder.md (read before changing this file)
 -- 약탈 (Plunder): Steam Sale's negative Magic Conch answer (user design
 -- 2026-12-02: instead of stealing, the player fights for what they cannot or
 -- will not pay for). Shops stay exactly as they are; nothing is shown as free.

@@ -258,6 +258,18 @@ class EIDLanguageTests(unittest.TestCase):
             assert(#ours('5.100.900')==2)
         ''')
 
+    def test_eid_overrides_name_this_mods_collectibles_by_key(self):
+        # `own:KEY` resolves to the row's collectible ID; a trinket or an unknown key
+        # is reported, not registered.
+        got=self.lua.execute('''
+            CollectibleType={COLLECTIBLE_BRIMSTONE=118}
+            local ids=ConchBlessing.EID.overriddenIds({eidOverrides={'BRIMSTONE','own:C','own:F','own:NOPE'}})
+            return table.concat(ids,','),#errors,tostring(errors[1]),tostring(errors[2])
+        ''')
+        self.assertEqual(got[0],'118,900')
+        self.assertEqual(got[1],2)
+        self.assertIn('own:F',got[2]);self.assertIn('own:NOPE',got[3])
+
     def test_replaced_late_or_partial_provider_rebuilds_owned_registration(self):
         self.lua.execute('''
             effective='urimal';EID=nil;tick();EID=makeProvider();tick()

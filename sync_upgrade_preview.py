@@ -59,6 +59,10 @@ def synchronize(check=False):
         (ROOT / 'resources/gfx/effects/conch_upgrade_clock.png').read_bytes()).decode('ascii')
     assets['spotlight'] = 'data:image/png;base64,' + base64.b64encode(
         (ROOT / 'resources/gfx/effects/conch_upgrade_spotlight.png').read_bytes()).decode('ascii')
+    # Mjolnir's falling hammer is its own planted cell: the shipped club sheet
+    # drawn through the vanilla club ANM2's Spin animation, like the game.
+    assets['mjolnirClub'] = 'data:image/png;base64,' + base64.b64encode(
+        (ROOT / 'resources/gfx/effects/conch_mjolnir_club.png').read_bytes()).decode('ascii')
     # Native textures/audio stay references in the game; the offline HTML embeds
     # the same extracted samples, as it already does for the other native FX.
     for key, relative in [('halo', 'gfx/items/collectibles/collectibles_101_thehalo.png'),
@@ -70,7 +74,8 @@ def synchronize(check=False):
                     for p in ('rim', 'minute', 'hour')]
     definitions += [('spotlight', ROOT / 'resources/gfx/effects/conch_upgrade_spotlight.anm2', 'spotlight', None),
                     ('halo', ROOT / 'resources/gfx/effects/conch_upgrade_halo.anm2', 'halo', None),
-                    ('glint', VANILLA / 'gfx/1000.103_ultragreedbling.anm2', 'glint', 'Bling1')]
+                    ('glint', VANILLA / 'gfx/1000.103_ultragreedbling.anm2', 'glint', 'Bling1'),
+                    ('hammer', VANILLA / 'gfx/008.001_bone club.anm2', 'mjolnirClub', 'Spin')]
     for key, file, sheet, name in definitions:
         tree = ET.parse(file)
         animation = tree.find(f'./Animations/Animation[@Name="{name}"]' if name else './Animations/Animation')
@@ -92,6 +97,8 @@ def synchronize(check=False):
     for key, sound_id in [('lock', 855), ('wing', 275), ('holy', 54), ('bite', 462), ('thunder', 472),
                           ('candle', 471), ('flame', 483), ('freeze', 496), ('launch', 537),
                           ('impact', 587), ('inhale', 957),
+                          # Mjolnir: the falling hammer's whoosh and its ground pound.
+                          ('whoosh', 252), ('pound', 52),
                           # The neutral and negative default animations (scripts/template.lua).
                           ('spewer', 132),
                           # Kronos concept comparison (HTML only until one is chosen).

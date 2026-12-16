@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/landmine.md (read before changing this file)
 -- 지뢰 (Landmine), the Magic Conch's neutral answer to Ipecac (user design
 -- 2026-11-15, reworked on 2026-11-25 into a tear that sows mines). Ipecac's
 -- stat changes are turned round: +40 flat range, a x0.33 damage multiplier,

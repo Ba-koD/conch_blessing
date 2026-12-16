@@ -1,3 +1,4 @@
+-- Decisions: docs/items/seonnyeo.md (read before changing this file)
 -- 선녀 (Seonnyeo): the Magic Conch's positive answer to Succubus (user design
 -- 2026-11-13). A heavenly maiden roams the room the way Succubus does. While
 -- her owner stands in her golden light their tears are x1.5, and lights that

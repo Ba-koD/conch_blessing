@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/systems/appraisal.md (read before changing this file)
 local RunSaveCache = require("scripts.lib.run_save_cache")
 local NativeReturnDoor = require("scripts.rooms.native_return_door")
 local isc = require("scripts.lib.isaacscript-common")

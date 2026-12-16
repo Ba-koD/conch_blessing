@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/rat.md (read before changing this file)
 -- 자 (Rat), 손톱 먹은 쥐.
 --
 -- In the folktale a rat eats a fingernail someone threw away and turns into

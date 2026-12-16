@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/systems/magic_conch_upgrades.md (read before changing this file)
 -- Pure presentation shared by real upgrades and conch_morph. Never spawn an
 -- entity: vanilla fire, explosions and Holy Light have native combat behaviour.
 local Visuals = { catalog = require("scripts.upgrade_visual_catalog") }
@@ -33,6 +34,32 @@ local RAIN_DROP, RAIN_HIT = hex("#b0d3e1"), hex("#a6d9ff")
 -- orange and blue sheets share this silhouette; ignore the faint outer glow.
 local FIRE_TIP_ROWS = { 11, 11, 10, 12, 11, 10 }
 local function tint(rgb, alpha) return color(rgb[1], rgb[2], rgb[3], clamp(alpha or 1)) end
+-- Mjolnir (user requests 2026-12-16): the whole view darkens and thunder rolls
+-- in the dark, then the light opens again on the item alone, the hammer falls
+-- head first into it, and as it touches the item a white flash and three bolts
+-- strike that same spot at once while the darkness slowly lifts. The hammer is
+-- the item's own planted cell (the club's Spin frame 2).
+local HAMMER = {
+    anm2 = "gfx/008.001_Bone Club.anm2", sheet = "gfx/effects/conch_mjolnir_club.png", cell = 2,
+    dark = 0.9, darkFrom = 2, darkTo = 30, clear = 36,
+    -- The light round the item opens from nothing to 진's 160 px aperture.
+    spotFrom = 44, spotTo = 64, spotSize = 160,
+    fall = 14, height = 230, flash = 10, flashAlpha = 0.85, shake = 8,
+    -- Mjolnir's own colours: 진's lightning, lightened.
+    glow = hex("#8cc7ff"), core = hex("#edfaff"),
+    -- From the item's centre: three bolts from different heights of the sky,
+    -- all striking the hammer where it lands (user: "3개가 전부다 같은 위치에").
+    bolts = {
+        { { -6, -150 }, { 6, -118 }, { -7, -90 }, { 5, -62 }, { -4, -36 }, { 0, -14 } },
+        { { -46, -150 }, { -38, -122 }, { -44, -100 }, { -24, -72 }, { -20, -44 }, { -6, -30 }, { 0, -14 } },
+        { { 50, -150 }, { 36, -124 }, { 42, -98 }, { 22, -70 }, { 18, -46 }, { 6, -28 }, { 0, -14 } },
+    },
+    branches = { { { -38, -122 }, { -58, -108 }, { -64, -86 } }, { { 42, -98 }, { 62, -84 }, { 66, -62 } } },
+    -- The bolts' strength on each frame from the change: a flicker, a second
+    -- stroke, then gone.
+    strokes = { 1, 1, 1, 0.3, 1, 1, 0.75, 0.5, 0.25 },
+}
+Visuals.HAMMER = HAMMER
 
 local function sprite(path, animation, sheet)
     -- Sprite is a callable table on some supported builds.
@@ -146,6 +173,7 @@ function Visuals.create(key, pos, sourceVariant, sourceId, startFrame, owner)
     asset(scene, "pixel")
     local effect = profile.effect
     if effect == "lightning" then asset(scene, "spotlight") end
+    if effect == "hammer" then scene.assets.hammer = sprite(HAMMER.anm2, "Spin", HAMMER.sheet) end
     if effect == "saturn" then Devour.prepare(scene, owner) end
     if effect and effect:find("clock", 1, true) then
         for _, part in ipairs({ "rim", "minute", "hour" }) do asset(scene, "clock_" .. part) end
@@ -286,6 +314,28 @@ local function neglectDarkness(scene, f)
     return 1 - ease(scene.impact, scene.impact + NEGLECT_RETURN, f)
 end
 Visuals.neglectDarkness = neglectDarkness
+local function hammerDarkness(scene, f)
+    if f < scene.impact then return ease(HAMMER.darkFrom, HAMMER.darkTo, f) * HAMMER.dark end
+    return HAMMER.dark * (1 - ease(scene.impact, scene.impact + HAMMER.clear, f))
+end
+-- The side of the light's square round the item: 0 until it opens, then an
+-- even number of pixels up to the full aperture.
+local function hammerSpot(f)
+    return 2 * math.floor(HAMMER.spotSize / 2 * ease(HAMMER.spotFrom, HAMMER.spotTo, f) + 0.5)
+end
+-- How far above the item the falling hammer still is; nil outside the fall.
+local function hammerDrop(scene, f)
+    local launch = scene.impact - HAMMER.fall
+    if f < launch or f > scene.impact then return nil end
+    local p = (f - launch) / HAMMER.fall
+    return HAMMER.height * (1 - p * p)
+end
+-- A lightning flash: brightest on the change, then quickly gone.
+local function hammerFlash(scene, f)
+    if f < scene.impact then return 0 end
+    local left = 1 - clamp((f - scene.impact) / HAMMER.flash)
+    return HAMMER.flashAlpha * left * left
+end
 local rainWetness, strikeLanding, floodLevel -- defined with the rain drawing below
 
 -- Named moments of each presentation, in frame order. Each is logged once
@@ -295,6 +345,7 @@ function Visuals.milestones(scene)
     local function add(name, frame, value) list[#list + 1] = { name = name, frame = frame, value = value } end
     local function dark(f) return string.format("darkness=%.2f", stormAlpha(scene, f)) end
     local function black(f) return string.format("black=%.2f", Devour.black(scene, f, ease)) end
+    local function hammerDark(f) return string.format("darkness=%.2f", hammerDarkness(scene, f)) end
     if e == "lightning" then
         add("blackout", 2, dark); add("darkness-full", 18, dark); add("darkness-held", i - 1, dark)
     elseif e == "saturn" then
@@ -318,6 +369,11 @@ function Visuals.milestones(scene)
     elseif e == "purify" then
         add("halo", 12)
         add("whitest", 38, function(f) return string.format("white=%.2f", crownWhite(scene, f)) end)
+    elseif e == "hammer" then
+        local function spot(f) return string.format("spot=%dpx", hammerSpot(f)) end
+        add("darkening", HAMMER.darkFrom, hammerDark); add("dark", HAMMER.darkTo, hammerDark)
+        add("light-opening", HAMMER.spotFrom, spot); add("light-open", HAMMER.spotTo, spot)
+        add("hammer-falls", i - HAMMER.fall, hammerDark)
     end
     if e and e:find("clock", 1, true) then
         local function hands(f)
@@ -331,7 +387,11 @@ function Visuals.milestones(scene)
             end
         end
     end
-    add("commit", i, e == "lightning" and dark or e == "saturn" and black or nil)
+    add("commit", i, e == "lightning" and dark or e == "saturn" and black or e == "hammer" and hammerDark or nil)
+    if e == "hammer" then
+        add("bolts-gone", i + #HAMMER.strokes); add("flash-gone", i + HAMMER.flash)
+        add("cleared", i + HAMMER.clear, hammerDark)
+    end
     if e == "lightning" then add("flash-gone", i + 7); add("ring-gone", i + 16) end
     if e == "saturn" then
         for _, step in ipairs({ 15, 23, 30, 45 }) do add("colour+" .. step, i + step, black) end
@@ -433,6 +493,21 @@ function Visuals.update(scene)
         -- Like every lead-in, a late commit never replays the wing beat.
         if scene.frame < scene.impact then soundOnce(scene, "SOUND_ANGEL_WING", 18, 1) end
         soundOnce(scene, "SOUND_HOLY", scene.impact, 1)
+    end
+    if effect == "hammer" then
+        -- Thunder rolls in the dark, the falling hammer whooshes like the
+        -- item's own swing (pitch 0.5) and lands with the item's own ground
+        -- pound under 진's strike. A late commit never replays the lead-in.
+        if scene.frame < scene.impact then
+            soundOnce(scene, "SOUND_THUNDER", 20, 1, 0.8)
+            soundOnce(scene, "SOUND_SHELLGAME", scene.impact - 8, 1, 0.5)
+        end
+        soundOnce(scene, "SOUND_HELLBOSS_GROUNDPOUND", scene.impact, 1)
+        soundOnce(scene, customSound("Conch Upgrade Thunder Strike"), scene.impact, 1, 1)
+        if scene.frame >= scene.impact and not scene.hammerShook then
+            scene.hammerShook = true
+            if Game().ShakeScreen then Game():ShakeScreen(HAMMER.shake) end
+        end
     end
 end
 
@@ -556,10 +631,10 @@ end
 -- The preview's fixed bolt: a glow, a core and one side branch.
 local BOLT = { { -8, -136 }, { 5, -99 }, { -9, -75 }, { 6, -50 }, { -3, -30 }, { 0, 3 } }
 local BOLT_BRANCH = { { 4, -100 }, { 29, -85 }, { 37, -61 } }
-local function polyline(scene, x, y, points, rgb, width)
+local function polyline(scene, x, y, points, rgb, width, alpha)
     for i = 2, #points do
         local a, b = points[i - 1], points[i]
-        line(scene, x + a[1], y + a[2], x + b[1], y + b[2], rgb, 1, width)
+        line(scene, x + a[1], y + a[2], x + b[1], y + b[2], rgb, alpha or 1, width)
     end
 end
 
@@ -580,11 +655,14 @@ local function screenVeil(scene, rgb, alpha)
     draw(asset(scene, "pixel"), 0, 0, width, height, tint(rgb, alpha))
 end
 
-local function stormDarkness(scene, x, y, alpha)
+-- `size` is the side of the soft aperture's square (an even number of
+-- pixels); below 2 the darkness covers everything.
+local function stormDarkness(scene, x, y, alpha, size)
     if alpha <= 0 then return end
     local width, height = screenSize()
-    local left, top = math.floor(x) - 80, math.floor(y) - 80
-    local right, bottom = left + 160, top + 160
+    size = size or 160
+    local left, top = math.floor(x) - size / 2, math.floor(y) - size / 2
+    local right, bottom = left + size, top + size
     local c = tint({ 0.025, 0.035, 0.07 }, alpha)
     local function fill(x1, y1, x2, y2)
         x1, y1 = math.max(0, x1), math.max(0, y1)
@@ -596,11 +674,15 @@ local function stormDarkness(scene, x, y, alpha)
     -- One soft aperture and four non-overlapping rectangles cover any screen
     -- size, even near a door. The transparent centre preserves the actual room
     -- and item underneath, instead of painting a pale disk over the darkness.
+    if size < 2 then
+        fill(0, 0, width, height)
+        return
+    end
     fill(0, 0, width, top)
     fill(0, bottom, width, height)
     fill(0, top, left, bottom)
     fill(right, top, width, bottom)
-    draw(asset(scene, "spotlight"), left + 80, top + 80, 1, 1, c)
+    draw(asset(scene, "spotlight"), left + size / 2, top + size / 2, size / 160, size / 160, c)
 end
 
 -- Black over the left half of the screen, with a soft 24px edge at the middle.
@@ -701,6 +783,47 @@ function Visuals.render(scene)
         local dark = neglectDarkness(scene, f)
         sample(scene, "neglect", dark)
         leftHalfDark(scene, dark)
+    end
+    if effect == "hammer" then
+        -- The whole view darkens, the item with it, then the light opens
+        -- again round the item alone.
+        local dark, spot = hammerDarkness(scene, f), hammerSpot(f)
+        sample(scene, "darkness", dark)
+        sample(scene, "spot", spot)
+        if dark > 0 then scene.veilWidth, scene.veilHeight = screenSize() end
+        stormDarkness(scene, x, y, dark, spot)
+        -- The hammer falls head first, faster and faster, onto the item, with
+        -- two fading copies where it was one and two frames before.
+        local drop = hammerDrop(scene, f)
+        if drop then
+            sample(scene, "hammerDrop", drop)
+            local hammer = scene.assets.hammer
+            hammer:SetFrame("Spin", HAMMER.cell)
+            for back = 2, 1, -1 do
+                local was = hammerDrop(scene, f - back)
+                if was then draw(hammer, x, y - was, 1, 1, color(1, 1, 1, back == 1 and 0.4 or 0.18)) end
+            end
+            draw(hammer, x, y - drop)
+        end
+        -- As it touches the item: a ring spreads on the floor, a white flash
+        -- and the three bolts strike the hammer at once.
+        if f >= impact then
+            local spread = ease(impact, impact + 15.6, f)
+            ring(scene, x, y + 26, 12 + 40 * spread, 4 + 10 * spread, HAMMER.core, (1 - spread) * 0.85)
+        end
+        local flash = hammerFlash(scene, f)
+        sample(scene, "flash", flash)
+        screenVeil(scene, { 0.93, 0.97, 1 }, flash)
+        local stroke, drawn = HAMMER.strokes[f - impact + 1] or 0, 0
+        if stroke > 0 then
+            for _, bolt in ipairs(HAMMER.bolts) do
+                polyline(scene, x, y, bolt, HAMMER.glow, 7, stroke)
+                polyline(scene, x, y, bolt, HAMMER.core, 3, stroke)
+                drawn = drawn + 1
+            end
+            for _, branch in ipairs(HAMMER.branches) do polyline(scene, x, y, branch, HAMMER.core, 1, stroke) end
+        end
+        sample(scene, "bolts", drawn)
     end
     if effect == "lightning" then
         -- The storm darkens early, holds until the strike and clears on it;

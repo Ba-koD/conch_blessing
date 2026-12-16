@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/systems/magic_conch_upgrades.md (read before changing this file)
 -- Evolution preview: what a Magic Conch answer would turn a pickup into grows
 -- out of it as a small tree of straight 1px lines, one stem per answer in the
 -- Conch answer colours. A rotating pedestal grows a two-level tree: its

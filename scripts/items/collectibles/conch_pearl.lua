@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/conch_pearl.md (read before changing this file)
 -- Conch Pearl (소라 진주), the Magic Conch's Sacred Orb. While any living player
 -- holds it, every collectible an item pool draws passes through the pool's own
 -- MC_POST_GET_COLLECTIBLE: a quality 0-1 result never appears (the same pool

@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/jeon_woochi.md (read before changing this file)
 -- 전우치 (Jeon Woo-chi), the Magic Conch's positive answer to The Wiz (user
 -- design 2026-11-13): the righteous thief of 『전우치전』.
 --

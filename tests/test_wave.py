@@ -850,6 +850,85 @@ class WaveTests(unittest.TestCase):
                     self.assertLess(got[11], 6)
                 self.assertEqual(got[12], 1)
 
+    def test_another_items_attack_sends_one_wave_from_where_it_is_aimed(self):
+        # Mjolnir's swing (docs/items/mjolnir.md): one fan from the holder toward
+        # the swing, only for a Wave holder, carried by a hidden tear of theirs.
+        got = self.run_lua('''
+            local p=player(1,520)
+            local none=player(0,520)
+            local sent=M.fireFrom(p,Vector(100,280),Vector(10,0),5)
+            local wave=M.waves()[1]
+            local refused=M.fireFrom(none,Vector(100,280),Vector(10,0),5)
+            local still=M.fireFrom(p,Vector(100,280),Vector(0,0),5)
+            local e=target(170,280)
+            update(30)
+            return sent, wave~=nil and wave.ux, wave~=nil and wave.oy, refused, still, #M.waves()<=1, #e.struck==1,
+                T.evidence().fired''')
+        self.assertEqual(tuple(got[0:3]), (True, 1, 280))
+        self.assertFalse(got[3])
+        self.assertFalse(got[4])
+        self.assertTrue(got[5])
+        self.assertTrue(got[6])
+        self.assertEqual(got[7], 1)
+
+    def test_another_items_landing_sends_one_ring_wave_all_round(self):
+        # Mjolnir's planted hammer (docs/items/mjolnir.md): a full ring of the
+        # holder's reach from where it landed, only for a Wave holder.
+        got = self.run_lua('''
+            local p=player(1,520)
+            local none=player(0,520)
+            local sent=M.fireRing(p,Vector(200,280),5)
+            local wave=M.waves()[1]
+            local refused=M.fireRing(none,Vector(200,280),5)
+            local left, right, above = target(140,280), target(260,280), target(200,220)
+            update(30)
+            return sent, wave~=nil and wave.half, wave~=nil and wave.ox, wave~=nil and wave.oy, refused,
+                #left.struck, #right.struck, #above.struck, T.evidence().fired''')
+        self.assertTrue(got[0])
+        self.assertAlmostEqual(got[1], math.pi)
+        self.assertEqual(tuple(got[2:4]), (200, 280))
+        self.assertFalse(got[4])
+        self.assertEqual(tuple(got[5:8]), (1, 1, 1))   # every side, once each
+        self.assertEqual(got[8], 1)
+
+    def test_another_items_wave_can_be_technologys_with_its_own_damage_and_freeze(self):
+        # Mjolnir (user: "초당 내 데미지 절반으로 마비해줘. 마비 시간은 0.5초로 하고 기본
+        # wave 발사되는것들은 tech 먹은 파동 기준으로해줘"): Technology's wave whatever
+        # the holder has, a set damage, and each enemy struck frozen.
+        got = self.run_lua('''
+            local p=player(1,520)
+            local function freezable(e) e.frozen={}; e.tints={}
+                function e:AddFreeze(ref,n) self.frozen[#self.frozen+1]=n end
+                function e:SetColor(c,n,priority) self.tints[#self.tints+1]={c,n,priority} end
+                return e end
+            local plainSent=M.fireRing(p,Vector(200,280),5)
+            local plain=M.waves()[1]
+            local near=freezable(target(260,280))
+            update(30)
+            local plainShare, plainFrozen = T.evidence().last[1].share, #near.frozen
+            local sent=M.fireRing(p,Vector(200,280),6,{tech=true,damage=2,freeze=15,freezeColor='blue'})
+            local wave=M.waves()[#M.waves()]
+            local far=freezable(target(370,280))
+            update(60)
+            local shares, amounts = {}, {}
+            for _,r in ipairs(T.evidence().last) do if r.frozen then shares[#shares+1]=r.share; amounts[#amounts+1]=r.amount end end
+            return plainSent, plain.flat==nil, plain.style, plain.freeze==nil, plainFrozen==0, plainShare < 1,
+                sent, wave.flat, wave.style, wave.base, wave.freeze, near.frozen[1], far.frozen[1], #far.frozen,
+                shares[1], shares[2], amounts[1], amounts[2], wave.reach,
+                #near.tints, near.tints[1] and near.tints[1][1], near.tints[1] and near.tints[1][2], #far.tints''')
+        self.assertTrue(got[0])
+        self.assertGreater(got[18], 200)          # the far target is well inside the reach
+        self.assertEqual(tuple(got[1:3]), (True, 'sonic'))
+        self.assertTrue(got[3])
+        self.assertTrue(got[4])                   # the first plain ring froze nothing...
+        self.assertTrue(got[5])                   # ...and fell off with distance
+        self.assertTrue(got[6])
+        self.assertEqual(tuple(got[7:11]), (True, 'sonic+laser', 2, 15))
+        self.assertEqual(tuple(got[11:14]), (15, 15, 1))   # near and far, 15 updates each, once
+        self.assertEqual(tuple(got[14:16]), (1.0, 1.0))    # no falloff, near or far
+        self.assertEqual(tuple(got[16:18]), (2, 2))
+        self.assertEqual(tuple(got[19:23]), (1, 'blue', 15, 1))   # tinted for the freeze's length, only by the freezing ring
+
     def test_brimstone_wall_prefers_its_sprite_and_falls_back_to_vanilla(self):
         script = '''
             local frames={}
@@ -2188,7 +2267,8 @@ class WaveEmitterTests(unittest.TestCase):
 class WaveDataTest(unittest.TestCase):
     def test_registry_row(self):
         items = (ROOT / 'scripts/conch_blessing_items.lua').read_text(encoding='utf-8')
-        row = items[items.index('    WAVE = {'):items.index('    -- The twelve zodiac items')]
+        start = items.index('    WAVE = {')  # this row only, not the rows appended after it
+        row = items[start:items.index('\n    },\n', start)]
         self.assertIn('origin = { id = CollectibleType.COLLECTIBLE_LARYNX, type = "collectible" }', row)
         self.assertIn('flag = "positive"', row)
         self.assertIn('cache = "damage firedelay range weapon"', row)

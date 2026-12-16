@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/atropos.md (read before changing this file)
 local RunSaveCache = require("scripts.lib.run_save_cache")
 local NativeReturnDoor = require("scripts.rooms.native_return_door")
 local GalleryExitDoor = require("scripts.rooms.gallery_exit_door")

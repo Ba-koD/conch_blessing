@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/earned_stats.md (read before changing this file)
 local TimerClock = require("scripts.lib.timer_clock")
 ConchBlessing.timeteartrinket = {}
 

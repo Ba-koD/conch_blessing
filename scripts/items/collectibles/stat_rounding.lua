@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/ceil_round_floor.md (read before changing this file)
 -- Ceil / Round / Floor: round the player's final stats to integers.
 --
 -- The three items share one module and one MC_EVALUATE_CACHE callback, so

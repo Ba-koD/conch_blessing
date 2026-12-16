@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/jangseung.md (read before changing this file)
 -- 장승 (Jangseung), the Guardian Angel's Magic Conch positive upgrade (user
 -- design 2026-11-10).
 --

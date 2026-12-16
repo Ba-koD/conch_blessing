@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/conch_certificate.md (read before changing this file)
 local RunSaveCache = require("scripts.lib.run_save_cache")
 -- 소라 증명서 (Conch Certificate), console only (user design 2026-11-11). A use
 -- calls the real Death Certificate, so the engine generates and owns the rooms,

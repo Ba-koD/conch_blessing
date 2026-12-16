@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/tiger.md (read before changing this file)
 -- 인 (Tiger), 산군: the mountain lord.
 --
 -- In the folktale the soul of someone a tiger has eaten becomes a 창귀, a ghost

@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/appraisal.md (read before changing this file)
 ConchBlessing.StageAPIGalleryRooms = ConchBlessing.StageAPIGalleryRooms or {}
 local M = ConchBlessing.StageAPIGalleryRooms
 

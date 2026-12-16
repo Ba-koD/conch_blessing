@@ -59,4 +59,7 @@ return {
     { key = "INFANT_REGRESSION" },
     { key = "PATCH_NOTES" },
     { key = "PLUNDER" },
+    -- The whole view darkens, thunder rolls, the hammer falls onto the item and
+    -- three bolts strike at once with a flash on the change.
+    { key = "MJOLNIR", effect = "hammer", impact = 90, duration = 150 },
 }

@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/wave.md (read before changing this file)
 -- 파동 (Wave), the Magic Conch's positive answer to Larynx (user design
 -- 2026-12-12, chosen from docs/previews/wave-attacks/wave-preview.html, its
 -- "sonic" mode): the holder's attacks become sound. Every tear the holder
@@ -79,8 +80,6 @@ M.data = {
     shooterReach = 40,   -- a tear fired this close to its player or one of their familiars was shot
     landWithin = 30,     -- updates: a tear from elsewhere that lands this soon makes a ring where it lands
     ringReach = 0.25,    -- a ring reaches this share of the owner's (doubled) range
-    wallCore = 0.35,     -- a fan whose middle (this share of it either side) meets a wall is gone
-    wallShare = 1 / 3,   -- any wave is gone once this share of its rays has met walls
     raySpacing = 5,      -- degrees between the rays that carry a front
     smallRingSpacing = 10, -- degrees, for the small rings tears left in the room send out
     step = 20,           -- world units a ray moves before it looks for a wall again (half a cell;
@@ -734,6 +733,18 @@ local function strike(wave, target, at, nx, ny, plain, frame)
         local owner = wave.owner and wave.owner.Ref
         target:TakeDamage(amount, 0, owner and EntityRef(owner) or EntityRef(nil), 0)
         evidence.fallback = evidence.fallback + 1
+    end
+    -- A wave sent with `freeze` (Mjolnir's planted hammer) freezes each enemy
+    -- it strikes for that many updates, tinted `freezeColor` meanwhile.
+    local npc = wave.freeze and type(target.ToNPC) == "function" and target:ToNPC() or nil
+    if npc and type(npc.AddFreeze) == "function" then
+        local owner = wave.owner and wave.owner.Ref
+        npc:AddFreeze(owner and EntityRef(owner) or EntityRef(nil), wave.freeze)
+        if wave.freezeColor and type(npc.SetColor) == "function" then
+            npc:SetColor(wave.freezeColor, wave.freeze, 3, false, false)
+        end
+        record.frozen = wave.freeze
+        evidence.frozen = (evidence.frozen or 0) + 1
     end
     local last = evidence.last
     last[#last + 1] = record
@@ -1435,21 +1446,22 @@ end
 -- Brimstone's look and repeated strikes, Technology's look and strikes that
 -- never fall off (both: the red band crackles), Continuum's wrapping, My
 -- Reflection's return, Lost Contact's one block, Technology Zero's field,
--- Rubber Cement's bounces.
-local function traitsOf(tear, player, laserVariant)
+-- Rubber Cement's bounces. `tech` gives Technology's whatever the holder has.
+local function traitsOf(tear, player, laserVariant, tech)
     tear = tear and type(tear.ToTear) == "function" and tear:ToTear() or nil
     local w = player and (weaponsOf[GetPtrHash(player)] or nativeLaser.weapons(player)) or {}
     local brimstone = w.brimstone or BRIM_RINGS[laserVariant]
+    local laser = w.laser or tech or nil
     local style = "sonic"
     if brimstone then style = style .. "+brimstone" end
-    if w.laser then style = style .. (brimstone and "+zap" or "+laser") end
-    local t = { style = style, flat = w.laser or nil, wrap = hasFlag(tear, "wrap") or nil,
+    if laser then style = style .. (brimstone and "+zap" or "+laser") end
+    local t = { style = style, flat = laser, wrap = hasFlag(tear, "wrap") or nil,
         boomerang = hasFlag(tear, "boomerang") or nil, shield = hasFlag(tear, "shield") or nil,
         zero = hasFlag(tear, "zero") or nil, bounce = bounces(tear) or nil, diffract = hasFlag(tear, "homing") or nil }
     if brimstone then
         t.multi = { gap = M.data.brimstoneGap, band = M.data.brimstoneBand }
         -- The engine already includes the bonus in the native laser's damage.
-        if w.laser and laserVariant == nil then t.damageMultiplier = M.data.brimTechDamage end
+        if laser and laserVariant == nil then t.damageMultiplier = M.data.brimTechDamage end
     end
     return t, w
 end
@@ -1739,6 +1751,55 @@ function nativeLaser.convert(laser, player, frame, mode)
     evidence.fired = evidence.fired + 1
     playWave("fan", laser.InitSeed)
     return true
+end
+
+-- Another item's attack sent out as one wave: Mjolnir's swing (docs/items/
+-- mjolnir.md: "wave랑 시너지로 기본 공격시(던지는거말고) wave 발사"). A fan from
+-- `position` toward `direction` at the holder's reach and shot speed, carried
+-- by a tear the holder fires there, so it strikes as one of their shots would.
+-- Returns whether a wave went out.
+-- Sends one wave of `player`'s from `position`: a fan along `direction`, or
+-- a full ring when `ring` is set. (The module is at Lua's 200-local limit, so
+-- the ring is an option here rather than a helper of its own.) `opts`, for
+-- another item's waves: `tech` makes it Technology's wave whatever the holder
+-- has, `damage` replaces the tear's damage, and `freeze` freezes each enemy
+-- it strikes for that many updates, tinted `freezeColor` (a Color) meanwhile.
+function M.fireFrom(player, position, direction, seed, ring, opts)
+    if ID <= 0 or not player or not position or not direction then return false end
+    if player:GetCollectibleNum(ID) <= 0 or not isActingPlayer(player) then return false end
+    local length = math.sqrt(direction.X * direction.X + direction.Y * direction.Y)
+    if length < 0.01 then return false end
+    local ux, uy = direction.X / length, direction.Y / length
+    local speed = speedOf(player)
+    makingCarrier = true
+    local ok, tear = pcall(player.FireTear, player, position, Vector(ux * speed, uy * speed), false, true, false)
+    makingCarrier = false
+    tear = ok and tear or nil
+    if tear then
+        local data = tear:GetData()
+        data[M.CARRIER], data[SEEN] = true, true
+    end
+    opts = type(opts) == "table" and opts or {}
+    local traits = traitsOf(tear, player, nil, opts.tech)
+    local base = tonumber(opts.damage) or (tear and tear.CollisionDamage) or player.Damage
+    local fields = withTraits({ carrier = tear and EntityPtr(tear) or nil, owner = EntityPtr(player),
+        base = base, reach = reachOf(player), speed = speed, freeze = tonumber(opts.freeze),
+        freezeColor = opts.freezeColor }, traits)
+    local half = math.rad(angleOf(player)) / 2
+    if ring or hasFlag(tear, "orbit") or hasFlag(tear, "orbit2") then half = math.pi end
+    local frame = Game():GetFrameCount()
+    local wave = newWave(fields, position.X, position.Y, ux, uy, half, frame)
+    if tear then park(wave, tear) end
+    evidence.fired = evidence.fired + 1
+    playWave(ring and "ring" or "fan", seed or (tear and tear.InitSeed) or frame)
+    return true
+end
+
+-- A full ring of the holder's own reach from `position` (Mjolnir's planted
+-- hammer, user request 2026-12-16: "망치 박히면 wave 원형으로 쏘게해줘"), with
+-- fireFrom's `opts`.
+function M.fireRing(player, position, seed, opts)
+    return M.fireFrom(player, position, Vector(1, 0), seed, true, opts)
 end
 
 function nativeLaser.mode(laser, player)

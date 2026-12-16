@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/ar_glasses.md (read before changing this file)
 -- AR Glasses: a 12-charge active that starts half full (user design 2026-11-09).
 -- Using it opens the Conch Ticket's picker over the user's head: the shooting
 -- keys choose positive, neutral or negative and the active-item key confirms.

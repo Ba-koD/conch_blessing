@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/appraisal.md (read before changing this file)
 ConchBlessing.appraisal = ConchBlessing.appraisal or {}
 local M = ConchBlessing.appraisal
 

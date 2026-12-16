@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/uruz.md (read before changing this file)
 -- Uruz (ᚢ, "aurochs", strength): Tyrfing's rune (user design 2026-11-09).
 --
 -- For the rest of the room it is used in, every monster that dies there gives

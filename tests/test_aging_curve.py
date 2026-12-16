@@ -112,7 +112,8 @@ class AgingCurveTests(unittest.TestCase):
         self.assertNotIn('postNewLevel', aging)
         for flag in ('damage', 'firedelay', 'speed', 'range', 'shotspeed', 'luck'):
             self.assertIn(flag, aging[aging.index('cache = '):].split('\n')[0])
-        infant = registry[registry.index('    INFANT_REGRESSION = {'):registry.index('    -- The twelve zodiac items')]
+        start = registry.index('    INFANT_REGRESSION = {')  # this row only, not the rows appended after it
+        infant = registry[start:registry.index('\n    },\n', start)]
         self.assertIn('origin = { id = CollectibleType.COLLECTIBLE_BINKY, type = "collectible" }', infant)
         self.assertIn('flag = "positive"', infant)
         self.assertNotIn('stackable', infant, 'more copies change nothing')

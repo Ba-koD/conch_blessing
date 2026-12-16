@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/hermit_crab.md (read before changing this file)
 -- 소라게 (Hermit Crab): the Magic Conch's positive answer to Mom's Purse.
 --
 -- A front-facing crab ambles around the room on its own, wherever its owner is

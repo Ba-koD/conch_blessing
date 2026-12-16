@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/jobs_blessing.md (read before changing this file)
 -- 욥의 축복 (Job's Blessing), the Magic Conch's positive answer to Damocles
 -- (user design 2026-11-18): everything its holder acquires comes twice
 -- ("이전 모든 소유보다 갑절을 주신지라", Job 42:10). Nothing is paid twice.

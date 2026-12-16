@@ -1385,6 +1385,61 @@ ConchBlessing.ItemData = {
             preModUnload = "wave.onModUnload",
         },
     },
+    MJOLNIR = {
+        -- 묠니르 (user design 2026-12-15): Holy Light's neutral answer, a
+        -- Thor's hammer. The attack becomes the Forgotten's bone club drawn as
+        -- a hammer; swings call lightning by chance, a throw plants the hammer
+        -- in a paralysis field until an attack press calls it back, and the
+        -- catch sends out a thunder ring. Copies grow the hammer and its damage.
+        -- Its weapon change and multishot rule are registered in the module
+        -- itself, at a late priority, so it wins over the other weapon items.
+        type = "passive",
+        id = Isaac.GetItemIdByName("Mjolnir"),
+        stackable = true, -- every copy after the first: +25% hammer size and damage, no cap
+        gfx = "mjolnir.png",
+        tags = "offensive",
+        -- The club makes the engine lengthen the attack delay (MaxFireDelay 10 -> 21
+        -- on Isaac), so a gain or loss re-evaluates the fire delay with the weapon.
+        cache = "firedelay weapon",
+        -- The attacks it takes away (`cb test mjolnir matrix`, `chargethrow`: a
+        -- charge with Brimstone, Lung, Cursed Eye, Chocolate Milk or C Section
+        -- throws the hammer). Epic Fetus is turned into the hammer's lob and
+        -- Ludovico keeps its tear, so they are synergy lines instead. 지뢰 turns
+        -- the bone off, but the club is set after it, so its mines never come.
+        eidOverrides = { "TECHNOLOGY", "DR_FETUS", "MOMS_KNIFE", "BRIMSTONE", "TECH_X", "SPIRIT_SWORD",
+            "MONSTROS_LUNG", "C_SECTION", "CURSED_EYE", "CHOCOLATE_MILK", "own:LANDMINE" },
+        synergies = {
+            [{ id = Isaac.GetItemIdByName("Wave"), type = "collectible" }] = "wave",
+            [{ id = CollectibleType.COLLECTIBLE_EPIC_FETUS, type = "collectible" }] = "epic_fetus",
+            [{ id = CollectibleType.COLLECTIBLE_LUDOVICO_TECHNIQUE, type = "collectible" }] = "ludovico_technique",
+        },
+        pool = { RoomType.ROOM_ANGEL }, -- user decision: angel rooms only
+        quality = 4,
+        hidden = false,
+        shopprice = 40,
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_HOLY_LIGHT, type = "collectible" },
+        flag = "neutral",
+        script = "scripts/items/collectibles/mjolnir",
+        callbacks = {
+            postUpdate = "mjolnir.onUpdate",
+            postKnifeInit = "mjolnir.onKnifeInit",
+            postLaserInit = "mjolnir.onLaserInit",
+            postLaserUpdate = "mjolnir.onLaserUpdate",
+            postEffectInit = "mjolnir.onEffectInit",
+            postEffectUpdate = "mjolnir.onEffectUpdate",
+            postTearUpdate = "mjolnir.onTearUpdate",
+            preSfxPlay = "mjolnir.onPreSfxPlay",
+            weaponFiredOptional = "mjolnir.onWeaponFired",
+            entityTakeDmg = "mjolnir.onEntityTakeDamage",
+            postEntityTakeDmg = "mjolnir.onPostEntityTakeDamage",
+            postRoomRenderEntities = "mjolnir.onRoomRender",
+            postNewRoom = "mjolnir.onNewRoom",
+            gameStarted = "mjolnir.onGameStarted",
+            preGameExit = "mjolnir.onGameExit",
+            preModUnload = "mjolnir.onModUnload",
+        },
+    },
 
     -- The twelve zodiac items (십이지) close the collectible group in their own
     -- order, 자 … 해, followed by the familiars and trinkets.

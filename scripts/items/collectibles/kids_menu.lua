@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/kids_menu.md (read before changing this file)
 local RoomKey = require("scripts.lib.room_key")
 -- Family Combo (패밀리 세트), the Magic Conch's Binge Eater (user design 2026-11-07).
 --

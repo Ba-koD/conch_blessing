@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/rabbit.md (read before changing this file)
 -- 묘 (Rabbit), 간을 숨겨 둔 토끼 (user design 2026-11-10, replacing the liver
 -- that lay on a tinted rock).
 --

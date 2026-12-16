@@ -563,7 +563,8 @@ end
 
 -- EID's own "Overridden by" / "Overrides" lines, the ones Brimstone and Epic Fetus
 -- show for the weapons they replace. A row's `eidOverrides` names the collectibles
--- (CollectibleType without its prefix) whose attacks the item replaces; holding the
+-- (CollectibleType without its prefix, or `own:KEY` for one of this mod's) whose
+-- attacks the item replaces; holding the
 -- item shows "<item>에 의해 무효화" on theirs, holding one of them shows "<it>을(를)
 -- 무효화" on the item's, in EID's own words and language. The layer sits above every
 -- vanilla weapon override (Spirit Sword's 1000), so those lines give way to ours.
@@ -590,7 +591,14 @@ function ConchBlessing.EID.overriddenIds(itemData)
     if type(names) ~= "table" then return nil end
     local ids = {}
     for _, name in ipairs(names) do
-        local id = type(CollectibleType) == "table" and CollectibleType["COLLECTIBLE_" .. tostring(name)]
+        local ownKey = tostring(name):match("^own:(.+)$")
+        local id
+        if ownKey then
+            local row = type(ConchBlessing.ItemData) == "table" and ConchBlessing.ItemData[ownKey]
+            id = type(row) == "table" and row.type ~= "trinket" and row.id or nil
+        else
+            id = type(CollectibleType) == "table" and CollectibleType["COLLECTIBLE_" .. tostring(name)]
+        end
         if type(id) == "number" and id > 0 then
             ids[#ids + 1] = id
         else

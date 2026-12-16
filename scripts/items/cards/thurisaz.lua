@@ -1,3 +1,4 @@
+-- Decisions: docs/items/thurisaz.md (read before changing this file)
 -- Thurisaz (ᚦ, "giant"): the Kronos rune. Using it devours one random familiar
 -- of the user's, the way Kronos does, and keeps it for good: each one gives +2
 -- damage and its absorbed ability whether or not Kronos is held.
@@ -16,7 +17,7 @@ local CARD = POCKET.id
 -- does (scripts/lib/pocket_synergies.lua). Only Kronos's line shows while
 -- someone holds Kronos. The abilities are Kronos's, so the text is too, except:
 POCKET.synergyItem = "KRONOS"
--- Kronos-only sources (AGENTS.md, Cards And Runes): the rune never does these.
+-- Kronos-only sources (docs/items/thurisaz.md): the rune never does these.
 -- A devoured GB Bug gives its +2 only; its release runs in Kronos's own sweep.
 local KRONOS_ONLY = {
     ["c" .. CollectibleType.COLLECTIBLE_GB_BUG] = true,

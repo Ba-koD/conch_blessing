@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+# Rejects commit messages that break docs/rules/release.md (see check_commit_msg.py).
+set -eu
+hook_dir=$(dirname "$0")
+for py in python3 python py; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -c "import sys" >/dev/null 2>&1; then
+        exec "$py" "$hook_dir/check_commit_msg.py" "$1"
+    fi
+done
+echo "commit-msg: no working Python found; message not checked." >&2
+exit 0

@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/appraisal.md (read before changing this file)
 -- Shared physical doorway geometry for native DC entrances. The nominal LEFT0
 -- position can lie outside a narrow room; session ownership remains the caller's.
 local M = {}

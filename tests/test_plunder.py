@@ -694,7 +694,8 @@ class PlunderTests(unittest.TestCase):
 
     def test_registry_row_and_text(self):
         registry = (ROOT / 'scripts/conch_blessing_items.lua').read_text(encoding='utf-8')
-        row = registry[registry.index('    PLUNDER = {'):registry.index('    -- The twelve zodiac items')]
+        start = registry.index('    PLUNDER = {')  # this row only, not the rows appended after it
+        row = registry[start:registry.index('\n    },\n', start)]
         self.assertIn('origin = { id = CollectibleType.COLLECTIBLE_STEAM_SALE, type = "collectible" }', row)
         self.assertIn('flag = "negative"', row)
         for key in ('prePickupCollision = "plunder.onPickupCollision"', 'preEntitySpawn = "plunder.onEntitySpawn"',

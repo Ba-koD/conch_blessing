@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/two_faced_penny.md (read before changing this file)
 local RunSaveCache = require("scripts.lib.run_save_cache")
 local game = Game()
 local Hits = require("scripts.lib.player_hits")

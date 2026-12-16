@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/systems/magic_conch_upgrades.md (read before changing this file)
 -- Conch's Blessing - upgradeable pickup previews and the Magic Conch HUD pulse
 --
 -- An upgradeable pickup shows what each Magic Conch answer would turn it into

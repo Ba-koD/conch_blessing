@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/conch_debris.md (read before changing this file)
 -- 소라 잔해 (Conch Debris): what is left when a Magic Conch evolution fails
 -- (user design 2026-11-15).
 --

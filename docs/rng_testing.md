@@ -35,7 +35,7 @@ instead of quietly publishing a stale number. Every figure in the output cites t
 
 ## Running the in-game probe
 
-Open the console and type:
+The user types these in the console; an agent queues the same command through the runtime queue (`docs/workflows/run_bench.md`) and never types into the game:
 
 ```
 cb test rng              # every probe, 100000 samples

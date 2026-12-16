@@ -1,4 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
+-- Decisions: docs/items/wrong_answer_note.md (read before changing this file)
 -- 오답노트 (Wrong Answer Note): the Magic Conch's neutral answer to Perfection
 -- (user design 2026-11-09). Perfection breaks on the first hit; the note learns
 -- from every hit instead.

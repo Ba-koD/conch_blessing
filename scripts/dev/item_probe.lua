@@ -13,7 +13,7 @@ local CycleCompare = require("scripts.dev.item_test_cycle_compare")
 local BirthrightParity = require("scripts.dev.item_test_birthright_parity")
 local PlunderPlay = require("scripts.dev.plunder_play") -- cb test plunder play: Plunder's fights by hand
 local contracts = {}
-for _, module in ipairs({ "stats", "combat", "special", "rat", "conch_pearl", "tiger", "ox", "kids_menu", "hermit_crab", "wrong_answer_note", "rabbit", "jangseung", "conch_certificate", "seonnyeo", "jeon_woochi", "conch_debris", "landmine", "underdog", "jobs_blessing", "aging_curve", "cereal", "rainmakers_rose", "giveaway", "patch_notes", "plunder", "wave" }) do
+for _, module in ipairs({ "stats", "combat", "special", "rat", "conch_pearl", "tiger", "ox", "kids_menu", "hermit_crab", "wrong_answer_note", "rabbit", "jangseung", "conch_certificate", "seonnyeo", "jeon_woochi", "conch_debris", "landmine", "underdog", "jobs_blessing", "aging_curve", "cereal", "rainmakers_rose", "giveaway", "patch_notes", "plunder", "wave", "mjolnir" }) do
     for key, contract in pairs(require("scripts.dev.item_test_" .. module)) do
         assert(not contracts[key], "duplicate item contract: " .. key)
         contracts[key] = contract
@@ -286,6 +286,14 @@ ConchBlessing:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, para
         -- A measurement of REPENTOGON's EntityPlayer:ResetPlayer (player_reset_probe.lua).
         local command = "cb test player_reset" .. (case == "hourglass" and " hourglass" or "")
         if (case and case ~= "hourglass") or not TestBench.get(command) then out("Usage: cb test player_reset [hourglass]"); return end
+        TestBench.start(command, true); return
+    end
+    if action == "bone_club" then
+        -- A measurement of the Forgotten's bone club on Isaac, for Mjolnir (bone_club_probe.lua).
+        -- `hit` and `forgotten` measure a club hit on Isaac and on the Forgotten (bone_hit_probe.lua).
+        local command = case and ("cb test bone_club " .. case) or "cb test bone_club"
+        if not TestBench.get(command) then out("Usage: cb test bone_club [hit|forgotten]"); return end
+        if not singleRun() then out("Start a single-player test run first."); return end
         TestBench.start(command, true); return
     end
     if action == "deal_price" then
