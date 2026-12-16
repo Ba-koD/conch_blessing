@@ -982,7 +982,8 @@ class MjolnirTests(unittest.TestCase):
             self.assertNotIn('0.3', block, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
         # Cut to one row a line (user: "기본 EID 설명 좀 많이 줄여주고 비교해줄수있나").
-        for line in ('"공격이 망치로 변하며 내 데미지 피해"', '"#번개는 내 데미지의 2배"',
+        # The bone club's engine fire rate x0.5 is stated (user: "EID에 연사 ×0.5 적고").
+        for line in ('"공격이 망치로 변하며 내 데미지 피해"', '"#{{Tears}} 연사 ×0.5"', '"#번개는 내 데미지의 2배"',
                      '"#던진 망치에 맞으면 박힐/돌아올 때 번개"'):
             self.assertIn(line, kr)
         self.assertIn('name = "묠니르"', kr)

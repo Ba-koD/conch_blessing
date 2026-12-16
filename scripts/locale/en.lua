@@ -863,6 +863,7 @@ return {
             description = "Strike, throw, call it back",
             eid = {
                 "Your attack becomes a hammer (your damage)",
+                "#{{Tears}} Tears ×0.5",
                 "#Swings: 20% lightning (+4% per luck)",
                 "#Charge: throw and plant it, press to recall",
                 "#Thrown hits: lightning on plant/return",
