@@ -3,6 +3,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- flag animation per flag and a rotating pedestal, through the real upgrade
 -- transaction on a bench-owned pedestal, and checks what the engine actually did.
 --
+-- Oracles come from the approved presentation decisions recorded in docs/systems/magic_conch_upgrades.md
 -- and docs/previews/README.md (cue frames, volumes, pitches, hold/return
 -- curves), not from the renderer's own tables. Pixels stay LOOK lines.
 local TestBench = require("scripts.dev.test_bench")

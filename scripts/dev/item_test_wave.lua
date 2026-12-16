@@ -3,8 +3,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- the user's design (2026-12-12), written out here rather than read from the
 -- module: every tear the holder fires becomes a 70-degree wave that sweeps out
 -- to their range and strikes each target once for the tear's damage times
--- 0.25 + 1.25 x s(x), s being a 2D wave's 1/sqrt amplitude over x = distance /
--- reach (knee 0.35), so 150% at the source and 25% at the edge. Every case
+-- 1 - x^2, x = distance / reach (2026-12-13; `expectedShare` below), full at
+-- the source and nothing at the end of the reach. Every case
 -- fires real tears with the shooting key and reads the HP the targets really
 -- lost and each hit the engine reports.
 local S = require("scripts.dev.item_scenarios")

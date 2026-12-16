@@ -4,7 +4,7 @@ The game's require keeps a module for the whole session, so a reload would rerun
 main.lua against cached modules and leave the mod without callbacks. Every file
 of this mod loads through ConchBlessingRequire instead: include reruns the file,
 and the cache lasts one load. A real reload is checked in game through the
-runtime queue (AGENTS.md, Verification).
+runtime queue (docs/workflows/run_bench.md).
 """
 import re
 import unittest

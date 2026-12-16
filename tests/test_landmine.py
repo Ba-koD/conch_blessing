@@ -1,7 +1,7 @@
 """지뢰 (Landmine) through its shipped Lua, for the tear that sows mines (user
-designs 2026-11-25 and 2026-11-27): +40 range, x0.33 damage, -0.2 tears and
+designs 2026-11-25 to 2026-11-28): +40 range, x0.33 damage, x0.8 tears and
 attacks locked to tears (tear weapons stay); every tear of a living holder,
-whatever made it, lays mines 3 times (+1 per 5 luck, no cap) every 0.2 s while
+whatever made it, lays mines 2 times (+1 per 5 luck, no cap) every 0.2 s while
 it lives, one mine at a time per copy held (alternating sides), passing over
 ground that already holds one, refills them all 5 fire intervals after it
 runs out and spills the rest where it stops; a mine landing on an enemy goes
@@ -1185,6 +1185,16 @@ class LandmineTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (True, 1, 0, 0, 0))
 
+
+    def test_the_bench_expects_the_users_numbers_not_the_modules(self):
+        # The in-game bench once multiplied by the module's own coefficients,
+        # so a changed coefficient moved its expectation along and still passed.
+        import re
+        bench = source('scripts.dev.item_test_landmine')
+        for read in ('M().data.damageMultiplier', 'M().data.dudDamage', 'M().data.ghostDamage', 'T().mineDamage'):
+            self.assertNotIn(read, bench)
+        numbers = dict(re.findall(r'^local (BLAST|GHOST|DUD) = ([\d.]+)', bench, re.M))
+        self.assertEqual(numbers, {'BLAST': '1', 'GHOST': '0.5', 'DUD': '2'})
 
 if __name__ == '__main__':
     unittest.main()

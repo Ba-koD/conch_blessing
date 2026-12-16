@@ -308,6 +308,12 @@ ConchBlessing:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, para
         if not singleRun() then out("Start a single-player test run first."); return end
         TestBench.start("cb test shop_price", true); return
     end
+    if action == "astro_star" then
+        -- A measurement of Astrobirth's Astro Star of Bethlehem (astro_star_probe.lua).
+        if case or not TestBench.get("cb test astro_star") then out("Usage: cb test astro_star"); return end
+        if not singleRun() then out("Start a single-player test run first."); return end
+        TestBench.start("cb test astro_star", true); return
+    end
     if action == "perf" then
         if case then out("Usage: cb test perf"); return end
         local loaded, err = pcall(require, "scripts.dev.perf_probe")

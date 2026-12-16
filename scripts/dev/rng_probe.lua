@@ -488,6 +488,28 @@ function probe.landmine(samples)
         table.concat(parts, "/")))
 end
 
+-- --------------------------------------------------------------- mjolnir
+-- The shipped swing roll over an RNG: lightning per enemy hit (rng_report.py section 22).
+function probe.mjolnir(samples, luck)
+    header("Mjolnir (each enemy a swing hits: lightning 20% + 4% per luck)")
+    local t = ConchBlessing.mjolnir and ConchBlessing.mjolnir._test
+    if not t or not t.rolls or not t.boltChance then out("SKIPPED (module not loaded)") return end
+    local rng = RNG()
+    local seed = Random()
+    if seed == 0 then seed = 1 end
+    rng:SetSeed(seed, 35)
+    local cases = { -5, 0, 5, 10, 20 }
+    if luck ~= nil then cases[#cases + 1] = luck end
+    for _, l in ipairs(cases) do
+        local hits = 0
+        for _ = 1, samples do
+            if t.rolls(rng:RandomFloat(), l) then hits = hits + 1 end
+        end
+        out(string.format("  Luck %-4s configured=%6.2f%%  measured=%7.3f%%", tostring(l),
+            math.max(0, math.min(1, t.boltChance(l))) * 100, hits / samples * 100))
+    end
+end
+
 -- --------------------------------------------------------------- giveaway
 -- The shipped per-pickup roll over engine seeds: the share of pickups given
 -- away with 1-6 copies held (rng_report.py section 17).
@@ -740,6 +762,7 @@ function probe.run(params)
     probe.patchNotes(samples)
     probe.plunder(samples)
     probe.jobsBlessing(samples)
+    probe.mjolnir(samples, luck)
     probe.injectableDeath()
     out("")
     out("cb test rng: done")

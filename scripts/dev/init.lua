@@ -26,6 +26,7 @@ load("shop_price_probe")   -- cb test shop_price (a measurement)
 load("deal_price_probe")   -- cb test deal_price (a measurement)
 load("bone_club_probe")    -- cb test bone_club (a measurement for Mjolnir)
 load("bone_hit_probe")     -- cb test bone_club hit|forgotten (a measurement for Mjolnir)
+load("astro_star_probe")   -- cb test astro_star (a measurement with Astrobirth)
 -- Last, so cb test can include the detailed benches above in its suite.
 load("item_probe")
 

@@ -1,5 +1,5 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
--- Shared runner for in-game test benches (AGENTS.md, Verification).
+-- Shared runner for in-game test benches (docs/rules/testing.md).
 --
 -- Each feature registers a `cb test <feature> [case]` plan. item_probe.lua
 -- dispatches the single public command. Starting an isolated plan restarts the run, plays the feature's plan on its own (it gives

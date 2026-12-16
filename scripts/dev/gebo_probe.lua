@@ -9,7 +9,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- Other mods' items count like any other (an install with items 811, 812 and
 -- 821 lets 182 become 812 or 821 too), so the expected choices are the
 -- vanilla ones plus whatever else the rule allows, each checked to be a real
--- rearrangement. A Morph expires the pedestal's EntityPtr (AGENTS.md), so a
+-- rearrangement. A Morph expires the pedestal's EntityPtr (docs/systems/magic_conch_upgrades.md), so a
 -- pedestal is found again by its seed, which the change keeps.
 local TestBench = require("scripts.dev.test_bench")
 local H = require("scripts.dev.item_test_support")

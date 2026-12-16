@@ -1,3 +1,4 @@
+-- Decisions: docs/systems/magic_conch_upgrades.md (read before changing this file)
 -- Order is shared by the console viewer and the standalone HTML preview.
 -- A pending concept retains the existing flag-based animation in game.
 return {
@@ -59,6 +60,9 @@ return {
     { key = "INFANT_REGRESSION" },
     { key = "PATCH_NOTES" },
     { key = "PLUNDER" },
+    { key = "JANGSEUNG" },
+    { key = "RABBIT" },
+    { key = "WAVE" },
     -- The whole view darkens, thunder rolls, the hammer falls onto the item and
     -- three bolts strike at once with a flash on the change.
     { key = "MJOLNIR", effect = "hammer", impact = 90, duration = 150 },

@@ -1,18 +1,19 @@
-"""하회탈 아홉 탈: 32x32 바닥 그림을 픽셀 단위로 직접 그린다.
+"""하회탈 아홉 탈: 32x32 바닥 그림을 픽셀 단위로 직접 찍는다.
 
-Each mask is authored on its native 32x32 grid. Symmetric masks give the left
-half (x 0-15) and are mirrored onto x 16-31; `fix` then lists the pixels that make
-a mask lopsided (이매's crooked nose, 초랭이's crooked mouth). Glyphs:
+The masks follow one painted set of Hahoe replicas photographed from the front
+(Indira Gandhi National Centre for the Arts, Man and Mask collection, nos. 139
+and 145-152), the "restored" colours the user asked for on 2026-11-14 rather than
+the faded national-treasure originals. Each photo was aligned to the 32x32 grid
+and every cell's silhouette, through-holes, black/white/red paint and brightness
+were read from it; the pixels were then placed by hand on that grid. The photos
+are reference only and are not kept in the repository.
 
-    ' ' transparent        '#' wood/skin, shaded from the top-left light
-    '%' hair, shaded        'K' outline (also added round every filled edge)
-    'O' hole (eyes, mouth)  'B' black paint (brows)   'R' / 'r' red paint
-    '1'-'4' explicit wood tones, dark to bright ('h' hair highlight)
-
-A mirrored highlight drops one step ('4' -> '3'), so the brightest spot stays on
-the left; the light comes from above, a little to the left. Run `python author.py preview [outdir]` for the review sheets.
+Every mask is a full 32-character row grid (the masks are not symmetric) with its
+own palette; ' ' is transparent, and an outline in the mask's darkest tone is drawn
+just outside the silhouette. Through-holes (an open mouth, 각시's braid loop)
+stay transparent so the floor shows through. Run `python author.py preview
+[outdir]` for the review sheets.
 """
-import math
 import os
 import sys
 
@@ -22,321 +23,377 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..', '..'))
 SIZE = 32
 
-PALETTES = {
-    'yangban': {'K': (40, 20, 10), 'O': (22, 10, 6), '1': (128, 62, 24), '2': (178, 98, 40),
-                '3': (218, 142, 66), '4': (246, 192, 112), 'B': (30, 22, 18)},
-    'halmi': {'K': (26, 10, 8), 'O': (8, 4, 4), '1': (66, 30, 24), '2': (104, 50, 38),
-              '3': (142, 78, 58), '4': (180, 116, 88), 'B': (20, 10, 8), 'G': (84, 104, 58)},
-    'choraengi': {'K': (38, 16, 10), 'O': (16, 6, 4), '1': (104, 50, 30), '2': (150, 82, 50),
-                  '3': (192, 120, 76), '4': (226, 166, 114), 'B': (30, 18, 14)},
-    'seonbi': {'K': (34, 14, 10), 'O': (14, 6, 4), '1': (88, 34, 24), '2': (130, 56, 40),
-               '3': (172, 88, 62), '4': (210, 130, 96), 'B': (22, 14, 12), 'r': (196, 44, 40)},
-    'baekjeong': {'K': (28, 16, 10), 'O': (12, 6, 4), '1': (72, 42, 28), '2': (118, 74, 50),
-                  '3': (162, 110, 76), '4': (204, 154, 112), 'B': (22, 14, 10)},
-    'bune': {'K': (44, 24, 14), 'O': (24, 12, 8), '1': (138, 86, 40), '2': (186, 128, 62),
-             '3': (220, 166, 96), '4': (244, 206, 140), 'B': (40, 28, 22),
-             'R': (212, 52, 52), 'r': (150, 34, 36)},
-    'jung': {'K': (44, 14, 8), 'O': (22, 6, 4), '1': (124, 42, 22), '2': (176, 72, 40),
-             '3': (214, 108, 64), '4': (240, 152, 100), 'B': (50, 18, 12)},
-    'gaksi': {'K': (40, 32, 36), 'O': (52, 40, 44), '1': (170, 160, 156), '2': (214, 208, 200),
-              '3': (240, 236, 228), '4': (255, 255, 252), 'B': (36, 30, 30),
-              'R': (214, 54, 58), 'r': (160, 36, 44)},
-    'imae': {'K': (44, 24, 10), 'O': (22, 10, 4), '1': (108, 64, 30), '2': (150, 98, 48),
-             '3': (186, 132, 72), '4': (214, 170, 108), 'B': (70, 42, 22)},
-}
-HAIR = {'%1': (18, 16, 22), '%2': (36, 34, 42), '%3': (62, 62, 76), 'h': (96, 96, 116)}
-CORD = {'C': (138, 64, 50), 'c': (86, 38, 30)}
-
-# The tying cord that comes out of each temple and lies on the floor (left side,
-# mirrored). Masks with hair hide theirs under it.
-CORDS = {
-    'long': [(5, 0, 'C'), (4, 1, 'C'), (4, 2, 'c'), (3, 3, 'C'), (3, 4, 'C'), (3, 5, 'C'), (3, 6, 'c'), (3, 7, 'C'), (3, 8, 'C'), (3, 9, 'C'), (3, 10, 'c'), (4, 11, 'C'), (4, 12, 'C'), (4, 13, 'C'), (5, 14, 'c'), (5, 15, 'C'), (4, 16, 'C'), (4, 17, 'C')],
-}
-CORD_AT = {'yangban': ('long', 11), 'seonbi': ('long', 11), 'baekjeong': ('long', 11), 'jung': ('long', 11),
-           'halmi': ('long', 10), 'choraengi': ('long', 9), 'imae': ('long', 10)}
-
-# Left halves, x 0-15, rows y 0-31 (rows not listed are empty).
 MASKS = {}
 
-MASKS['yangban'] = dict(top=1, half=[
-    "            ####",
-    "          ######",
-    "         #######",
-    "        ####1111",
-    "       ###11####",
-    "       ##BBBB###",
-    "      ##BBBBBB##",
-    "      #BB3333BB#",
-    "      BB#OOOO#B#",
-    "      B#O3333O13",
-    "      #2#1111#13",
-    "      #3######13",
-    "      #133####13",
-    "      #133###133",
-    "      #133##1343",
-    "      ##33#13443",
-    "      ##3#1K3332",
-    "      ###1#K2222",
-    "      ##1##KOK11",
-    "      #O1###1111",
-    "      #KOO333333",
-    "      #K33OOOOOO",
-    "       K#333OOOO",
-    "       #K##33333",
-    "        K#######",
-    "        ########",
-    "         #######",
-    "          ######",
-    "           #####",
-    "             ###",
-])
+# 양반 (IGNCA 139): 끝이 아래로 내려온 아치형 검은 눈썹과 그 안의 초승달 눈, 가운데서
+# 만나는 눈썹 사이의 V, 둥근 큰 코와 양옆의 웃음 주름, 밝은 윗입술, 한 줄로 뚫린
+# 입, 따로 단 턱 위의 짙은 주름, 관자놀이의 끈 매듭
+MASKS['yangban'] = dict(
+    pal={'K': (24, 13, 6), 'a': (72, 40, 8), 'b': (104, 62, 12), 'm': (136, 84, 20), 'l': (172, 120, 52), 'L': (212, 172, 110)},
+    outline=(30, 16, 6),
+    rows=[
+        "                                ",
+        "            aKKKKKKa            ",
+        "          KallmmlmmmaK          ",
+        "         allmmmmmmmmmba         ",
+        "        llmmmmmaammmmmbb        ",
+        "        lmKKKKmmmmKKKKmb        ",
+        "       lmKKKKKKaaKKKKKKmb       ",
+        "       lKKmllmKKKKmllmKKb       ",
+        "      lKKmaKKamKKmaKKamKKb      ",
+        "      lKmmKllKmaamKllKmmKb      ",
+        "      KmllmllmmLammllmllmK      ",
+        "     KKmlLlmllmLamllmlllmKK     ",
+        "     KamllmallmLbmllamllmaK     ",
+        "      mlLllmamlLlmmamlllmb      ",
+        "      llllmaalLLllmaamllmb      ",
+        "      lllmabmlLllmmmbamlmb      ",
+        "      mlmmaKaKmmamKaKammmb      ",
+        "       mmmabaaaaaaaabammb       ",
+        "       lmamllLLLLLllmmamb       ",
+        "       maba          abab       ",
+        "       Kmaaa        aaamK       ",
+        "        mammbbbbbbbbmmam        ",
+        "        mmamllLLllmmmamb        ",
+        "         mambaaaKaaabamb        ",
+        "         mammbbaabbmmamb        ",
+        "         lmmmmmllmmmmmmb        ",
+        "          lmmmllLlmmmmb         ",
+        "          lmmllLLlmmmmb         ",
+        "           lmmlllmmmmb          ",
+        "            lmmmmmmb            ",
+        "             bmmmmb             ",
+    ],
+)
 
-MASKS['seonbi'] = dict(top=1, half=[
-    "            ####",
-    "          ######",
-    "        ########",
-    "       #########",
-    "      ##########",
-    "      #BB#######",
-    "     ##BBBBB##1#",
-    "     ####BBBBB1#",
-    "     #K####BB1##",
-    "     ##KKKK####3",
-    "     #r3OO3K##13",
-    "     ##KKKK###13",
-    "     #33#####111",
-    "     #33######33",
-    "     #3######111",
-    "     ##3####1343",
-    "      #3#1344333",
-    "      ##1K233322",
-    "      ##1KOOK111",
-    "       #1##11111",
-    "       #1#OOOOOO",
-    "       KOO333333",
-    "        K#######",
-    "        #K######",
-    "         #######",
-    "         #######",
-    "          ######",
-    "           #####",
-    "             ###",
-])
+# 할미 (IGNCA 150): 위가 둥글고 아래로 뾰족한 달걀꼴, 머리 양옆의 작은 쪽, 이마 가운데
+# 혹, 가운데가 V로 패인 짙은 눈썹과 그 위 밝은 능선, 흰 테두리 속 동그랗게 뚫린
+# 눈, 번들거리는 광대, 둥근 코끝, 크게 뚫린 입, 뾰족한 턱으로 모이는 밝은 V선
+MASKS['halmi'] = dict(
+    pal={'K': (28, 17, 11), 'a': (52, 35, 25), 'b': (72, 51, 37), 'm': (96, 71, 53), 'l': (130, 103, 81), 'L': (192, 174, 146)},
+    outline=(20, 16, 12),
+    rows=[
+        "                                ",
+        "             bmmmmb             ",
+        "           lmbbaabbml           ",
+        "         almbbaaaabbmma         ",
+        "        aKmmbaKKaabmmbK         ",
+        "        KammaKbllaammbab        ",
+        "        ammbaaallbbbmmmK        ",
+        "        mmlllaabballlmmaa       ",
+        "       bmbaKKKKllKKKKabma       ",
+        "       lmbKlLlKbbKlLlKbma       ",
+        "       lmbaLKLammaLKLabma       ",
+        "      almbabllammabllabma       ",
+        "      KmmbbababmmbababbmmK      ",
+        "       lmmbbmbbmmbbmbbmma       ",
+        "       lmmlLlbbmmbblLlmma       ",
+        "       lmbmlmbammabmlmbma       ",
+        "       lmbbmbamllmabmbbma       ",
+        "       lmbbbbamLlmabbbbma       ",
+        "       lmbbbbaKaaKabbbbma       ",
+        "       lmbbbaaKKKKaabbbma       ",
+        "       lmmbmllllllllmbmma       ",
+        "        lmmba      abmma        ",
+        "        lmba        abma        ",
+        "         lmba      abmma        ",
+        "         lmmllLLLllmmma         ",
+        "         lmlmmmmmmmmlma         ",
+        "          lmlmbbbbmlma          ",
+        "           lmlmbbmlma           ",
+        "            lmlmmlma            ",
+        "             lmmmma             ",
+        "              lmma              ",
+    ],
+)
 
-MASKS['baekjeong'] = dict(top=1, half=[
-    "            ####",
-    "          ######",
-    "        ########",
-    "       ##1111###",
-    "      ###3333###",
-    "      #1111###1#",
-    "      ##3333##34",
-    "      ##BBBBB#13",
-    "      #BB###BB11",
-    "      ##3OOO3##3",
-    "      #3O###O##3",
-    "      ##K######3",
-    "      ##3K####33",
-    "      #1#3KK#133",
-    "      #1####1343",
-    "      ##1##13443",
-    "      ##1#K33333",
-    "      #1#1KOO122",
-    "      ##1##11111",
-    "      #OO#333333",
-    "      #KOOOOOOOO",
-    "      #K33OOOOOO",
-    "      ##K#333333",
-    "      ##K#######",
-    "      ##K#######",
-    "       #########",
-    "       #########",
-    "        ########",
-    "         #######",
-])
+# 초랭이 (IGNCA 149): 아래로 뾰족한 달걀꼴, 불룩 나온 밝은 앞짱구 이마와 이마의 붉은
+# 결, 굵게 휜 눈썹, 짝짝이 눈(왼쪽이 낮다) 둘레의 그늘과 흰 테 속 구멍, 왼뺨의 X 칼집,
+# 뭉툭한 주먹코, 이가 드러난 비뚤어진 입, 턱의 수염 구멍
+MASKS['choraengi'] = dict(
+    pal={'K': (24, 15, 11), 'a': (52, 33, 27), 'b': (76, 50, 40), 'm': (102, 70, 57), 'l': (134, 110, 98), 'L': (198, 188, 176), 'r': (96, 52, 36)},
+    outline=(24, 16, 12),
+    rows=[
+        "                                ",
+        "             mlllmmb            ",
+        "           mlllmmmmmb           ",
+        "          mlmmmmmmmmmb          ",
+        "         mlmmrmmmmrmmmb         ",
+        "        blmmrrmllmrrmmmb        ",
+        "        mlmmrmlLllmrmmmb        ",
+        "        mmrrmllLLlaKKammb       ",
+        "       bmKKKKmlllmmKKKKab       ",
+        "       mrKKKKKmlmmKKKKKKb       ",
+        "      bmaKaaaabmmbalLlamab      ",
+        "      KbKbalLlaabaaLKLambb      ",
+        "      KmbmaLKLababalLlambbK     ",
+        "      bmlmalLlababbaaabmmb      ",
+        "      blmlmaaabmbabmlmlmb       ",
+        "       lmLmlmbmllmaKamlmb       ",
+        "       lLmlmbmlLLlabmlmmb       ",
+        "       lmmlmbamllaaKabmmb       ",
+        "       lmlmbaKKKaKabmmmmb       ",
+        "        lmbalLlaLKLlabmb        ",
+        "        lmbaKlaKKalabmmb        ",
+        "        lmmbablLLlbmmmb         ",
+        "         lmmmbmmmmmmmb          ",
+        "         lmmmamammammb          ",
+        "          lmmmmmmmmmb           ",
+        "          lmmmmmmmmmb           ",
+        "           lmmmrmmmb            ",
+        "            lmmrmmb             ",
+        "            lmmmmmb             ",
+        "             lmmmb              ",
+        "              lmb               ",
+    ],
+)
 
-MASKS['jung'] = dict(top=1, half=[
-    "           #####",
-    "         #######",
-    "        ########",
-    "       #########",
-    "      ##########",
-    "      ########34",
-    "     ##1111##344",
-    "     #13333#1333",
-    "     #BBBBBB#111",
-    "     ##3OOO3###3",
-    "     #3O###O###3",
-    "     ##1111####3",
-    "     #3#111####3",
-    "     #3#######33",
-    "     #3#####1343",
-    "     ##3###13443",
-    "     ###1#KOO322",
-    "     ###1##11111",
-    "     #OO#3333333",
-    "     #KOOOOOOOOO",
-    "     #KOOOOOOOOO",
-    "      K3OOOOOOOO",
-    "      #K33333333",
-    "       K########",
-    "       #########",
-    "        ########",
-    "         #######",
-    "          ######",
-    "            ####",
-])
+# 선비 (IGNCA 151): 위가 넓고 턱으로 좁아지는 얼굴, 털을 새긴 눈썹과 그 위 밝은 능선,
+# 가운데 V로 찡그린 미간, 흰자에 검은 눈동자가 박힌 치켜 뜬 눈, 눈 아래 붉은 살집,
+# 콧방울 넓은 붉은 코, 붉은 윗입술과 입꼬리 고리, 가늘게 뚫린 입, 따로 단 어두운 턱
+MASKS['seonbi'] = dict(
+    pal={'K': (22, 17, 14), 'a': (46, 36, 30), 'b': (66, 52, 42), 'm': (88, 70, 56), 'l': (118, 100, 84), 'L': (208, 200, 184), 'r': (96, 56, 42), 'R': (130, 82, 62)},
+    outline=(16, 14, 11),
+    rows=[
+        "                                ",
+        "            abbbbbba            ",
+        "          abmmmmmmmmba          ",
+        "        abmmmrmmmmrmmmba        ",
+        "       abmmmrrmmmmrrmmmba       ",
+        "       ablllllmbbmlllllba       ",
+        "      abaKaKaKammaKaKaKaba      ",
+        "      abaaKKKKaKKaKKKKaaba      ",
+        "      abmrKKKKraarKKKKrmba      ",
+        "     KabmKLLKLKrrKLKLLKmbaK     ",
+        "     KabmrKKKKrrrrKKKKrmbaK     ",
+        "      abmmrRRrmrrmrRRrmmbaK     ",
+        "      abrRrmmrRrrRrmmrRrbaK     ",
+        "      abbrrRRrbmmbrRRrrbba      ",
+        "      abmbbabbmrrmbbabbmba      ",
+        "      abmmbarRrRRrRrabmmba      ",
+        "      abmmbrRrmRRmrRrbmmba      ",
+        "       bmbarKKrrrrKKrabmb       ",
+        "       bmbabaaaaaaaababmb       ",
+        "       bmbKrRRRRRRRRrKbmb       ",
+        "        baKaKKKKKKKKaKab        ",
+        "        baKa       aaKab        ",
+        "        baKmlllllllmmKab        ",
+        "        baabmmmmmmmmbaab        ",
+        "        abmmmmmmmmmmmmb         ",
+        "         lmmmmmmmmmmmmb         ",
+        "         lmmmmmmmmmmmmb         ",
+        "          lmmmmmmmmmmb          ",
+        "           lmmmmmmmmb           ",
+        "            lmmmmmmb            ",
+        "             bmmmmb             ",
+    ],
+)
 
-MASKS['gaksi'] = dict(top=0, half=[
-    "      %%%%%%%%%%",
-    "    %%h%%h%%h%%%",
-    "   %%h%%h%%h%%h%",
-    "   %%%%%%%%%%%%%",
-    "   %%%%%%%%%####",
-    "   %%%%%%%######",
-    "   %%%%%%#######",
-    "   %%%%%########",
-    "   %%%%%######RR",
-    "   %%%%%#####RRR",
-    "   %%%%%#####RRR",
-    "   %%%%%#BBBB#RR",
-    "   %%%%%B######3",
-    "   %%%%%#OOOO##3",
-    "   %%%%%#######3",
-    "   %%%%%##RRR##3",
-    "   %%%%%#RRRRR33",
-    "   %%%%%#RRRRR#3",
-    "   %%%%%##RRR#23",
-    "   %%%%%######12",
-    "   %%%%%#######1",
-    "   %%%%%########",
-    "   %%%%%######rr",
-    "   %%%%%%#####RR",
-    "   %%h%%%%######",
-    "    %%h%%%%#####",
-    "    %%%h%%  ####",
-    "     %%%h%   ###",
-    "    %%  %%      ",
-    "    %%  %       ",
-    "     %%%        ",
-])
+# 백정 (IGNCA 152): 위가 넓은 얼굴, 가운데로 모이는 이마의 물결 주름과 미간 위 둥근 혹,
+# 가운데 V로 찡그린 굵은 눈썹과 그 아래 가는 눈, 눈 아래 겹겹의 주름 능선, 넓은 콧방울,
+# 밝은 윗입술과 입꼬리 고리, 어두운 입 틈, 뺨 양옆으로 늘어진 살, 따로 단 잿빛 턱
+MASKS['baekjeong'] = dict(
+    pal={'K': (24, 20, 16), 'a': (48, 38, 30), 'b': (66, 54, 42), 'm': (92, 76, 58), 'l': (128, 108, 84), 'L': (178, 160, 132), 'g': (72, 66, 58), 'G': (108, 100, 90), 'd': (42, 38, 33)},
+    outline=(18, 16, 13),
+    rows=[
+        "                                ",
+        "           bmmmmmb              ",
+        "         bmmlllllmmmb           ",
+        "        bmmlllmmmlllmmb         ",
+        "        bmlaaalllaaalmmb        ",
+        "        blallLaaaLllalmb        ",
+        "       bmalaaalLLlaaalamb       ",
+        "       bmlaKKKaLLaKKKalmb       ",
+        "       bmaKKKKKaaKKKKKamb       ",
+        "       bmKalllaKKalllaKmb       ",
+        "       bmaaKKKaaaaKKKaamb       ",
+        "      ammlalLlaaaalLlalmma      ",
+        "       mlalaaammmmaaalalb       ",
+        "       malLllamllmallLlab       ",
+        "       laaaalmmllmmlaaaab       ",
+        "       llLlamlmLLmlmalLlb       ",
+        "       lmaaalalLLlalaaamb       ",
+        "       lmmalmKallaKmlammb       ",
+        "       lmmalaaaaaaaalammb       ",
+        "       aKmalLLLLLLLLlamKa       ",
+        "        almKKKKKKKKKKmla        ",
+        "        lmdGGGGGGGGGGdma        ",
+        "        lldggGgggggggdlm        ",
+        "         ldgGggggggggdm         ",
+        "          dgGGgggggggd          ",
+        "          dgGggggggggd          ",
+        "          dgGggggggggd          ",
+        "           dGgggggggd           ",
+        "           dgGggggggg           ",
+        "            dggggggd            ",
+        "              dggd              ",
+    ],
+)
 
-MASKS['bune'] = dict(top=1, half=[
-    "         %%%%%%%",
-    "       %%h%%%%%%",
-    "      %%h%%%%%%%",
-    "     %%%%%%%%%%%",
-    "     %%%%%######",
-    "     %%%########",
-    "     %%%######RR",
-    "     %%######RRR",
-    "     %%######RRR",
-    "     %%#######RR",
-    "     %%##BBB####",
-    "     %%#B###B##3",
-    "     %%##OOO###3",
-    "     %%#O###O##3",
-    "     %%########3",
-    "     %%#RRR###33",
-    "     %#RRRRR##33",
-    "      #RRRRR#343",
-    "      ##RRR##122",
-    "      #######111",
-    "       #####r###",
-    "       ######RRR",
-    "        ########",
-    "         #######",
-    "          ######",
-    "            ####",
-])
+# 부네 (IGNCA 145): 정수리 양 모서리가 솟은 검은 머리쓰개와 그 안쪽 은회색 띠, 이마 위가
+# 그을린 분 바른 크림빛 얼굴, 이마 가운데 분홍 곤지, 가는 반달 눈썹, 웃는 실눈, 길고
+# 곧은 콧날, 둥근 연지, 콧방울에서 양쪽으로 흐르는 팔자 능선, 작게 벌린 붉은 입
+MASKS['bune'] = dict(
+    pal={'K': (22, 20, 26), 'g': (118, 122, 138), 'G': (176, 180, 190), 'L': (230, 212, 172), 'l': (202, 176, 130), 'm': (170, 138, 94), 'b': (134, 100, 62), 'a': (98, 68, 42), 'P': (222, 150, 150), 'R': (176, 64, 56)},
+    outline=(20, 18, 22),
+    rows=[
+        "                                ",
+        "            KKKKKKKK            ",
+        "         KKgGGGGGGGGggKK        ",
+        "         KgKKKKKKKKKKKgK        ",
+        "        KgKKmmbbbbmmKKKgK       ",
+        "        KgKamllllllmaKgK        ",
+        "        KgamllllllllmagK        ",
+        "       KgamllLLllLLllmagK       ",
+        "       KgmlLLLLPPLLLLlmgK       ",
+        "      KKglLLLLLPPLLLLLlgKK      ",
+        "      KKglLLLLLLLLLLLLlgKK      ",
+        "      KKgLLbbbLLLLbbbLLgKK      ",
+        "      KKgLbLLLbllbLLLbLgKK      ",
+        "     KKKgLaLLLammaLLLaLgKKK     ",
+        "     KKKgLLaaaLmmLaaaLLgKKK     ",
+        "     KKKgLLLLLlmmlLLLLLgKKK     ",
+        "      KKgLLLLLlmmlLLLLLgKK      ",
+        "      KKgLLLLLmllmLLLLLgKK      ",
+        "      KKgLLPPLmllmLPPLLgKK      ",
+        "      KKgLPPPLmllmLPPPLgKK      ",
+        "      KKgLLPLmbmmbmLPLLgKK      ",
+        "      KKgLLLbbLLLLbbLLLgKK      ",
+        "      KgbbbbLLRKKRLLbbbbgK      ",
+        "        bLLLLLLRRLLLLLLb        ",
+        "        mLLLLLLLLLLLLLLm        ",
+        "         mLLLLLLLLLLLLm         ",
+        "          mLLLLLLLLLLm          ",
+        "           mLLLLLLLLm           ",
+        "           mlLLLLLLlm           ",
+        "            mlLLLLlm            ",
+        "              mllm              ",
+    ],
+)
 
-MASKS['halmi'] = dict(top=1, half=[
-    "              ##",
-    "             ###",
-    "            ####",
-    "           #####",
-    "          ##1###",
-    "         ##11##1",
-    "        ##111###",
-    "       ##1KK1###",
-    "      ##KOOK###3",
-    "      ##KOOK###3",
-    "      #1#1KK1##3",
-    "      #1#1111##3",
-    "      ##1#####33",
-    "      #1######13",
-    "      #1#1####K3",
-    "      ##1#1##1O2",
-    "      #1#1###111",
-    "       #1#1#3333",
-    "       #1#1#3OOO",
-    "        #1#3OOOO",
-    "         #13OOOO",
-    "          #13OOO",
-    "           #1333",
-    "            ##11",
-    "             ###",
-    "              ##",
-])
+# 중 (IGNCA 147): 위가 넓은 붉은 옻칠 얼굴, 정수리 아래 붉게 빛나는 혹, W로 물결치는
+# 붉은 눈썹 능선, 붉은 눈두덩 아래 가늘게 뜬 초승달 눈, 두 덩이로 불룩한 들린 코,
+# 박장대소하듯 크게 뚫린 입과 은회색 입꼬리 살, 따로 단 검고 번들거리는 턱
+MASKS['jung'] = dict(
+    pal={'K': (22, 11, 9), 'a': (44, 22, 16), 'b': (62, 32, 24), 'm': (84, 44, 32), 'r': (128, 56, 38), 'R': (182, 98, 72), 'g': (58, 56, 52), 'G': (104, 102, 96), 's': (140, 140, 132), 'y': (118, 108, 60)},
+    outline=(20, 10, 8),
+    rows=[
+        "                                ",
+        "            bmmmmmmb            ",
+        "         bmmbbbbbbbmmb          ",
+        "        bmbbbbbmmbbbbmb         ",
+        "       bmbaabbmRRmbbaamb        ",
+        "       bmarRRrarrarRRramb       ",
+        "      bmarKKKKraarKKKKramb      ",
+        "      bmrKKaaKKrrKKaaKKrmb      ",
+        "      bmKarRRrKaaKrRRraKmb      ",
+        "      bmaryyKyrKKryKyyramb      ",
+        "      bmaKKKKKarraKKKKKamb      ",
+        "     KbmrarrrabrrbarrrarmbK     ",
+        "     KbmabamrrmbbmrrmabambK     ",
+        "     abmaamrRrmbbmrRrmaamba     ",
+        "      mraamrRRrmmrRRrmaarm      ",
+        "      mrabamrrmbbmrrmabarm      ",
+        "      mraababaaaaabaabaarm      ",
+        "      mssaKKKKKKKKKKKKassm      ",
+        "       sssaKK      KKasss       ",
+        "       msa            asm       ",
+        "       rma            amr       ",
+        "        rmgGGGGGGGGGGgmr        ",
+        "        rmKggggggggggKmr        ",
+        "        rKggGGGGggggggKr        ",
+        "         KggGGGgggggggK         ",
+        "          KgGGgggggggK          ",
+        "          KgGggggggggK          ",
+        "          KggggggggggK          ",
+        "           KggGGGgggK           ",
+        "            KggggggK            ",
+        "              KggK              ",
+    ],
+)
 
-MASKS['choraengi'] = dict(top=2, half=[
-    "           #####",
-    "         ####34#",
-    "        ##34443#",
-    "       ##3443333",
-    "       ###33333#",
-    "       ##111111#",
-    "       ##1KK1###",
-    "       #1KOOK##3",
-    "       #1KOOK##3",
-    "       #1OKK###3",
-    "       #O######3",
-    "        #1##1343",
-    "        #1##1443",
-    "        ##1KOK22",
-    "         #1#1111",
-    "         #######",
-    "          ######",
-    "          ######",
-    "           #####",
-    "            ####",
-    "             ###",
-])
+# 각시 (IGNCA 148): 둥근 덩이가 줄지은 넓은 머리 장식과 붉은 테, 얼굴을 감싸 내려오는
+# 잿빛 머리틀, 크림빛 갸름한 얼굴, 가는 눈썹과 아래로 깐 실눈, 긴 콧날, 옅은 연지,
+# 인중의 가는 금, 꼭 다문 분홍 입술, 왼쪽은 가늘고 오른쪽은 끝이 고리진 머리채
+MASKS['gaksi'] = dict(
+    pal={'K': (52, 26, 18), 'r': (104, 50, 38), 'g': (92, 90, 84), 'G': (130, 128, 120), 'd': (62, 60, 56), 'C': (222, 208, 172), 'c': (194, 178, 142), 'm': (168, 150, 114), 'p': (214, 160, 150), 'l': (196, 122, 112), 's': (120, 116, 108), 'e': (92, 82, 72)},
+    outline=(52, 24, 18),
+    rows=[
+        "                                ",
+        "       rrr  rrr rrrr  r         ",
+        " rrgGgrgGgrgGGgrrgGgrgGgrggr    ",
+        " rgGGgggGGgggGGgggGGgggGGgGgr   ",
+        " rgGggggggggggggggggggggggggr   ",
+        " rgggrrrrrrrrrrrrrrrrrrrrrgr    ",
+        "  rggrgGgdddddddddddddgGgr      ",
+        "    rrgGgddcCCCCCCCCcddgGgr     ",
+        "     rgGgdcCCCCCCCCCCcdgGgr     ",
+        "     rgGgdcCCCCCCCCCCcdgGgr     ",
+        "     rgGgdcCCCCCCCCCCcdgGgr     ",
+        "     rgGgdcCCCCCCCCCCcdgGgr     ",
+        "     rgGgdcCCCCCCCCCCcdgGgr     ",
+        "     rgGgdcCsssCCsssCcdgGgr     ",
+        "    KrgGgdcCCCCccCCCCcdgGgrK    ",
+        "     rgGgdceeeecceeeecdgGgrK    ",
+        "     rgGgdcCCCcCCcCCCcdgGgr     ",
+        "     rgGgdcCCCcCCcCCCcdgGgr     ",
+        "     rgGgdcCpCcCCcCpCcdgGgr     ",
+        "     rgGgdcCpCcCCcCpCcdgGgr     ",
+        "      rggdcCpCcCCcCpCcdgGgr     ",
+        "      rggdcCCcmccmcCCcdgGgr     ",
+        "      rggdCCCCmssmCCCdgGggr     ",
+        "      rgr cCCCCssCCCc rgGgr     ",
+        "       gr cCCllsslCCc rgGgr     ",
+        "       gr cCCClllCCc  rg gr     ",
+        "       gr  cCCCCCCCc rgg gr     ",
+        "       gr   cCCCCCc  rgg gr     ",
+        "       rr     ccc    rggggr     ",
+        "                      rgggr     ",
+        "                      rrrr      ",
+    ],
+)
 
-MASKS['imae'] = dict(top=3, half=[
-    "           #####",
-    "         #######",
-    "        ########",
-    "       ###1111##",
-    "      ##########",
-    "      ###BBB####",
-    "     ##B###B####",
-    "     #####OOO##3",
-    "     ###OOOO###3",
-    "     #OOO######3",
-    "     #1########3",
-    "     #1#######33",
-    "     ##1######33",
-    "     ###1####1KK",
-    "     ####1###KO2",
-    "     #####1##111",
-    "     #1####1#333",
-    "     ##1###33333",
-    "      O1#3333333",
-    "       OOOOOOOOO",
-])
+# 이매 (IGNCA 146): 아주 넓은 주황빛 얼굴과 정수리에서 양옆으로 흘러내리는 검은 머리선,
+# 가운데 V로 이어진 아치 눈썹과 그 안의 겹진 눈두덩·처진 눈, 크게 처진 볼살의 사선 주름,
+# 끝이 잘려 나간 코, 가운데가 갈라진 윗입술, 턱 없이 양옆으로 늘어진 두 볼 자락
+MASKS['imae'] = dict(
+    pal={'K': (26, 18, 10), 'a': (112, 58, 16), 'b': (150, 82, 26), 'm': (186, 106, 38), 'l': (214, 136, 58), 'L': (238, 176, 98)},
+    outline=(40, 20, 6),
+    rows=[
+        "                                ",
+        "            aKKKKKKa            ",
+        "         KKKbmmmmmmbKK          ",
+        "        KKbmlllllllmmbKK        ",
+        "      KKbmllllllllllllmbKK      ",
+        "      KbmllllllllllllllmbK      ",
+        "     KKbmlKKKlLLLLlKKKlmbKK     ",
+        "     KbmKKKKKKlLLlKKKKKKmbK     ",
+        "    KKbKKllllKKllKKllllKKbKK    ",
+        "    KbmKlLLlmKKaaKKmlLLlKmbK    ",
+        "    KbmKaKKKalaKKalaKKKaKmbK    ",
+        "    bmKallllmlallalmllllaKmb    ",
+        "   bmmKmLLlllmallamlllLLmKmmb   ",
+        "   bmKalLLLlmmlLLlmmlLLLlaKmb   ",
+        "   bmKmllllbamlLLlmabllllmKmb   ",
+        "   bKmllllblamlLLlmalbllllmKb   ",
+        "   bmllllbllamlLLlmallbllllmb   ",
+        "  KKmlllblllamlLLlmalllblllmKK  ",
+        "  KKmllblllmamlLLlmamlllbllmKK  ",
+        "  KmllblllmmamlLLlmammlllbllmK  ",
+        "   bmlllllmmbaKLLKabmmlllllmb   ",
+        "    bmlllmaaaaaKKaaaaamlllmb    ",
+        "    bmllmlLLllm  mllLLlmllmb    ",
+        "    bmlllmmaaaa  aaaammlllmb    ",
+        "    bmlLllm          mllLlmb    ",
+        "     mlLllm          mllLlm     ",
+        "     bmlLlm          mlLlmb     ",
+        "      bmlla          allmb      ",
+        "      bmlla          allmb      ",
+        "       bmla          almb       ",
+        "       bbbb          bbbb       ",
+    ],
+)
 
-# Pixels that break the mirror (x, y, glyph), applied after mirroring.
-FIXES = {
-    # 할미: green age spots over the dark red paint
-    'halmi': [(9, 6, 'G'), (19, 9, 'G'), (8, 15, 'G'), (22, 13, 'G'), (12, 5, 'G'), (21, 18, 'G'), (10, 20, 'G')],
-    # 초랭이: a pursed, crooked harelip mouth slanting up to one side, one nostril higher
-    'choraengi': [(12, 19, 'K'), (13, 19, 'K'), (14, 18, 'K'), (15, 18, 'K'), (16, 18, 'K'), (17, 18, 'K'), (18, 17, 'K'), (19, 17, 'K'), (20, 17, 'K'), (14, 17, 'K'), (12, 18, '3'), (13, 18, '3'), (15, 17, '3'), (16, 17, '3'), (18, 14, 'O'), (19, 15, '1'), (18, 15, 'K')],
-    # 백정: a sneer, one corner of the grin pulled higher, and a crooked forehead
-    'baekjeong': [(24, 19, 'O'), (23, 19, 'O'), (21, 6, '#'), (22, 6, '#'), (23, 6, '#'), (24, 6, '#'), (21, 5, '1'), (22, 5, '1'), (23, 5, '1'), (24, 5, '1'), (19, 4, '1'), (20, 4, '1'), (21, 4, '1'), (22, 4, '1'), (19, 5, '3'), (20, 5, '3')],
-    # 이매: lopsided grin (one corner higher) and a nose broken off at a slant
-    'imae': [(25, 20, 'O'), (25, 21, ' '), (24, 21, 'O'), (17, 16, '1'), (16, 16, 'K')],
-}
 
 ORDER = ['yangban', 'halmi', 'choraengi', 'seonbi', 'baekjeong', 'bune', 'jung', 'gaksi', 'imae']
 
@@ -361,105 +418,33 @@ INFO = {
              ['웃어넘기기 +20%p, 대신 맞으면', '웃음이 터져 0.5초 멈칫']),
 }
 
-# What the masks follow: the Hahoe Byeolsingut Talnori Preservation Society's
-# description of each mask (hahoemask.co.kr, 하회탈 개요), with Wikipedia and the
-# Encyclopedia of Korean Culture for 이매 (the society's page repeats 할미 there).
+# What each drawing shows, read from the replica photo (the official notes of the
+# Preservation Society, hahoemask.co.kr, agree on the defining traits).
 NOTES = {
-    'yangban': '부드러운 선의 호탕한 웃음, 크게 휜 눈썹과 초승달 눈, 큰 코. 턱을 끈으로 따로 매달았다',
-    'halmi': '정수리가 위로 뾰족, 아래턱이 앞으로 뾰족. 검붉은 얼굴에 녹색 기미, 동그랗게 깊이 판 눈, 휑하니 뚫린 이 빠진 입',
-    'choraengi': '앞짱구 이마, 올챙이 눈, 끝이 뭉툭한 주먹코, 비뚤어진 언챙이 입. 좌우가 다르다',
-    'seonbi': '도끼눈에 치켜 올라간 눈꼬리, 충혈된 눈, 찡그린 미간과 콧날, 곤두선 눈썹, 넓은 코끝, 역삼각형 얼굴, 따로 단 턱',
-    'baekjeong': '이마의 깊은 주름, 눈 아래 칼질 자국, 미간의 혹, 넓은 콧방울, 각진 턱, 비웃는 입',
-    'bune': '갸름한 얼굴, 반달 눈썹, 오똑한 코, 작은 입, 이마와 볼의 연지·곤지, 귀밑까지 내려온 검은 머리',
-    'jung': '주홍 얼굴, 미간의 큰 혹, 초승달 실눈과 그 아래 주름, 들린 코끝, 박장대소하듯 벌린 입',
-    'gaksi': '분 바른 얼굴에 연지·곤지·붉은 입술, 아래로 깐 실눈, 꾹 다문 입, 턱 아래까지 늘어져 끝이 고리진 머리채',
-    'imae': '턱이 없다. 길고 가늘게 처진 눈웃음, 부드러운 눈썹, 떨어져 나간 코끝, 좌우가 다르다',
+    'yangban': '끝이 내려온 아치 눈썹 속 초승달 눈, 둥근 큰 코와 웃음 주름, 한 줄로 뚫린 입, 따로 단 턱',
+    'halmi': '아래로 뾰족한 달걀꼴, 머리 양옆의 쪽, V로 패인 눈썹, 흰 테 속 동그랗게 뚫린 눈, 크게 뚫린 입',
+    'choraengi': '불룩 나온 앞짱구 이마, 짝짝이 눈, 왼뺨의 X 칼집, 주먹코, 이가 드러난 비뚤어진 입, 뾰족한 턱',
+    'seonbi': '털을 새긴 눈썹, 흰자에 박힌 눈동자, 눈 아래 붉은 살집, 넓은 콧방울, 입꼬리 고리, 따로 단 턱',
+    'baekjeong': '이마의 물결 주름과 혹, 가운데 V로 찡그린 눈썹, 겹겹의 주름 능선, 늘어진 뺨, 따로 단 잿빛 턱',
+    'bune': '검은 머리쓰개와 은회색 띠, 크림빛 얼굴, 분홍 곤지와 연지, 웃는 실눈, 긴 콧날, 팔자 능선, 작은 붉은 입',
+    'jung': '붉은 옻칠 얼굴과 혹, W로 물결치는 눈썹 능선, 두 덩이 코, 크게 뚫린 입과 은회색 입꼬리, 검은 턱',
+    'gaksi': '둥근 덩이가 줄지은 머리 장식, 잿빛 머리틀, 아래로 깐 실눈, 긴 콧날, 다문 입술, 끝이 고리진 머리채',
+    'imae': '턱이 없다. 정수리에서 흘러내리는 검은 머리선, V로 이어진 눈썹, 처진 볼살, 잘려 나간 코끝, 갈라진 윗입술',
 }
-
-MIRROR = {'4': '3', 'h': '%'}
-
-
-def grid(key):
-    spec = MASKS[key]
-    g = [[' '] * SIZE for _ in range(SIZE)]
-    for i, row in enumerate(spec['half']):
-        if len(row) != 16:
-            raise ValueError('%s row %d is %d wide' % (key, i, len(row)))
-        y = spec['top'] + i
-        for x, ch in enumerate(row):
-            g[y][x] = ch
-            g[y][SIZE - 1 - x] = MIRROR.get(ch, ch)
-    for x, y, ch in FIXES.get(key, []):
-        g[y][x] = ch
-    return g
-
-
-def shade(key):
-    """Resolve '#' and '%' into tones and add the outline; returns glyph rows."""
-    g = grid(key)
-    face = [(x, y) for y in range(SIZE) for x in range(SIZE) if g[y][x] not in ' %']
-    x0 = min(p[0] for p in face); x1 = max(p[0] for p in face)
-    y0 = min(p[1] for p in face); y1 = max(p[1] for p in face)
-    cx, cy = (x0 + x1 + 1) / 2, (y0 + y1 + 1) / 2
-    hw, hh = (x1 - x0 + 1) / 2, (y1 - y0 + 1) / 2
-    filled = [[g[y][x] != ' ' for x in range(SIZE)] for y in range(SIZE)]
-    out = [row[:] for row in g]
-
-    def edge(x, y):
-        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-            nx, ny = x + dx, y + dy
-            if not (0 <= nx < SIZE and 0 <= ny < SIZE) or not filled[ny][nx]:
-                return True
-        return False
-
-    for y in range(SIZE):
-        for x in range(SIZE):
-            ch = g[y][x]
-            if ch == ' ':
-                continue
-            if ch in '#%' and edge(x, y):
-                out[y][x] = 'K'
-                continue
-            if ch == '#':
-                u = (x + 0.5 - cx) / hw
-                v = (y + 0.5 - cy) / hh
-                z = math.sqrt(max(0.04, 1 - 0.8 * u * u - 0.5 * v * v))
-                d = (-0.15 * u - 0.30 * v + 0.90 * z)
-                if any(0 <= x + dx < SIZE and g[y][x + dx] == '%' for dx in (-1, 1)) or \
-                        any(0 <= y + dy < SIZE and g[y + dy][x] == '%' for dy in (-1, 1)):
-                    out[y][x] = '1'
-                elif d > 1.12:
-                    out[y][x] = '4'
-                elif d > 0.95:
-                    out[y][x] = '3'
-                elif d > 0.55:
-                    out[y][x] = '2'
-                else:
-                    out[y][x] = '1'
-            elif ch == '%':
-                u = (x + 0.5 - cx) / (hw + 3)
-                v = (y + 0.5 - cy) / (hh + 2)
-                d = -0.6 * u - 0.6 * v
-                out[y][x] = '%3' if d > 0.45 else ('%2' if d > -0.2 else '%1')
-    return out
 
 
 def image(key):
-    pal = dict(PALETTES[key]); pal.update(HAIR); pal.update(CORD)
-    rows = shade(key)
-    if key in CORD_AT:
-        shape, cy = CORD_AT[key]
-        for dx, dy, ch in CORDS[shape]:
-            for x in (dx, SIZE - 1 - dx):
-                if 0 <= cy + dy < SIZE and rows[cy + dy][x] == ' ':
-                    rows[cy + dy][x] = ch
+    spec = MASKS[key]
+    rows = spec['rows']
+    filled = lambda x, y: 0 <= y < len(rows) and 0 <= x < SIZE and rows[y][x] != ' '
     im = Image.new('RGBA', (SIZE, SIZE), (0, 0, 0, 0))
     px = im.load()
     for y in range(SIZE):
         for x in range(SIZE):
-            ch = rows[y][x]
-            if ch != ' ':
-                px[x, y] = pal[ch] + (255,)
+            if filled(x, y):
+                px[x, y] = spec['pal'][rows[y][x]] + (255,)
+            elif any(filled(x + dx, y + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                px[x, y] = spec['outline'] + (255,)
     return im
 
 
@@ -492,7 +477,7 @@ def sheet(out):
     W, H = cw * 3, head + ch * 3 + foot
     s = Image.new('RGBA', (W, H), (24, 22, 26, 255))
     d = ImageDraw.Draw(s)
-    d.text((24, 20), '하회탈 아홉 탈 (32x32 바닥 그림, 초안)', font=font(34, True), fill=(240, 232, 214))
+    d.text((24, 20), '하회탈 아홉 탈 (32x32 바닥 그림, 채색 복원 탈 기준)', font=font(34, True), fill=(240, 232, 214))
     d.text((24, 70), '방마다 정해진 탈이 하나씩 놓이고, 닿으면 그 탈로 바꿔 씁니다. 쓰던 탈은 그 자리에 벗어 둡니다.',
            font=font(19), fill=(190, 182, 170))
     floor = floor_tile(256, 256)
@@ -551,7 +536,7 @@ def strip(out, scale):
 
 
 def scene(out):
-    """Every mask lying on a basement floor at gameplay scale (x2 for the screen)."""
+    """Every mask lying on a basement floor at gameplay scale (x3 for the screen)."""
     floor = floor_tile(52 * 9 + 40, 120)
     for i, k in enumerate(ORDER):
         x = 20 + i * 52 + 10
@@ -567,6 +552,10 @@ def main():
     outdir = sys.argv[2] if len(sys.argv) > 2 else os.path.join(ROOT, '.tmp', 'hahoe')
     os.makedirs(outdir, exist_ok=True)
     if cmd == 'preview':
+        for k in ORDER:
+            for y, row in enumerate(MASKS[k]['rows']):
+                if len(row) != SIZE or any(c != ' ' and c not in MASKS[k]['pal'] for c in row):
+                    raise SystemExit('%s row %d is malformed' % (k, y))
         sheet(os.path.join(outdir, 'hahoe_masks_sheet.png'))
         strip(os.path.join(outdir, 'hahoe_masks_1x.png'), 1)
         strip(os.path.join(outdir, 'hahoe_masks_x8.png'), 8)

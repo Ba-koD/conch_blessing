@@ -11,7 +11,7 @@
 | Tech X | 무기 유지, 차지한 링 크기 그대로의 원형 파동 (Brimstone 붉은 띠, Technology 전기) | `weapons` |
 | Monstro's Lung, Ludovico | 무기 유지 (눈물마다 부채꼴 / 구체가 원형 파동) | `tear_weapons` |
 | Ludovico + Brimstone / Technology / Tech X | 레이저 고리 대신 눈물 공으로 고정, 공의 파동은 원래 무기 모양 | `tear_weapons` |
-| HOMING (Spoon Bender) | 추적 대신 회절: 끝이 있는 벽 조각의 모서리와 적 몸의 가장자리만 돌아 그림자 쪽으로 퍼짐 (비스듬한 평평한 벽은 회절 없음) | `diffraction` |
+| HOMING (Spoon Bender) | 추적 대신 회절: 끝이 있는 벽 조각의 모서리만 돌아 그림자 쪽으로 퍼짐 (비스듬한 평평한 벽은 회절 없음) | `diffraction` |
 | ORBIT (Tiny Planet) | 모든 방향 | `tear_shapes` |
 | TRACTOR_BEAM | 일자로 응집, 거리 감소 없음, 실제 빔처럼 플레이어 이동·조준을 따라감 | `tear_shapes` |
 | CONTINUUM | 반대쪽 벽에서 이어짐 | `tear_shapes` |
@@ -146,6 +146,9 @@ STICKY·BOOGER·SPORE는 처음 측정에서 파동 피해가 0이었습니다. 
 | Ptolemaeus (Astro) | 위성 11개가 발신 눈물 (발신 11회) |
 | 레인메이커의 장미 | 빗방울 3개가 발신 눈물이 됨. 이번 측정에서는 범위 안에 대상이 없어 발신 0회 |
 | 살아있는 눈 (Live Eye) | 파동 타격을 명중으로 셈 (피해 54.2 → 61.6) |
+| Dead Eye | 파동 하나를 명중 한 번으로 셈 (눈물마다 +2/8, 초기화 없음) |
+| Aquarius EX (Astro) | 적이 뿜는 눈물이 모두 파동이 되고, 뿜은 적도 전량으로 맞음 (대상 셋 161 → 666) |
+| Heart Bloom, Godtech (Astro) | 꽃잎과 고리가 더 강해짐 |
 | 진 | 번개 그대로 |
 | Incubus / Lilith | 인큐버스의 눈물도 파동 (파동 22개) |
 | T.Eve | 핏덩이의 눈물도 파동 (파동 18개) |
@@ -169,6 +172,9 @@ STICKY·BOOGER·SPORE는 처음 측정에서 파동 피해가 0이었습니다. 
 | Immaculate Heart | 추가 궤도 눈물이 파동으로 바뀌어 궤도가 사라짐 | - |
 | Brother Bobby 등 패밀리어, T.Apollyon 메뚜기, Bethany 위습 | 패밀리어의 눈물은 일반 눈물 그대로 | - |
 | Saturnus | 미측정. 궤도 눈물은 방에 들어갈 때 생기는데 같은 방에서 측정함 | - |
+| Abortion (Astro) | 태아가 생기지 않음 | - |
+| Love Letter (Astro) | 대상이 매혹되어 판정 불가 | - |
+| Holy Light, Euthanasia, Head of the Keeper, Tough Love | 확률형: 행운 0에서 6타 동안 한 번도 안 나와 판정 불가 | - |
 
 ### ❌ 고장
 
@@ -182,6 +188,6 @@ STICKY·BOOGER·SPORE는 처음 측정에서 파동 피해가 0이었습니다. 
 
 ## 4. 공통으로 걸리는 점
 
-- 파동은 벽에서 멈추지 않고 사거리 끝까지 퍼집니다. 사거리가 크면(지뢰) 방 밖에서도 오래 계산됩니다.
+- 벽에 닿은 광선만 멈추고 나머지 광선은 사거리 끝까지 퍼집니다. 위 지뢰 행은 이 규칙 전의 측정입니다.
 - 패밀리어의 눈물은 대상에서 빠져 있습니다. 소유자를 따라가다 패밀리어에서 멈추기 때문입니다. 단, Incubus와 T.Eve 핏덩이의 눈물은 엔진이 플레이어의 발사로 기록해서 파동이 됩니다.
 - 발신 눈물의 수치(사거리 절반, 두 연사 간격마다, 눈물 피해 그대로)는 초안입니다.

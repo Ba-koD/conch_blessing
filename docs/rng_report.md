@@ -17,7 +17,7 @@ Truncation to 2 decimals makes this a discrete uniform, so the mean is
 |---|---|---|---|---|---|---|
 | Oral Steroids | 0.8 - 1.5 | on pickup | 4 | **1.1450** | 1.1450 | `scripts/items/collectibles/oral_steroids.lua:11` |
 | Power Training | 1.0 - 1.3 | on use | 5 | **1.1450** | 1.1449 | `scripts/items/collectibles/power_training.lua:31` |
-| Injectable Steroids | 0.5 - 2.0 | on use | 5 | **1.2450** | 1.2432 | `scripts/items/collectibles/injectable_steroids.lua:8` |
+| Injectable Steroids | 0.5 - 2.0 | on use | 5 | **1.2450** | 1.2432 | `scripts/items/collectibles/injectable_steroids.lua:9` |
 
 ### Per-stat coverage
 
@@ -94,7 +94,7 @@ Unfloored worst case at x10 would be `1 + 10*(1.0 - 1)` = 1; the floor holds it 
 
 ### Injectable Steroids (roll 0.5 - 2.0, E per roll 1.245)
 
-Applied total is floored at `0.5 * 0.5` = **0.25** (`scripts/items/collectibles/injectable_steroids.lua:12`).
+Applied total is floored at `0.5 * 0.5` = **0.25** (`scripts/items/collectibles/injectable_steroids.lua:13`).
 
 | Stacks | Exact E | Measured | Median | P(total < 1) | P(at floor) |
 |---|---|---|---|---|---|
@@ -108,9 +108,9 @@ Unfloored worst case at x10 would be `1 + 10*(0.5 - 1)` = -4; the floor holds it
 
 ## 3. Injectable Steroids - instant death
 
-`rollInstantDeath(pct, rng)` compares `RandomFloat() * 100 < pct` (`scripts/items/collectibles/injectable_steroids.lua:85`), where
-`pct = 1 + 3 * usesThisFloor` (`scripts/items/collectibles/injectable_steroids.lua:14`), reset per floor and
-reduced 0.25 per room clear, floored at the base (`scripts/items/collectibles/injectable_steroids.lua:451`).
+`rollInstantDeath(pct, rng)` compares `RandomFloat() * 100 < pct` (`scripts/items/collectibles/injectable_steroids.lua:86`), where
+`pct = 1 + 3 * usesThisFloor` (`scripts/items/collectibles/injectable_steroids.lua:15`), reset per floor and
+reduced 0.25 per room clear, floored at the base (`scripts/items/collectibles/injectable_steroids.lua:452`).
 
 The supplied use RNG draws continuously over [0,100), so each 0.25% room-clear reduction
 changes the actual chance. Unsupported RNG objects fall back to `math.random()`. Floor risk is saved globally across holders.
@@ -151,7 +151,7 @@ Faster fire rate *lowers* the chance, down to the 5% floor.
 
 ## 5. Flat luck-scaled chances
 
-- SOFLAM target: `clamp(10 + 5*Luck, 0, 100)%` (`scripts/items/collectibles/soflam.lua:19`)
+- SOFLAM target: `clamp(10 + 5*Luck, 0, 100)%` (`scripts/items/collectibles/soflam.lua:20`)
 - Ice Breath freeze: `clamp(Luck, 0, 100)%` (`scripts/items/collectibles/ice_breath.lua:73`)
 - Fire Breath burn: `clamp(Luck*5, 0, 100)%` (`scripts/items/collectibles/fire_breath.lua:73`)
 
@@ -269,37 +269,37 @@ least one blessing is `1 - (1 - p)^n`:
 ## 9. Kronos projectile block and blue fly / spider spawns
 
 Absorbed barrier familiars add a flat percentage per absorbed copy to one chance
-of ignoring an enemy projectile hit, capped at 100% (`scripts/items/collectibles/kronos.lua:2984`). The roll is
+of ignoring an enemy projectile hit, capped at 100% (`scripts/items/collectibles/kronos.lua:2985`). The roll is
 `RandomFloat() < chance` on the Kronos collectible RNG, uniform on `[0, 1)`, so the
 effective odds equal the configured sum.
 
 | Familiar | Per copy | Source |
 |---|---|---|
-| HALO_OF_FLIES | 1% | `scripts/items/collectibles/kronos.lua:2792` |
-| DISTANT_ADMIRATION | 1% | `scripts/items/collectibles/kronos.lua:2793` |
-| CUBE_OF_MEAT | 1% | `scripts/items/collectibles/kronos.lua:2794` |
-| FOREVER_ALONE | 1% | `scripts/items/collectibles/kronos.lua:2795` |
-| SACRIFICIAL_DAGGER | 2% | `scripts/items/collectibles/kronos.lua:2796` |
-| GUPPYS_HAIRBALL | 1% | `scripts/items/collectibles/kronos.lua:2797` |
-| GUILLOTINE | 1% | `scripts/items/collectibles/kronos.lua:2798` |
-| BALL_OF_BANDAGES | 1% | `scripts/items/collectibles/kronos.lua:2799` |
-| SMART_FLY | 1% | `scripts/items/collectibles/kronos.lua:2800` |
-| BEST_BUD | 1% | `scripts/items/collectibles/kronos.lua:2801` |
-| BIG_FAN | 2% | `scripts/items/collectibles/kronos.lua:2802` |
-| PUNCHING_BAG | 2% | `scripts/items/collectibles/kronos.lua:2803` |
-| SWORN_PROTECTOR | 5% | `scripts/items/collectibles/kronos.lua:2804` |
-| FRIEND_ZONE | 1% | `scripts/items/collectibles/kronos.lua:2805` |
-| LOST_FLY | 1% | `scripts/items/collectibles/kronos.lua:2806` |
-| HUSHY | 1% | `scripts/items/collectibles/kronos.lua:2807` |
-| BIG_CHUBBY | 1% | `scripts/items/collectibles/kronos.lua:2808` |
-| MOMS_RAZOR | 1% | `scripts/items/collectibles/kronos.lua:2809` |
-| ANGRY_FLY | 1% | `scripts/items/collectibles/kronos.lua:2810` |
-| LEPROSY | 1% | `scripts/items/collectibles/kronos.lua:2811` |
-| SLIPPED_RIB | 1% | `scripts/items/collectibles/kronos.lua:2812` |
-| POINTY_RIB | 1% | `scripts/items/collectibles/kronos.lua:2813` |
-| PSY_FLY | 5% | `scripts/items/collectibles/kronos.lua:2814` |
-| TINYTOMA | 1% | `scripts/items/collectibles/kronos.lua:2815` |
-| OBSESSED_FAN | 1% | `scripts/items/collectibles/kronos.lua:2816` |
+| HALO_OF_FLIES | 1% | `scripts/items/collectibles/kronos.lua:2793` |
+| DISTANT_ADMIRATION | 1% | `scripts/items/collectibles/kronos.lua:2794` |
+| CUBE_OF_MEAT | 1% | `scripts/items/collectibles/kronos.lua:2795` |
+| FOREVER_ALONE | 1% | `scripts/items/collectibles/kronos.lua:2796` |
+| SACRIFICIAL_DAGGER | 2% | `scripts/items/collectibles/kronos.lua:2797` |
+| GUPPYS_HAIRBALL | 1% | `scripts/items/collectibles/kronos.lua:2798` |
+| GUILLOTINE | 1% | `scripts/items/collectibles/kronos.lua:2799` |
+| BALL_OF_BANDAGES | 1% | `scripts/items/collectibles/kronos.lua:2800` |
+| SMART_FLY | 1% | `scripts/items/collectibles/kronos.lua:2801` |
+| BEST_BUD | 1% | `scripts/items/collectibles/kronos.lua:2802` |
+| BIG_FAN | 2% | `scripts/items/collectibles/kronos.lua:2803` |
+| PUNCHING_BAG | 2% | `scripts/items/collectibles/kronos.lua:2804` |
+| SWORN_PROTECTOR | 5% | `scripts/items/collectibles/kronos.lua:2805` |
+| FRIEND_ZONE | 1% | `scripts/items/collectibles/kronos.lua:2806` |
+| LOST_FLY | 1% | `scripts/items/collectibles/kronos.lua:2807` |
+| HUSHY | 1% | `scripts/items/collectibles/kronos.lua:2808` |
+| BIG_CHUBBY | 1% | `scripts/items/collectibles/kronos.lua:2809` |
+| MOMS_RAZOR | 1% | `scripts/items/collectibles/kronos.lua:2810` |
+| ANGRY_FLY | 1% | `scripts/items/collectibles/kronos.lua:2811` |
+| LEPROSY | 1% | `scripts/items/collectibles/kronos.lua:2812` |
+| SLIPPED_RIB | 1% | `scripts/items/collectibles/kronos.lua:2813` |
+| POINTY_RIB | 1% | `scripts/items/collectibles/kronos.lua:2814` |
+| PSY_FLY | 5% | `scripts/items/collectibles/kronos.lua:2815` |
+| TINYTOMA | 1% | `scripts/items/collectibles/kronos.lua:2816` |
+| OBSESSED_FAN | 1% | `scripts/items/collectibles/kronos.lua:2817` |
 
 One copy of every listed familiar adds up to **36%**.
 
@@ -310,7 +310,7 @@ One copy of every listed familiar adds up to **36%**.
 | every listed familiar once | **36.0%** | 35.946% |
 
 Blue fly (Rotten Baby, 7 Seals) and blue spider (Juicy Sack, Sissy Longlegs) spawns
-add 50% per absorbed copy (`scripts/items/collectibles/kronos.lua:2823`), capped at 100%. Each
+add 50% per absorbed copy (`scripts/items/collectibles/kronos.lua:2824`), capped at 100%. Each
 physical attack claims one roll before the RNG, so a piercing tear or a beam rolls
 once across all of its targets, and a familiar body (the spawned flies and spiders
 themselves) cannot claim one.
@@ -323,55 +323,55 @@ themselves) cannot claim one.
 
 ## 10. Kronos chance effects, room-clear drops, GB Bug and floor picks
 
-Each chance effect adds its percentage per absorbed copy, capped at 100% (`scripts/items/collectibles/kronos.lua:2934`), rolled as
+Each chance effect adds its percentage per absorbed copy, capped at 100% (`scripts/items/collectibles/kronos.lua:2935`), rolled as
 `RandomFloat() < chance` on the familiar's own collectible RNG. Attack procs claim one
 roll per physical attack before the RNG; room-clear drops roll once per cleared room;
 Dry Baby rolls once per hit taken.
 
 | Familiar | Per copy | 1 copy | Measured | 2 copies | 3 copies | Source |
 |---|---|---|---|---|---|---|
-| DADDY_LONGLEGS | 10% | **10%** | 9.951% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2848` |
-| MOMS_RAZOR | 10% | **10%** | 10.031% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2849` |
-| CUBE_BABY | 10% | **10%** | 10.028% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2850` |
-| LIL_SPEWER | 25% | **25%** | 25.083% | 50% | 75% | `scripts/items/collectibles/kronos.lua:2851` |
-| DRY_BABY | 25% | **25%** | 24.854% | 50% | 75% | `scripts/items/collectibles/kronos.lua:2852` |
-| BUM_FRIEND | 10% | **10%** | 10.082% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2853` |
-| LIL_CHEST | 10% | **10%** | 10.008% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2854` |
+| DADDY_LONGLEGS | 10% | **10%** | 9.951% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2849` |
+| MOMS_RAZOR | 10% | **10%** | 10.031% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2850` |
+| CUBE_BABY | 10% | **10%** | 10.028% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2851` |
+| LIL_SPEWER | 25% | **25%** | 25.083% | 50% | 75% | `scripts/items/collectibles/kronos.lua:2852` |
+| DRY_BABY | 25% | **25%** | 24.854% | 50% | 75% | `scripts/items/collectibles/kronos.lua:2853` |
+| BUM_FRIEND | 10% | **10%** | 10.082% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2854` |
+| LIL_CHEST | 10% | **10%** | 10.008% | 20% | 30% | `scripts/items/collectibles/kronos.lua:2855` |
 
 Counter drops are not random: each cleared room advances a saved counter, and every
 absorbed copy adds one drop when it reaches the interval.
 
 | Familiar | Rooms per drop | Drops per room per copy | Source |
 |---|---|---|---|
-| RELIC | 6 | 0.167 | `scripts/items/collectibles/kronos.lua:2858` |
-| MYSTERY_SACK | 6 | 0.167 | `scripts/items/collectibles/kronos.lua:2859` |
-| RUNE_BAG | 7 | 0.143 | `scripts/items/collectibles/kronos.lua:2860` |
+| RELIC | 6 | 0.167 | `scripts/items/collectibles/kronos.lua:2859` |
+| MYSTERY_SACK | 6 | 0.167 | `scripts/items/collectibles/kronos.lua:2860` |
+| RUNE_BAG | 7 | 0.143 | `scripts/items/collectibles/kronos.lua:2861` |
 
-Paschal Candle adds 0.03 tears per copy for every room clear, uncapped (`scripts/items/collectibles/kronos.lua:19`); it is stored as whole hundredths, so it never drifts.
+Paschal Candle adds 0.03 tears per copy for every room clear, uncapped (`scripts/items/collectibles/kronos.lua:20`); it is stored as whole hundredths, so it never drifts.
 
 GB Bug hands back `floor(N / 2)` of the `N` other absorbed copies, chosen without
-replacement by a partial Fisher-Yates shuffle (`scripts/items/collectibles/kronos.lua:2956`),
+replacement by a partial Fisher-Yates shuffle (`scripts/items/collectibles/kronos.lua:2957`),
 so each copy returns with probability `floor(N/2) / N`. With N = 6 every copy
 should return 50% of the time; over 50000 trials the per-copy rate
 ranges 49.836% to 50.204% (spread 0.368%).
 
 Buddy in a Box / Lil Delirium draw one familiar per copy and floor, with replacement,
 uniformly from 55 candidates: the 30 effect familiars in
-`FLOOR_PICK_EFFECTS` (`scripts/items/collectibles/kronos.lua:2896`) plus the 25 projectile-block familiars,
+`FLOOR_PICK_EFFECTS` (`scripts/items/collectibles/kronos.lua:2897`) plus the 25 projectile-block familiars,
 each at **1.818%** per pick.
 
 Temporary familiars reuse the same draws. A Pretty Fly pill fly absorbed under
-REPENTOGON adds **5%** to the projectile block above (`scripts/items/collectibles/kronos.lua:2819`). When The Twins
+REPENTOGON adds **5%** to the projectile block above (`scripts/items/collectibles/kronos.lua:2820`). When The Twins
 duplicates, it picks one absorbed effect familiar uniformly with its trinket RNG. Sacrificial
-Altar takes up to 2 copies (`scripts/items/collectibles/kronos.lua:3701`), owned familiars first and the rest from the
+Altar takes up to 2 copies (`scripts/items/collectibles/kronos.lua:3702`), owned familiars first and the rest from the
 absorbed pool through the same partial Fisher-Yates draw as GB Bug.
 
 ## 11. Live Eye miss forgiveness
 
 A tear that misses lowers the damage multiplier unless a roll forgives it: base 0%
-(`scripts/items/collectibles/live_eye.lua:21`; the user removed the 50% base on 2026-12-02) plus 5% per point of luck
-(`scripts/items/collectibles/live_eye.lua:22`), clamped to `[0, 1]`
-(`scripts/items/collectibles/live_eye.lua:96`). The roll is `RandomFloat() < chance` on
+(`scripts/items/collectibles/live_eye.lua:22`; the user removed the 50% base on 2026-12-02) plus 5% per point of luck
+(`scripts/items/collectibles/live_eye.lua:23`), clamped to `[0, 1]`
+(`scripts/items/collectibles/live_eye.lua:97`). The roll is `RandomFloat() < chance` on
 the Live Eye collectible RNG of the tear's owner, so the effective odds equal the formula.
 
 | Luck | Exact P (no loss) | Measured |
@@ -391,10 +391,10 @@ the Live Eye collectible RNG of the tear's owner, so the effective odds equal th
 ## 12. Dragon bolts and twisters
 
 Bolts are not random in number: while enemies are present they strike tears / 5 x copies held
-times a second (`scripts/items/collectibles/dragon.lua:35`), from the tears stat `30 / (MaxFireDelay + 1)`, without counting shots.
-With 2 or more copies (`scripts/items/collectibles/dragon.lua:45`) each strike rolls `RandomFloat() < 0.05`
-(`scripts/items/collectibles/dragon.lua:44`) on the holder's Dragon collectible RNG and rises as a twister instead, unless
-5 twisters already stand (`scripts/items/collectibles/dragon.lua:46`). The roll is a single draw, so the odds equal the constant.
+times a second (`scripts/items/collectibles/dragon.lua:36`), from the tears stat `30 / (MaxFireDelay + 1)`, without counting shots.
+With 2 or more copies (`scripts/items/collectibles/dragon.lua:46`) each strike rolls `RandomFloat() < 0.05`
+(`scripts/items/collectibles/dragon.lua:45`) on the holder's Dragon collectible RNG and rises as a twister instead, unless
+5 twisters already stand (`scripts/items/collectibles/dragon.lua:47`). The roll is a single draw, so the odds equal the constant.
 
 | Copies | Twisters standing | Exact P (twister) | Measured |
 |---|---|---|---|
@@ -413,7 +413,7 @@ With 2 or more copies (`scripts/items/collectibles/dragon.lua:45`) each strike r
 
 Each strike is aimed at a random enemy and catches it when its fourth roll (after the enemy,
 angle and distance) is `RandomFloat() < clamp(0.5 + 0.05 * Luck, 0.1, 1)` on the holder's
-Dragon RNG (`scripts/items/collectibles/dragon.lua:39`, `scripts/items/collectibles/dragon.lua:40`, `scripts/items/collectibles/dragon.lua:41`); a miss lands just past the bolt's reach.
+Dragon RNG (`scripts/items/collectibles/dragon.lua:40`, `scripts/items/collectibles/dragon.lua:41`, `scripts/items/collectibles/dragon.lua:42`); a miss lands just past the bolt's reach.
 
 | Luck | Exact P (catches its enemy) | Measured |
 |---|---|---|
@@ -434,11 +434,11 @@ Always on target from Luck 10; at most 10% below Luck -8.
 
 While any living player holds it, every collectible an item pool draws is checked in
 `MC_POST_GET_COLLECTIBLE`. Quest items and this mod's own items stay. A quality 0-1 result is drawn
-again from the same pool, up to 20 times (`scripts/items/collectibles/conch_pearl.lua:20`), so it never appears. If the
+again from the same pool, up to 20 times (`scripts/items/collectibles/conch_pearl.lua:21`), so it never appears. If the
 pool runs out on the way (the last redraw is Breakfast, the engine's empty-pool item), Breakfast
 appears, as with Sacred Orb; if every redraw is still some other quality 0-1 item, one of this mod's
 items appears instead. A quality 2 result rolls
-`RandomFloat() < min(1, 0.1 x copies)` (`scripts/items/collectibles/conch_pearl.lua:19`) on an RNG seeded from the draw's own seed,
+`RandomFloat() < min(1, 0.1 x copies)` (`scripts/items/collectibles/conch_pearl.lua:20`) on an RNG seeded from the draw's own seed,
 where copies counts every living player's copies together, and becomes one of this mod's items,
 picked uniformly from the candidates listed for that pool (any candidate when the pool lists none).
 The roll is a single draw, so the odds equal that expression.
@@ -464,10 +464,10 @@ The roll is a single draw, so the odds equal that expression.
 
 When an enemy dies from damage (HP at or below 0 in `MC_POST_ENTITY_KILL`) and the last hit it took
 belongs to a living holder, that holder rolls `RandomFloat() < min(1, chancePerCopy x copies)`
-with chancePerCopy = 0.333333 (`scripts/items/collectibles/tiger.lua:48`) on their Tiger collectible RNG, copies being their own.
+with chancePerCopy = 0.333333 (`scripts/items/collectibles/tiger.lua:49`) on their Tiger collectible RNG, copies being their own.
 A kill by a 창귀's explosion is the holder's kill too, so it rolls again. A raised 창귀 hits each
-enemy its explosion reaches once for 3x the holder's damage (`scripts/items/collectibles/tiger.lua:49`) and fears it for
-90 updates (`scripts/items/collectibles/tiger.lua:50`), three seconds. The roll is a single draw, so the odds equal that expression.
+enemy its explosion reaches once for 3x the holder's damage (`scripts/items/collectibles/tiger.lua:50`) and fears it for
+90 updates (`scripts/items/collectibles/tiger.lua:51`), three seconds. The roll is a single draw, so the odds equal that expression.
 
 | Copies held | Exact P (a kill raises a 창귀) | Measured |
 |---|---|---|
@@ -480,9 +480,9 @@ enemy its explosion reaches once for 3x the holder's damage (`scripts/items/coll
 
 While a living player holds it (and nobody holds Conch Pearl), `MC_PRE_GET_COLLECTIBLE` answers every
 item pool draw itself. It peeks the same pool with `decrease = false`, so nothing is taken out, up to
-20 x n times (`scripts/items/collectibles/underdog.lua:40`), n being the copies the living players hold together. A peek of
+20 x n times (`scripts/items/collectibles/underdog.lua:41`), n being the copies the living players hold together. A peek of
 quality q is kept when `RandomFloat() < (w_q / w_0)^n`, with w = 5, 4, 3, 2, 1 for quality
-0-4 (`scripts/items/collectibles/underdog.lua:39`); quality above 4 counts as 4 and below 0 as 0. When no peek is kept the last one is
+0-4 (`scripts/items/collectibles/underdog.lua:40`); quality above 4 counts as 4 and below 0 as 0. When no peek is kept the last one is
 the answer. Breakfast is an item where the pool lists it and the engine's empty-pool answer elsewhere,
 which is left to the engine. Only the kept item is taken out when the draw takes one. With c_q the
 weight share of quality q in the pool, k_q = (w_q / w_0)^n and a = sum c_q k_q, the answer is quality q
@@ -508,9 +508,9 @@ The shares c below are the vanilla pools' (extracted itempools.xml, collectibles
 ## 16. Landmine
 
 Every mine is laid with a seed of its own (the next value of its tear's RNG, else a fresh one).
-Its first `RandomFloat()` makes it a dud (a real bomb) when below dudChance = 0.1 (`scripts/items/collectibles/landmine.lua:135`); its second
+Its first `RandomFloat()` makes it a dud (a real bomb) when below dudChance = 0.1 (`scripts/items/collectibles/landmine.lua:136`); its second
 picks one of the ten bomb synergies besides Bobby-Bomb's, each owning synergyChance = 0.1
-(`scripts/items/collectibles/landmine.lua:134`) of it in order (Bomber Boy, Hot, Bob's Curse, Sad, Scatter, Brimstone, Ghost, Sticky,
+(`scripts/items/collectibles/landmine.lua:135`) of it in order (Bomber Boy, Hot, Bob's Curse, Sad, Scatter, Brimstone, Ghost, Sticky,
 Butt, Nancy). The mine carries that one flag when the holder's bombs have it (Nancy Bombs' tenth gives
 one of the other nine at random), so a held synergy rides on one mine in ten. Bobby-Bomb's legs need no
 roll and stay on every mine. Each roll is a single draw, and the two are independent draws of one seed.
@@ -525,9 +525,9 @@ nine at random from the mine's seed, and the synergy lines' %LANDMINE_SYNERGY% r
 ## 17. Giveaway
 
 A pickup for sale is judged once, the first time it is on sale while a living player holds Giveaway: it is
-given away (free until the room is left) when its own roll is below freeChance = 0.25 (`scripts/items/collectibles/giveaway.lua:46`)
+given away (free until the room is left) when its own roll is below freeChance = 0.25 (`scripts/items/collectibles/giveaway.lua:47`)
 times the copies every living player holds together, at most 1. The roll is the pickup's seed mixed with
-salt = 0x6a09e667 (`scripts/items/collectibles/giveaway.lua:47`) through the same 32-bit finaliser as Conch Pearl's seed mix, then
+salt = 0x6a09e667 (`scripts/items/collectibles/giveaway.lua:48`) through the same 32-bit finaliser as Conch Pearl's seed mix, then
 divided by 2^32, so the same item always rolls the same. A pickup laid with a seed the room already judged
 (the shop's Restock machine lays each slot with the same seed every time) also mixes in how many came before
 on that seed (times 0x9e3779b9), so it rolls anew; the first judgment of a seed is the plain roll modelled
@@ -545,23 +545,23 @@ below over random 32-bit seeds (as the engine hands out) and over small sequenti
 ## 18. Patch Notes
 
 Every new floor each holder gets a patch from a roll of the floor's stage seed mixed with the holder's InitSeed
-(salt = 0x7f4a7c15, `scripts/items/collectibles/patch_notes.lua:52`, the same 32-bit finaliser as Giveaway, with the
+(salt = 0x7f4a7c15, `scripts/items/collectibles/patch_notes.lua:53`, the same 32-bit finaliser as Giveaway, with the
 draw number times 0x9e3779b9 mixed in): draw 0 picks the kind, a special patch by its chance and an ordinary
-patch otherwise. An ordinary patch rolls picks = 2 (`scripts/items/collectibles/patch_notes.lua:38`) different stats of six, luck included,
-each up (x1.2, `scripts/items/collectibles/patch_notes.lua:36`) or down (x0.8, `scripts/items/collectibles/patch_notes.lua:37`) on a draw of its own below or above one half, so a
+patch otherwise. An ordinary patch rolls picks = 2 (`scripts/items/collectibles/patch_notes.lua:39`) different stats of six, luck included,
+each up (x1.2, `scripts/items/collectibles/patch_notes.lua:37`) or down (x0.8, `scripts/items/collectibles/patch_notes.lua:38`) on a draw of its own below or above one half, so a
 patch averages x1. A special with nothing to act on becomes an ordinary patch, which the table
 does not count.
 
 | Kind | Exact P | Measured | Source |
 |---|---|---|---|
-| hotfix | **4.0%** | 3.997% | `scripts/items/collectibles/patch_notes.lua:43` |
-| big_update | **4.0%** | 3.929% | `scripts/items/collectibles/patch_notes.lua:44` |
-| rollback | **3.0%** | 2.967% | `scripts/items/collectibles/patch_notes.lua:45` |
-| maintenance | **3.0%** | 3.057% | `scripts/items/collectibles/patch_notes.lua:46` |
-| intended | **2.0%** | 2.038% | `scripts/items/collectibles/patch_notes.lua:47` |
-| balance | **2.0%** | 2.038% | `scripts/items/collectibles/patch_notes.lua:48` |
-| bug_fix | **1.5%** | 1.514% | `scripts/items/collectibles/patch_notes.lua:49` |
-| season_reset | **0.5%** | 0.500% | `scripts/items/collectibles/patch_notes.lua:50` |
+| hotfix | **4.0%** | 3.997% | `scripts/items/collectibles/patch_notes.lua:44` |
+| big_update | **4.0%** | 3.929% | `scripts/items/collectibles/patch_notes.lua:45` |
+| rollback | **3.0%** | 2.967% | `scripts/items/collectibles/patch_notes.lua:46` |
+| maintenance | **3.0%** | 3.057% | `scripts/items/collectibles/patch_notes.lua:47` |
+| intended | **2.0%** | 2.038% | `scripts/items/collectibles/patch_notes.lua:48` |
+| balance | **2.0%** | 2.038% | `scripts/items/collectibles/patch_notes.lua:49` |
+| bug_fix | **1.5%** | 1.514% | `scripts/items/collectibles/patch_notes.lua:50` |
+| season_reset | **0.5%** | 0.500% | `scripts/items/collectibles/patch_notes.lua:51` |
 | ordinary patch | **80.0%** | 79.962% | the rest |
 
 A stat rolled up: **50%**, measured 49.892%. Each stat is picked by an ordinary patch with **33.3%**,
@@ -570,8 +570,8 @@ measured 33.45%, 33.29%, 33.36%, 33.44%, 33.26%, 33.20%.
 ## 19. Plunder
 
 A heart deal taken by force brings Satan instead of the Fallen when the deal's own seed rolls under
-satanChance = 0.5 (`scripts/items/collectibles/plunder.lua:118`), the roll being the same 32-bit finaliser as Giveaway's, salted with
-satanSalt = 0x2545f491 (`scripts/items/collectibles/plunder.lua:119`), so a deal's guard never changes and its
+satanChance = 0.5 (`scripts/items/collectibles/plunder.lua:119`), the roll being the same 32-bit finaliser as Giveaway's, salted with
+satanSalt = 0x2545f491 (`scripts/items/collectibles/plunder.lua:120`), so a deal's guard never changes and its
 description can name it.
 
 | Guard | Exact P | Measured, random seeds | Measured, seeds 1.. |
@@ -580,7 +580,7 @@ description can name it.
 | the Fallen | **50%** | 49.902% | 50.097% |
 
 Any deal that would start a fight (Greed's or a heart deal's) is instead taken for free when its seed rolls under
-freeChance = 0.1 (`scripts/items/collectibles/plunder.lua:113`) with freeSalt = 0x5bd1e995 (`scripts/items/collectibles/plunder.lua:114`), an
+freeChance = 0.1 (`scripts/items/collectibles/plunder.lua:114`) with freeSalt = 0x5bd1e995 (`scripts/items/collectibles/plunder.lua:115`), an
 independent roll; nothing shows it beforehand (user request 2026-12-03), so the deal's description still names
 its enemy.
 
@@ -591,10 +591,30 @@ its enemy.
 
 ## 20. Job's Blessing
 
-Every 4 updates (swordInterval, `scripts/items/collectibles/jobs_blessing.lua:104`) a holder who has been hit rolls once against swordChance =
-0.0001 (`scripts/items/collectibles/jobs_blessing.lua:103`); when it falls the R Key is used. This is Damocles' own chance: more hits change nothing.
+Every 4 updates (swordInterval, `scripts/items/collectibles/jobs_blessing.lua:113`) a holder who has been hit rolls once against swordChance =
+0.0001 (`scripts/items/collectibles/jobs_blessing.lua:112`); when it falls the R Key is used. This is Damocles' own chance: more hits change nothing.
 
 | Each roll | Measured | Falls within a minute | Half have fallen after |
 |---|---|---|---|
 | 0.01% | 0.010% | **4.4%** | 15.4 min |
+
+## 21. Mjolnir swing lightning
+
+Each enemy a swing hits rolls on its own: lightning when `RandomFloat()` on the holder's Mjolnir collectible
+RNG is below boltChance = 0.2 (`scripts/items/collectibles/mjolnir.lua:48`) plus boltChancePerLuck = 0.04 (`scripts/items/collectibles/mjolnir.lua:49`) per
+point of luck. There is no clamp (no caps): from luck 20 every hit strikes, at luck -5 or lower none does.
+
+| Luck | Exact P (lightning) | Measured |
+|---|---|---|
+| -10 | **0%** | 0.000% |
+| -5 | **0%** | 0.000% |
+| -2 | **12%** | 12.098% |
+| 0 | **20%** | 19.922% |
+| 1 | **24%** | 23.997% |
+| 3 | **32%** | 31.918% |
+| 5 | **40%** | 40.001% |
+| 10 | **60%** | 59.899% |
+| 15 | **80%** | 79.957% |
+| 20 | **100%** | 100.000% |
+| 25 | **100%** | 100.000% |
 

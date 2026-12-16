@@ -51,6 +51,7 @@ SRC = {
     "patchnotes": "scripts/items/collectibles/patch_notes.lua",
     "plunder": "scripts/items/collectibles/plunder.lua",
     "jobs": "scripts/items/collectibles/jobs_blessing.lua",
+    "mjolnir": "scripts/items/collectibles/mjolnir.lua",
 }
 
 _cache: dict[str, list[str]] = {}
@@ -977,6 +978,23 @@ def build(samples: int, seed: int) -> str:
     median = math.log(0.5) / math.log(1 - sword) * every / 30 / 60
     w("\n".join(table(["Each roll", "Measured", "Falls within a minute", "Half have fallen after"],
                      [[f"{sword:.2%}", f"{fell / samples:.3%}", f"**{exact:.1%}**", f"{median:.1f} min"]])))
+    w("")
+
+    # 21 -------------------------------------------------------------------------
+    base, base_cite = const("mjolnir", "boltChance")
+    per_luck, per_luck_cite = const("mjolnir", "boltChancePerLuck")
+    w("## 21. Mjolnir swing lightning")
+    w("")
+    w(f"Each enemy a swing hits rolls on its own: lightning when `RandomFloat()` on the holder's Mjolnir collectible")
+    w(f"RNG is below boltChance = {base:g} ({base_cite}) plus boltChancePerLuck = {per_luck:g} ({per_luck_cite}) per")
+    w("point of luck. There is no clamp (no caps): from luck 20 every hit strikes, at luck -5 or lower none does.")
+    w("")
+    rows = []
+    for luck in (-10, -5, -2, 0, 1, 3, 5, 10, 15, 20, 25):
+        p = base + per_luck * luck
+        hits = sum(1 for _ in range(samples) if rng.random() < p)
+        rows.append([str(luck), f"**{max(0.0, min(1.0, p)):.0%}**", f"{hits / samples:.3%}"])
+    w("\n".join(table(["Luck", "Exact P (lightning)", "Measured"], rows)))
     w("")
 
     return "\n".join(md) + "\n"

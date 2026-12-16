@@ -26,6 +26,12 @@ local function M() return ConchBlessing.landmine end
 local function T() return M()._test end
 local function evidence() return T().evidence() end
 
+-- The user's numbers, kept apart from the module's data so a changed module
+-- value fails a case instead of moving its expectation with it.
+local BLAST = 1   -- a blast is the holder's damage (2026-11-27; half from 2026-11-25, twice before)
+local GHOST = 0.5 -- Ghost Bombs: the ghost's one hit, of the mine's blast
+local DUD = 2     -- a dud's blast, of the mine's
+
 -- ---------------------------------------------------------------- observers
 -- Every hit the player takes while `playerHits` is a table.
 local playerHits
@@ -820,8 +826,8 @@ local function bombRound(plan, itemName, key, entry)
         ghost_bombs = { "a Purgatory soul burst on the enemy for half the mine's damage", function(_, ctx)
             local lost = (ctx.hpBefore or 0) - (ctx.target and ctx.target:Exists() and ctx.target.HitPoints or 0)
             -- the blast, then the ghost's one hit of half of it
-            local blast = T().mineDamage(ctx.mine and ctx.mine.damage or 0)
-            local expected = blast * (1 + M().data.ghostDamage)
+            local blast = BLAST * (ctx.mine and ctx.mine.damage or 0)
+            local expected = blast * (1 + GHOST)
             return ctx.souls >= 1 and evidence().ghosts >= 1 and ctx.bursts >= 1 and ctx.longSouls == 0
                 and math.abs(lost - expected) <= 0.01 * expected,
                 string.format("souls=%d bursts=%d hungrySouls=%d enemyLost=%.3f expected=%.3f (blast %.3f)",
@@ -960,7 +966,7 @@ local function probeRound(plan, itemName, route)
         ctx.hp = ctx.target.HitPoints
         ctx.flags = player:GetBombFlags()
         probeShield = {}
-        local damage = player.Damage * M().data.damageMultiplier
+        local damage = player.Damage * BLAST
         if route == "effects" then
             Game():BombExplosionEffects(ctx.spot, damage, ctx.flags, Color.Default, player, 1, true, false,
                 DamageFlag.DAMAGE_EXPLOSION)
@@ -1116,7 +1122,7 @@ local function probe2Round(plan, itemName, variantMode, cancel)
         gridProbe = { calls = {}, count = 0, cancel = cancel }
         ctx.start = Game():GetFrameCount()
         ctx.boomAt = nil
-        local damage = player.Damage * M().data.damageMultiplier
+        local damage = player.Damage * BLAST
         local variant = BombVariant.BOMB_NORMAL
         if variantMode == "fetus+variant" and type(player.GetBombVariant) == "function" then
             variant = player:GetBombVariant(ctx.flags, false)
@@ -1247,7 +1253,7 @@ S.add("LANDMINE", "bomb_probe3", { conditions = true }, function(plan, id)
             plan.wait(3)
             plan.act(function(player, ctx)
                 gridHurt, probeShield = { counts = {}, args = {}, cancel = cancel }, {}
-                local damage = player.Damage * M().data.damageMultiplier
+                local damage = player.Damage * BLAST
                 if route == "effects" then
                     Game():BombExplosionEffects(ctx.spot, damage, player:GetBombFlags(), Color.Default, player, 1, true,
                         false, DamageFlag.DAMAGE_EXPLOSION)
@@ -1315,7 +1321,7 @@ S.add("LANDMINE", "bomb_probe4", { conditions = true }, function(plan, id)
                 ctx.hp = ctx.target.HitPoints
                 ctx.flags = player:GetBombFlags()
                 probeShield = {}
-                local damage = player.Damage * M().data.damageMultiplier
+                local damage = player.Damage * BLAST
                 local game = Game()
                 local picture = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant.BOMB_EXPLOSION, 0, ctx.spot, Vector.Zero, nil)
                 picture.SpriteScale = Vector(0.45, 0.45)
@@ -1416,7 +1422,7 @@ S.add("LANDMINE", "bomb_probe5", { conditions = true }, function(plan, id)
                 ctx.hp = ctx.target.HitPoints
                 probeShield = {}
                 local game, flags = Game(), player:GetBombFlags()
-                local damage = player.Damage * M().data.damageMultiplier
+                local damage = player.Damage * BLAST
                 if part == "picture" then
                     Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant.BOMB_EXPLOSION, 0, ctx.spot, Vector.Zero, nil)
                 elseif part == "damage40" or part == "damage20" then
@@ -1538,7 +1544,7 @@ S.add("LANDMINE", "bomb_probe6", { conditions = true }, function(plan, id)
             pin(ctx)
             ctx.hp = ctx.target.HitPoints
             probeShield = {}
-            Game():BombDamage(ctx.target.Position, player.Damage * M().data.damageMultiplier, 1, true, player,
+            Game():BombDamage(ctx.target.Position, player.Damage * BLAST, 1, true, player,
                 player:GetBombFlags(), DamageFlag.DAMAGE_EXPLOSION, false)
             ctx.burned = ctx.target:HasEntityFlags(EntityFlag.FLAG_BURN)
         end)
@@ -1989,10 +1995,6 @@ local function watch(ctx)
     ctx.hits = targetHits
 end
 
--- A blast is the holder's damage (user decision 2026-11-27; half from
--- 2026-11-25, twice before that).
-local BLAST = 1
-
 -- Whether the enemy lost exactly what was recorded, every blast the holder's
 -- damage and every tear hit the holder's damage.
 local function exactLoss(ctx, damage)
@@ -2111,7 +2113,7 @@ damageCase("dud", function(plan, id)
         if bomb then
             -- as strong as the dud will be (a bomb of 100 took a full heart, one
             -- this weak half of one; measured 2026-11-28)
-            bomb.ExplosionDamage = player.Damage * M().data.damageMultiplier * M().data.dudDamage
+            bomb.ExplosionDamage = player.Damage * BLAST * DUD
             bomb:SetExplosionCountdown(1)
         end
     end)
@@ -2169,7 +2171,7 @@ damageCase("dud", function(plan, id)
     end)
     plan.check("the enemy beside it lost twice the mine's damage", function(_, ctx)
         local lost = ctx.hpBefore - (ctx.target:Exists() and ctx.target.HitPoints or 0)
-        local want = ctx.damage * M().data.dudDamage
+        local want = ctx.damage * BLAST * DUD
         return math.abs(lost - want) <= 0.01 * want, string.format("lost %.3f, want %.3f", lost, want)
     end)
     plan.check("the dud hurt the player once, as their own real bomb did", function(player, ctx)
