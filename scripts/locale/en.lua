@@ -860,18 +860,13 @@ return {
         },
         MJOLNIR = {
             name = "Mjolnir",
-            description = "Strike, throw, call it back",
+            description = "God of hammers?!",
             eid = {
-                "Hammer swings: your damage + knockback",
+                "Swing a hammer: hits have a 20% chance (+4% per luck) of 3x lightning",
                 "#{{Tears}} Tears ×0.5",
-                "#Swing/spin: 20% lightning (+4% per luck)",
-                "#Lightning: 3x your damage",
-                "#Charge: spin, throw and plant it, press to recall",
-                "#Thrown hits: lightning on plant/return",
-                "#Planted: lightning + paralysis nearby every second",
-                "#Returning: shockwave + knockback",
-                "#Over 30 tears: auto-throws every spin (3 s)",
-                "#Each extra copy: +25% hammer size and damage",
+                "#Charge: spin, throw and plant it; press again to recall it",
+                "#Planted: lightning on nearby enemies every second",
+                "%THOR_ISP%",
                 "#{{Warning}} Requires REPENTOGON!",
             },
             synergies = {
@@ -899,6 +894,32 @@ return {
                 jacobs_ladder = "Hammer hits spark electricity",
                 haemolacria = "Swings burst into blood tears",
                 moms_knife = "Swings hit twice",
+            },
+        },
+        MEGINGJORD = {
+            name = "Megingjord",
+            description = "Strength grows by half",
+            eid = {
+                "{{Damage}} Damage ×1.5",
+                "#Breaks chests open without spending keys or bombs",
+                "%THOR_ISP%",
+                "#{{Warning}} Requires REPENTOGON!",
+            },
+            synergies = {
+                mjolnir = "Chests the hammer hits break open without spending keys or bombs",
+            },
+        },
+        JARNGREIPR = {
+            name = "Jarngreipr",
+            description = "Catch it, throw it back",
+            eid = {
+                "{{Tears}} Tears +0.7",
+                "#Your attacks knock enemy shots back at their shooter for 2x your damage",
+                "%THOR_ISP%",
+            },
+            synergies = {
+                mjolnir = "No more {{Tears}} Tears ×0.5; knocked-back shots call lightning on what they hit",
+                megingjord = "An enemy that touches you is grabbed and hurled instead of hurting you: it and every enemy it hits take 5x your damage (bosses are shoved away; once every 60 seconds)",
             },
         },
 
@@ -1217,6 +1238,12 @@ return {
         },
         tyrfing = {
             accumulated_damage = "#{{Damage}} Accumulated damage: +%s",
+        },
+        thor = {
+            set_name = "Thor",
+            set_flavor = "God of Thunder!!",
+            set_effect = "You can fly, and {{Range}}range is multiplied by «1.5».#Swing hits always call «light:lightning», dealing {{Damage}}«5x your damage».#A swing's lightning chains to the next enemy.#Each bolt fills the «light:lightning gauge»; after 2 seconds without lightning it empties over «blue:2 seconds».#A full gauge sets off a «blue:3-second» surge: bolts strike twice, lightning falls across the room, and you cannot die.",
+            isp_missing = "#{{Warning}} Install the ISP mod to add the Thor set",
         },
         rabbit = {
             revive = "I left my liver hidden on land!",

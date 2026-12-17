@@ -6,4 +6,4 @@
 4. Update or add bench cases that prove the new behavior from real game state; keep the old cases that still describe intended behavior. A changed number also changes the bench's own expectation constants (written apart from the module, like Landmine's `BLAST`) and the offline tests that pin them (`tests/test_<key>.py`).
    A redrawn icon of a Magic Conch result needs `python sync_upgrade_preview.py` (the preview embeds the runtime PNG) and `python3 generate_xml.py` (death icons); its April Fools 3D copy now shows old art (`docs/rules/art.md`).
 5. Record new user decisions in the item doc as rules (what and why), not as a changelog; remove rules the user has overturned.
-6. Verify: `python check_all.py`, the item's bench (`docs/workflows/run_bench.md`), and say what remains unverified (visual, real Continue). Commit only when asked.
+6. Verify by scope (`docs/rules/testing.md`): after each edit the offline checks and the bench cases the edit touches (`docs/workflows/run_bench.md`); once the work is done, `python check_all.py` and the item's full suite. Say what remains unverified (visual, real Continue). Commit only when asked.

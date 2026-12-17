@@ -2,8 +2,9 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- Decisions: docs/items/mjolnir.md
 -- 묠니르 (Mjolnir): Holy Light's neutral answer. The holder's attack becomes
 -- the Forgotten's bone club, drawn as a hammer. A swing deals the holder's
--- damage and calls lightning by chance on each enemy it hits. A throw plants
--- the hammer where it stops; planted, it holds the enemies around it in a
+-- damage and calls lightning by chance on each enemy it hits. A throw flies
+-- the engine's own bone clubs (see "the throw") and plants each hammer where
+-- it stops; planted, it holds the enemies around it in a
 -- paralysis field until an attack press calls it back. The enemies it passed
 -- through are struck by lightning when it plants and when it is caught, and
 -- the catch sends out a thunder ring. Every weapon call is REPENTOGON-only.
@@ -18,6 +19,12 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- swing plays faster to finish in time.
 local DamageProvenance = require("scripts.lib.damage_provenance")
 local Sound = require("scripts.lib.sound_volume")
+-- With Megingjord and Jarngreipr, the Thor set (docs/systems/thor_set.md):
+-- bolts at 5x, swings always calling lightning, a swing's bolt chaining on
+-- by chance, Stormbreaker.
+local Thor = require("scripts.items.sets.thor")
+-- the engine's lasers on a thrown club, kept on it planted and flying home
+local Lasers = require("scripts.items.collectibles.mjolnir_lasers")
 
 local M = {}
 ConchBlessing.mjolnir = M
@@ -37,7 +44,6 @@ local BOLT_SOUND = "Conch Dragon Bolt"
 local THUNDER_SOUND = "Conch Dragon Thunder"
 local BOLT_KEY, RING_KEY = "mjolnir_bolt", "mjolnir_ring"
 local DRAWN_KEY = "mjolnir_drawn_hammer"
-local SPIN_KEY = "mjolnir_spin"
 
 local WEAPON_CACHE = CacheFlag and CacheFlag.CACHE_WEAPON
 local TEARS = WeaponType and WeaponType.WEAPON_TEARS
@@ -113,14 +119,16 @@ M.data = {
     -- 터지고 박히는것까지"). Only the hammer is drawn, every rocket hidden (user:
     -- "망치만 그럼 그림으로하면될듯?", "로켓은 지우고"): the bone stays in the
     -- hand, as the Forgotten's does with Epic Fetus, so the engine has no club
-    -- out to fire Mom's Knives from with Brimstone (`cb test mjolnir epicbrim`).
+    -- out to fire Mom's Knives from with Brimstone (`cb test mjolnir epicbrim`);
+    -- where it lands a hammer is planted (see `landHammer`).
     -- The bone's charge holds a small rocket 4 px up in the hand; let go, it is
     -- 64 up the next update and lands about 20 updates later (measured), so
     -- `lobRise` px up means it is in the air. The drawn hammer turns `lobSpin`
     -- degrees an update; an explosion within `lobLand` of a rocket's last place
-    -- is where it landed. Called back, each drawn hammer flies home at
+    -- is where it landed. Called back, every hammer flies home drawn at
     -- `recallSpeed`, hitting what it passes within `hammerReach` (the bone
-    -- club's Size, `cb test mjolnir keepbone`) times the copies' size.
+    -- club's Size, `cb test mjolnir keepbone`) times the copies' size, the
+    -- reach of the spin and a landing too.
     -- One rule with every item (user: "공통 규칙이야. 망치는 무조건 휘두르기, 차징은
     -- 던지기", "몬폐눈물 아예 망치던지는걸로", "차징하면 무조건 망치가 박히고 거기서
     -- wave가 나오게"). With Brimstone, Chocolate Milk, Cursed Eye, Monstro's Lung
@@ -132,13 +140,13 @@ M.data = {
     -- charge: Soy Milk's bone also reads 2 at once, but rises only with each
     -- swing it starts again while held (`cb test mjolnir chargetrace`: 2, 2, 2,
     -- 2, 3 a swing every 4 updates; Brimstone, Lung, Chocolate Milk, Cursed Eye
-    -- 2, 3, 4 with no swing). Held `throwHold` updates, the attack is
-    -- locked so nothing the item would fire comes out, and letting go throws a
-    -- drawn hammer the plain throw's distance for the same hold: the plain
-    -- bone's charge is the hold less 12, up to 63, and flew charge 3 51 px in 8
-    -- updates, 34 130 px in 13, 52 197 px in 17, 63 238 px in 18 (measured).
-    -- It hits and marks what it passes and plants like any other; with
-    -- multishot one hammer goes along each shot of the engine's spread.
+    -- 2, 3, 4 with no swing). Held `throwHold` updates, any bone's attack is
+    -- locked so nothing the item would fire comes out, and letting go throws
+    -- hammers (see "the throw") the plain throw's distance for the same hold:
+    -- the plain bone's charge is the hold less 12, up to 63, and flew charge 3
+    -- 51 px in 8 updates, 34 130 px in 13, 52 197 px in 17, 63 238 px in 18
+    -- (measured). With multishot one hammer goes along each shot of the
+    -- engine's spread.
     chargeCount = 2,
     chargeRises = 2,
     -- The plain bone's charge before `throwHold` is held at most here: the
@@ -151,7 +159,22 @@ M.data = {
     throwPerCharge = 3.78,
     throwLeast = 50,
     throwMostCharge = 63,
-    throwFrames = { 8, 0.16 },
+    -- A hammer is the engine's bone club flown with Shoot(1, range): range r
+    -- flies 1.035 r + 8.4 px, charge x range being what counts (`cb test
+    -- mjolnir clubshoot`: 50 -> 60, 100 -> 113, 150 -> 165, 238 -> 256,
+    -- 300 -> 319, in 9 to 20 updates as the bone's own throw).
+    shootPerRange = 1.035,
+    shootBase = 8.4,
+    -- The club is the engine's only while it flies out: on the last update
+    -- before it would turn (its velocity no more than the last update's drop,
+    -- 1.5 an update) it goes and the hammer is planted there, drawn. With
+    -- Brimstone the engine fires Mom's Knives off a thrown club in the very
+    -- update its velocity reaches 0 and on until it is home (`cb test mjolnir
+    -- turnknife`: v 0.31 at 234.8, then two knives as it turned at 235.0;
+    -- user: "나가는 비행만 엔진으로"). A Flat Stone hop whose low point is under
+    -- `hopTouch` px is a touchdown (the engine's hops reach 3.5 and 0 between
+    -- hops 48 high).
+    hopTouch = 6,
     -- The engine's plain throw is full at 3 x MaxFireDelay of charge (63 at
     -- the bone's 21, 33 with Sad Onion x4) and flies the farthest throw times
     -- its share of that (`cb test mjolnir chargerate`); every drawn throw
@@ -188,8 +211,6 @@ M.data = {
     lobRise = 16,
     lobSpin = 30,
     lobLand = 80,
-    settleStill = 0.5, -- px an update under which a multishot club planted beside the first has stopped
-    settleMost = 8, -- updates after which its spot stays put however it moves
     strayAge = 2, -- updates old at most for a tear or Brimstone ball to count as fired with the lob
     hammerReach = 16,
     craterScale = 0.45,
@@ -307,35 +328,59 @@ M.data = {
     swingFrames = 9,
     -- Charging, the hammer swings round the holder (user: "차징중에는 망치를 빙빙
     -- 돌리는거 가능한가? 이거는 번개안되는 내데미지 피해로"): from `throwHold`
-    -- updates of holding, it turns `spinSpeed` degrees a render frame as far out
-    -- as a swing reaches (user: "실제 공격범위만큼 돌리는걸로해줘"); an enemy it
-    -- passes takes the holder's damage (`spinDamage`) and rolls lightning as a
-    -- swing hit does (user: "돌리는것도 번개 터지게"), each enemy once per
-    -- `spinEvery` updates.
+    -- updates of holding, it turns as far out as a swing reaches (user: "실제
+    -- 공격범위만큼 돌리는걸로해줘"); an enemy it passes takes the holder's damage
+    -- (`spinDamage`) and rolls lightning as a swing hit does (user: "돌리는것도
+    -- 번개 터지게"). Its speed follows the fire rate (user: "연사 비례하고 연사가
+    -- 높아야 지금수준으로 되게 해줘", "좀 더 빠르게 할 수는 있는데 적당히
+    -- 조절하라는거였어", then "기본연사때 너무 느린데 저점 보완에 고점 고정하는법없나"):
+    -- `spinMax` times `spinSpeed` degrees a render frame (2.5 turns a second at
+    -- 1x, 3.75 at 1.5x) at `spinTopTears` tears a second and more, below that
+    -- by the square root of the tears' share of it, so a low rate is not left
+    -- crawling: Mjolnir's own (MaxFireDelay 21, 1.36 tears) turns it 0.64x, 3.3
+    -- tears 1x, the old speed, 5 tears 1.22x; never under `spinMin`. An enemy is
+    -- hit once per `spinEvery` updates at 1x, as often more as it turns faster
+    -- (user: "같이 빨라짐"): once a turn at every speed.
+    -- Each spinning hammer is the engine's own club (user: "엔진 클럽으로
+    -- 회전하고"), so whatever the engine gives a club's hit comes with it:
+    -- poison, Jacob's Ladder's arcs, Technology's beam, fires, TNT and poop
+    -- (`cb test mjolnir spinclub`, `drawnfx`). A club made by FireKnife and shot
+    -- stays flying while it is held out each update: its distance the head's
+    -- centre (a swing's reach less `hammerReach`), its angle the spin's, its
+    -- velocity `spinPush`, more than the 1.5 an update the engine takes off, so
+    -- it never turns (a turning club fires Mom's Knives with Brimstone). It is
+    -- seen through, not hidden (a hidden club hits nothing, `cb test mjolnir
+    -- spinclub`): the hammer and its strap are drawn where it is. A flying club
+    -- hits each enemy once; taken off its hit list `every` updates after its
+    -- hit, it hits again the next time round.
+    spinPush = 3,
     -- A swing's reach, measured (`cb test mjolnir reach`, a size-13 enemy): its
     -- hitbox centre sits 8 out at TearRange 260 and 0.15 further per unit of
     -- range over it (29 at 400, 74 at 700); it hit an enemy 72 out and missed
     -- one 88 out at 260, hit 88 and missed 104 at 400, so the hitbox reaches
     -- 51 to 62 past its centre, before the enemy's own size; 56 here, x the
-    -- hammer's scale.
+    -- hammer's scale and the swing's growth (`swingGrow`).
     swingReach = { 8, 0.15, 260, 56 },
+    -- Range does not push the swing out (user: "때리는 위치가아니라 그냥 때리는
+    -- 범위가 전체적으로 커지는건데"): the engine moves the swing's hitbox further
+    -- out with range, as above (74 out at 700, past an enemy 40 away; `cb test
+    -- mjolnir swingbox`), so Mjolnir keeps it as far out as at TearRange 260
+    -- every update and grows the swing instead, `swingGrow` per unit of range
+    -- over 260, so it reaches as far as the engine's pushed-out swing at every
+    -- range, from right by the holder: grown s, it hits enemies 8 + 64 s out
+    -- (`cb test mjolnir swingarea`: 1.75 hit 16 to 120 in front, 32 to the
+    -- side, nothing behind; 2 at 260 reached past 136), and the engine's push
+    -- is 0.15 a unit (Landmine's +40 tiles: 4.75, about 300 out).
+    swingGrow = 0.15 / 64,
     spinSpeed = 30,
+    spinTopTears = 7.5,
+    spinMin = 0.25,
+    spinMax = 1.5,
     spinDamage = 1,
     spinEvery = 10,
     spinVolume = 0.5,
-    -- Flat Stone (user: "Flat Stone은 퉁퉁 튕기잖아. 튕길때마다 번개치고 마지막에
-    -- 멈추는거"): every throw is drawn and skips along the ground in hops that
-    -- shrink by `skipShrink`, one hop per `skipEvery` px of the throw (at least
-    -- `skipLeast`, at most `skipMost`), each `skipHeight` of its length high and
-    -- flown at `skipSpeed` px an update; at every touchdown but the last
-    -- lightning strikes each enemy within `skipRadius` (the bolt's 2x), and the
-    -- last plants it.
-    skipEvery = 60,
-    skipLeast = 2,
-    skipMost = 5,
-    skipShrink = 0.65,
-    skipHeight = 0.3,
-    skipSpeed = 9,
+    -- Flat Stone: at every touchdown of the engine's hops but the last
+    -- lightning strikes each enemy within `skipRadius` (the bolt's 2x).
     skipRadius = 36,
     -- The strap (user: "망치 줄달아서 줄 달고 돌리는걸로. 휘두르는건 동일한데 차징때
     -- 돌리는거 ... 줄잡고 돌리는느낌으로. 박혀있을때도 줄 늘어진모습 보이고 날아갈때도",
@@ -348,6 +393,8 @@ M.data = {
     -- a planted one; it trails behind a flying hammer and is pulled from the
     -- holder's hands while the hammer swings round. Screen px, x the hammer's scale.
     ropePommel = 11.6,        -- the ring's centre above the Spin cell's pivot
+    headPivot = 9,            -- the head's centre below the Spin cell's pivot (the Thor set's crackle)
+    headShare = 0.85,         -- a club cell's head: across the cell's centre from the ring, this far
     ropeDrop = 1.5,           -- a hanging strap starts this far under the ring's centre
     ropeLoop = 10,            -- the pulled strap is never shorter behind the holder
     ropePulled = 12,          -- the Pulled frame's length, stretched to fit
@@ -357,11 +404,12 @@ M.data = {
     ropeHandHeight = 6,       -- this high off the floor
 }
 
--- Per player, by GetPtrHash: phase "hand" | "out" | "planted" | "back", the
--- club (EntityPtr), the plant spot, marks (enemy hash -> EntityPtr), strikes
--- queued from damage callbacks, the enemies the field holds, the last attack
--- input and the frame of a swing hit's recoil snapshot. Nothing is saved: a
--- run continues with the hammer in hand.
+-- Per player, by GetPtrHash: phase "hand" | "out" | "planted" | "back" |
+-- "lob" (the hammers of a throw), the bone (EntityPtr), the hammers thrown
+-- (see "the throw"), marks (enemy hash -> EntityPtr), strikes queued from
+-- damage callbacks, the enemies the fields hold, the last attack input and the
+-- frame of a swing hit's recoil snapshot. Nothing is saved: a run continues
+-- with the hammer in hand.
 local states = {}
 local bolts, rings = {}, {}
 local orbs = {}               -- entity hash -> EntityPtr of an electric orb (tint and arcs)
@@ -379,6 +427,12 @@ local boltSoundDue = false
 local function copyScale(copies) return 1 + M.data.copyBonus * math.max(0, copies - 1) end
 local function boltChance(luck) return M.data.boltChance + M.data.boltChancePerLuck * (luck or 0) end
 local function rolls(roll, luck) return roll < boltChance(luck) end
+-- Whether `player`'s lightning strikes this time (`boltChance`): a swing hit
+-- and a spin's roll it (the Thor set's swings strike always), and so does each
+-- hop of the set's chain (benches stub it).
+function M.rollLightning(player)
+    return rolls(player:GetCollectibleRNG(ID):RandomFloat(), player.Luck)
+end
 local function fieldRadius(tearRange) return tearRange * M.data.fieldRangeShare end
 -- Set only by `cb test mjolnir chargemode` (through the hook table at the end)
 -- to watch the engine's own charge without the throw lock.
@@ -501,25 +555,38 @@ local function sheetPath(sprite)
     return layer and layer:GetSpritesheetPath() or nil
 end
 
+-- The sheet a club wears: Mjolnir's, or with the Thor set Stormbreaker's,
+-- turned for the way its animation swings (`Thor.sheetFor`).
+function M.sheetOf(knife)
+    local owner = ownerOf(knife)
+    return owner and Thor.sheetFor(owner, knife:GetSprite():GetAnimation()) or HAMMER_SHEET
+end
+
 local function skin(knife, on)
     local data = knife:GetData()
     local hitbox = knife.SubType == HITBOX
     if on then
         local sprite = knife:GetSprite()
         local path = sheetPath(sprite)
-        if data.cbMjolnirSheet ~= nil and (path == nil or path:lower():find("conch_mjolnir_club", 1, true)) then return end
+        local want = M.sheetOf(knife)
+        if data.cbMjolnirSheet ~= nil and path == nil then return end
+        if data.cbMjolnirSheet ~= nil and path:lower():find("conch_mjolnir_", 1, true) then
+            -- dressed already: only the sheet follows the set and the swing's way
+            if not path:lower():find(want:match("[^/]+$"), 1, true) then replaceSheet(sprite, want) end
+            return
+        end
         if data.cbMjolnirSheet == nil then data.cbMjolnirSheet = path or false end
         if knife.Variant ~= CLUB and type(sprite.GetFilename) == "function" then
             if data.cbMjolnirAnm2 == nil then data.cbMjolnirAnm2 = sprite:GetFilename() end
             local animation, frame = sprite:GetAnimation(), sprite:GetFrame()
             sprite:Load(CLUB_ANM2, false)
-            replaceSheet(sprite, HAMMER_SHEET)
+            replaceSheet(sprite, want)
             split(sprite, hitbox)
             sprite:Play(animation ~= "" and animation or "Idle", true)
             sprite:SetFrame(frame)
             return
         end
-        replaceSheet(sprite, HAMMER_SHEET)
+        replaceSheet(sprite, want)
     elseif data.cbMjolnirSheet ~= nil then
         local sprite = knife:GetSprite()
         local original, anm2 = data.cbMjolnirSheet, data.cbMjolnirAnm2
@@ -535,19 +602,23 @@ local function skin(knife, on)
     end
 end
 
--- Extra copies make the hammer bigger: EntityKnife.Scale grows the swing's
--- reach (Scale 2 reached an enemy 80 away that Scale 1 missed). The knife's
--- own scale is kept and multiplied.
+-- Extra copies make the hammer bigger. A swing hits what the hitbox's picture
+-- covers, its SpriteScale; EntityKnife.Scale and Size changed nothing (`cb
+-- test mjolnir swingarea`). The knife's own scale and picture size are kept
+-- and multiplied.
 local function setScale(knife, scale, visible)
     local data = knife:GetData()
     if data.cbMjolnirScale == nil then
         if scale == 1 then return end
         data.cbMjolnirScale = knife.Scale
     end
-    local base = data.cbMjolnirScale
+    -- the picture from its own size: Incubus's club and whoosh are drawn at 0.8
+    -- (`cb test mjolnir petswing`), and the whoosh's picture is what a swing hits
+    if data.cbMjolnirSprite == nil then data.cbMjolnirSprite = Vector(knife.SpriteScale.X, knife.SpriteScale.Y) end
+    local base, picture = data.cbMjolnirScale, data.cbMjolnirSprite
     knife.Scale = base * scale
-    if visible then knife.SpriteScale = Vector(base * scale, base * scale) end
-    if scale == 1 then data.cbMjolnirScale = nil end
+    if visible then knife.SpriteScale = Vector(picture.X * scale, picture.Y * scale) end
+    if scale == 1 then data.cbMjolnirScale, data.cbMjolnirSprite = nil, nil end
 end
 
 local function clubOf(player, st)
@@ -556,7 +627,9 @@ local function clubOf(player, st)
     st.club = nil
     local hash = GetPtrHash(player)
     for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
-        if BONE_KNIVES[e.Variant] and e.SubType ~= HITBOX and not isExtra(e) then
+        -- (a club removed this update, a spin's let go, is still listed, its data gone)
+        local data = BONE_KNIVES[e.Variant] and e:Exists() and e:GetData()
+        if data and e.SubType ~= HITBOX and not isExtra(e) and not data.cbMjolnirHammer and not data.cbMjolnirSpin then
             local knife = e:ToKnife()
             local owner, familiar = ownerOf(knife)
             if owner and not familiar and GetPtrHash(owner) == hash then
@@ -588,17 +661,25 @@ local function hitboxesOf(club)
     return list
 end
 
--- The hitbox draws the whoosh, so it wears the hammer's sheet too; its size
--- follows the club's reach but not its picture (the whoosh keeps its size).
-local function dressClub(club, scale)
+-- The hitbox draws the whoosh, so it wears the hammer's sheet too. What a
+-- swing hits is the hitbox's picture, its SpriteScale (`Scale` and `Size`
+-- changed nothing, `cb test mjolnir swingarea`), so the whoosh grows with the
+-- hammer's size and with range (`grow`, see `swingGrow`).
+local function dressClub(club, scale, grow)
     skin(club, true)
     setScale(club, scale, true)
     local hitboxes = hitboxesOf(club)
     for _, hitbox in ipairs(hitboxes) do
         skin(hitbox, true)
-        setScale(hitbox, scale, false)
+        setScale(hitbox, scale * (grow or 1), true)
     end
     return hitboxes
+end
+
+-- See `swingGrow`: how much bigger the swing is at `player`'s range.
+function M.swingGrowth(player)
+    local r = M.data.swingReach
+    return 1 + M.data.swingGrow * math.max(0, player.TearRange - r[3])
 end
 
 -- A swing finishes before the next begins: the engine starts one every fire
@@ -622,33 +703,48 @@ local function undressClub(club)
     setScale(club, 1, true)
     for _, hitbox in ipairs(hitboxesOf(club)) do
         skin(hitbox, false)
-        setScale(hitbox, 1, false)
+        setScale(hitbox, 1, true)
     end
 end
 
 -- ------------------------------------------------------------------ attacks
-local function addBolt(position)
+-- `quiet`: no bolt sound (the Thor set's surge volley plays one of its own).
+local function addBolt(position, quiet)
     -- one bolt drawn a spot an update: an enemy in several fields is struck by
     -- each, but the bolts would only stack on the same pixels
     for _, bolt in ipairs(bolts) do
         if bolt.age == 0 and math.abs(bolt.position.X - position.X) < 2 and math.abs(bolt.position.Y - position.Y) < 2 then
-            boltSoundDue = true
+            if not quiet then boltSoundDue = true end
             return
         end
     end
     bolts[#bolts + 1] = { position = Vector(position.X, position.Y), age = 0, shape = math.random(4),
         flip = math.random() < 0.5 }
-    boltSoundDue = true
+    if not quiet then boltSoundDue = true end
 end
 
-local function strike(player, npc, scale)
+-- One bolt on `npc`. With the Thor set it is 5x and fills the surge gauge,
+-- and a swing's bolt (`chain`) may go on to the next enemy, each hop by the
+-- bolt's chance (`Thor.struck`; user: "휘두르는거에만 연쇄번개 가능하게해. 각
+-- 연쇄번개마다 확률대로 번개치게", "세트의 항상 번개는 유지하고 연쇄번개만 ...
+-- 확률대로 따르게"): `link` is the chain it is a hop of,
+-- `second` the surge's second strike. `volley` is a bolt of the set's surge
+-- volley on every enemy in the room: struck once, quietly (the volley has one
+-- sound), filling no gauge and going on nowhere (user: "폭주게이지 충전하는데
+-- 쓰지말고").
+local function strike(player, npc, scale, link, second, volley, chain)
     if not eligible(npc) then return end
-    local damage = player.Damage * M.data.boltDamage * scale
+    local damage = player.Damage * (Thor.boltDamage(player) or M.data.boltDamage) * scale
+    local spot = Vector(npc.Position.X, npc.Position.Y)
     DamageProvenance.withTriggeredSource(player, BOLT_KEY, nil, BOLT_KEY, function()
         npc:TakeDamage(damage, 0, EntityRef(player), 0)
     end)
-    addBolt(npc.Position)
+    addBolt(spot, volley)
+    if volley then return end
+    Thor.struck(player, npc, spot, damage, scale, link, second, chain or link ~= nil)
 end
+M.strike = strike
+M.addBolt = addBolt
 
 local function burstMarks(player, st, scale)
     for _, ptr in pairs(st.marks) do
@@ -658,10 +754,13 @@ local function burstMarks(player, st, scale)
     st.marks = {}
 end
 
-local function thunderRing(player, scale)
+-- The catch's thunder ring: every enemy within reach takes `ringDamage` and is
+-- pushed away (the Thor set's surge opens with it too). `harmless`: the
+-- ring only, drawn and heard, touching nothing (the set's completion).
+local function thunderRing(player, scale, harmless)
     local d = M.data
     local damage = player.Damage * d.ringDamage * scale
-    for _, npc in ipairs(enemiesNear(player.Position, d.ringRadius)) do
+    for _, npc in ipairs(harmless and {} or enemiesNear(player.Position, d.ringRadius)) do
         DamageProvenance.withTriggeredSource(player, RING_KEY, nil, RING_KEY, function()
             npc:TakeDamage(damage, 0, EntityRef(player), 0)
         end)
@@ -672,6 +771,7 @@ local function thunderRing(player, scale)
     rings[#rings + 1] = { position = Vector(player.Position.X, player.Position.Y), age = 0, seed = math.random(1000) }
     playSound(THUNDER_SOUND, d.ringVolume)
 end
+M.thunderRing = thunderRing
 
 -- Mjolnir's waves are Technology's (user: "tech 먹은 파동 기준"), or Brimstone's
 -- when the holder has Brimstone (user: "웨이브 + 묠니르 + 혈사 하면 웨이브에서
@@ -693,33 +793,30 @@ local function pulse(player, spot, scale)
         freeze = d.pulseFreeze, freezeColor = colorOf(d.fieldColor), onStrike = waveLightning(player) })
 end
 
--- Every planted hammer (one per club multishot threw) holds its own field and
--- sends its own rings (user: "전부 박히고 각자 장판인데 wave가 파동하는것도 전부
--- 동일하게"); an enemy in two fields is burnt by both.
+-- Every planted hammer holds its own field and sends its own rings (user:
+-- "전부 박히고 각자 장판인데 wave가 파동하는것도 전부 동일하게"), at its thrower's
+-- share; an enemy in two fields is burnt by both.
 local function holdField(player, st, scale)
     local d = M.data
-    st.tick = st.tick + 1
     local now = Game():GetFrameCount()
-    local pulsing = st.tick % d.pulseTicks == 0
     local ref = EntityRef(player)
-    local held, from = {}, {}
-    st.radius = fieldRadius(player.TearRange)
-    st.fieldHits = st.fieldHits or {}
+    local radius = fieldRadius(player.TearRange)
+    local held = {}
     st.paralysed = st.paralysed or {}
-    for i, planted in ipairs(st.spots or { { spot = st.spot } }) do
-        if pulsing then pulse(player, planted.spot, scale) end
-        -- each hammer's field keeps its own count: in two fields, hit by both
-        local hits = st.fieldHits[i] or {}
-        st.fieldHits[i] = hits
-        for _, npc in ipairs(enemiesNear(planted.spot, st.radius)) do
-            local hash = GetPtrHash(npc)
-            held[#held + 1], from[#held + 1] = EntityPtr(npc), i
-            local last = hits[hash]
-            if not last or now - last >= d.fieldEvery then
-                hits[hash] = now
-                npc:AddFreeze(ref, d.fieldFreeze)
-                st.paralysed[hash] = { ptr = EntityPtr(npc), till = now + d.fieldFreeze }
-                strike(player, npc, scale)
+    for _, h in ipairs(st.hammers or {}) do
+        if h.state == "planted" then
+            local power = scale * h.share
+            if h.tick > 0 and h.tick % d.pulseTicks == 0 then pulse(player, h.spot, power) end
+            for _, npc in ipairs(enemiesNear(h.spot, radius)) do
+                held[#held + 1] = { ptr = EntityPtr(npc), spot = h.spot }
+                local hash = GetPtrHash(npc)
+                local last = h.fieldHits[hash]
+                if not last or now - last >= d.fieldEvery then
+                    h.fieldHits[hash] = now
+                    npc:AddFreeze(ref, d.fieldFreeze)
+                    st.paralysed[hash] = { ptr = EntityPtr(npc), till = now + d.fieldFreeze }
+                    strike(player, npc, power)
+                end
             end
         end
     end
@@ -733,60 +830,23 @@ local function holdField(player, st, scale)
             npc:SetColor(colorOf(d.fieldColor), 2, 3, false, false)
         end
     end
-    st.held, st.heldFrom = held, from
+    st.held = held
 end
 
 -- ------------------------------------------------------------------ the throw
-local function pin(player, club, st)
-    local to = st.spot - player.Position
-    club:SetKnifeDistance(to:Length())
-    club.Rotation = to:GetAngleDegrees()
-    club:SetKnifeVelocity(0)
-end
-
-local function unplant(club, st)
-    if club then club.Visible = true end
-    for _, planted in ipairs(st.spots or {}) do
-        local extra = planted.club and planted.club.Ref
-        if extra and extra:Exists() then
-            extra.Visible = true
-            if planted.collision then extra.EntityCollisionClass = planted.collision end
-        end
-        local crater = planted.crater and planted.crater.Ref
-        if crater and crater:Exists() then crater:Remove() end
-    end
-    st.spots = nil
-end
-
--- The clubs multishot added stay out with the first, at its distance, still
--- spinning round the holder: each is hidden and drawn planted where it
--- stopped. Its spot follows it until it stops (it settles a few pixels out
--- after the first) and then stays, the club hitting nothing while it is
--- hidden; it went on following the holder once (user: "멀티샷 쏜거 왜 내가
--- 움직일때마다 위치가 움직이는거지").
-local function follow(st)
-    local d = M.data
-    for i = 2, #(st.spots or {}) do
-        local planted = st.spots[i]
-        local extra = planted.club and planted.club.Ref
-        if extra and extra:Exists() then
-            extra.Visible = false
-            if not planted.settled then
-                local at = Vector(extra.Position.X, extra.Position.Y)
-                planted.age = (planted.age or 0) + 1
-                planted.settled = (planted.spot:Distance(at) < d.settleStill and planted.age > 1) or planted.age >= d.settleMost
-                planted.spot = at
-                local crater = planted.crater and planted.crater.Ref
-                if crater and crater:Exists() then crater.Position = planted.spot end
-            end
-            if planted.settled and not planted.collision then
-                planted.collision = extra.EntityCollisionClass
-                extra.EntityCollisionClass = EntityCollisionClass and EntityCollisionClass.ENTCOLL_NONE or 0
-            end
-        end
-    end
-end
-
+-- Every hammer thrown is the engine's own bone club (user: "코드 재사용하면 이럴일
+-- 없잖아. 일관되게 망치 던지고 망치가 남아있으면 이럴일도없는데"): a club made with
+-- FireKnife from whoever throws it (the holder, or a familiar that swings the
+-- holder's hammer) and flown with Shoot, so whatever the engine gives a thrown
+-- club it has (Technology's beam to it, Tech X's ring on it, Flat Stone's hops,
+-- `cb test mjolnir clubshoot`, `clubspawn`, `techlink`). Where it stops it is
+-- held, hidden and out of collision, and drawn planted; called back it flies
+-- home on its own and is taken away there. The holder's own bone never leaves
+-- the hand: from `throwHold` its attack is locked and its charge emptied.
+-- Each hammer (`st.hammers`): its club, whoever threw it (`home`), the share of
+-- the holder's damage and its size, auto (thrown above `autoTears`, gone
+-- `autoLife` after landing) or not (called back by a press), and its state
+-- "out" | "planted" | "back".
 local POOF02 = EffectVariant and EffectVariant.POOF02 or 16
 local ROCK_PARTICLE = EffectVariant and EffectVariant.ROCK_PARTICLE or 4
 
@@ -802,8 +862,8 @@ end
 -- What a tear can hit besides enemies, the hammer hits too (user: "망치가 눈물,
 -- 불 끌수있게해주고 tnt?도 상호작용할수있게해줘"): fireplaces, and the grid's TNT,
 -- poop and fire, within `reach` of where it passes, once a pass (or again after
--- `every` updates, for the spin). Every drawn hammer's path, landing and spin
--- goes through here.
+-- `every` updates, for the spin). The spin and every landing go through here;
+-- a hammer in flight is the engine's club and hits them itself.
 local WORLD_GRIDS = {}
 for _, name in ipairs({ "GRID_TNT", "GRID_POOP", "GRID_FIREPLACE" }) do
     local kind = GridEntityType and GridEntityType[name]
@@ -870,36 +930,105 @@ local function impact(player, planted, scale)
     end
 end
 
-local function plant(player, club, st, scale, at)
-    at = at or club.Position
-    st.phase, st.spot, st.tick, st.scale = "planted", Vector(at.X, at.Y), 0, scale
-    st.radius, st.plantedAt = fieldRadius(player.TearRange), Isaac.GetFrameCount()
-    st.spots = { { spot = st.spot } }
-    for _, extra in ipairs(extrasOf(club)) do
-        st.spots[#st.spots + 1] = { spot = Vector(extra.Position.X, extra.Position.Y), club = EntityPtr(extra) }
-    end
-    club.Visible = false
-    follow(st)
-    for _, planted in ipairs(st.spots) do
-        local crater = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant.BOMB_CRATER, 0, planted.spot, Vector.Zero, player)
-        if crater then
-            crater.SpriteScale = Vector(M.data.craterScale * scale, M.data.craterScale * scale)
-            planted.crater = EntityPtr(crater)
-        end
-        impact(player, planted, scale)
-    end
-    Game():ShakeScreen(M.data.plantShake)
-    playVanilla(PLANT_SOUND, M.data.plantVolume)
-    playVanilla(PLANT_ZAP_SOUND, M.data.plantZapVolume)
-    -- With Wave, the landing sends the first ring wave all round each hammer
-    -- (user: "망치 박히면 wave 원형으로 쏘게해줘"); holdField sends the rest.
-    for _, planted in ipairs(st.spots) do pulse(player, planted.spot, scale) end
+local function hammerKnife(h)
+    local k = h.knife and h.knife.Ref
+    return k and k:Exists() and k:ToKnife() or nil
 end
 
-local function recall(club, st)
-    unplant(club, st)
-    club:SetKnifeVelocity(-M.data.recallSpeed)
+-- The engine's club of a hammer goes as it stops (see `hopTouch`).
+local function dropKnife(h)
+    local k = hammerKnife(h)
+    if k then k:Remove() end
+    h.knife = nil
+end
+
+local function dropHammer(h)
+    local crater = h.crater and h.crater.Ref
+    if crater and crater:Exists() then crater:Remove() end
+    dropKnife(h)
+    Lasers.drop(h)
+    h.crater = nil
+end
+
+local function dropHammers(st)
+    for _, h in ipairs(st.hammers or {}) do dropHammer(h) end
+    st.hammers, st.held = nil, {}
+end
+
+-- A hammer of `home`'s (the holder or a familiar) at its share and size.
+local function newHammer(st, home, share, size, auto, reach)
+    local h = { home = EntityPtr(home), share = share, size = size, auto = auto, reach = reach,
+        state = "out", tick = 0, fieldHits = {} }
+    st.hammers = st.hammers or {}
+    st.hammers[#st.hammers + 1] = h
+    return h
+end
+
+-- It lands at `at` (kept in the room): its club gone, drawn planted over a
+-- crater, its field from now on. One shake and landing sound an update.
+local function plantHammer(player, st, h, scale, at)
+    local d = M.data
+    local room = Game():GetRoom()
+    if type(room.GetClampedPosition) == "function" then at = room:GetClampedPosition(at, 10) end
+    dropKnife(h)
+    h.state, h.spot, h.tick, h.plantedAt = "planted", Vector(at.X, at.Y), 0, Isaac.GetFrameCount()
+    local size = scale * h.size
+    local crater = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant.BOMB_CRATER, 0, h.spot, Vector.Zero, player)
+    if crater then
+        crater.SpriteScale = Vector(d.craterScale * size, d.craterScale * size)
+        h.crater = EntityPtr(crater)
+    end
+    impact(player, h, size)
+    local frame = Game():GetFrameCount()
+    if st.landedSound ~= frame then
+        st.landedSound = frame
+        Game():ShakeScreen(d.plantShake)
+        playVanilla(PLANT_SOUND, d.plantVolume)
+        playVanilla(PLANT_ZAP_SOUND, d.plantZapVolume)
+    end
+    -- With Wave, the landing sends the first ring wave all round the hammer
+    -- (user: "망치 박히면 wave 원형으로 쏘게해줘"); holdField sends the rest.
+    pulse(player, h.spot, scale * h.share)
+    burstMarks(player, st, scale)
+end
+
+-- Called back: every hammer not thrown on its own flies home, drawn, from
+-- where it is planted or still flying out (see `updateHammers`).
+local function recallHammers(st)
+    for _, h in ipairs(st.hammers or {}) do
+        local k = hammerKnife(h)
+        local at = h.spot or (k and k.Position)
+        if at and not h.auto and h.state ~= "back" then
+            local crater = h.crater and h.crater.Ref
+            if crater and crater:Exists() then crater:Remove() end
+            dropKnife(h)
+            h.crater, h.state, h.at, h.hit, h.age = nil, "back", Vector(at.X, at.Y), {}, 0
+        end
+    end
     st.phase, st.held = "back", {}
+end
+
+-- A hammer flying home from `from` to `to` hits each enemy it passes once a
+-- flight (`hit`) for the throw's damage at its share and marks it, as the
+-- engine's club does flying out.
+local function hitAlong(player, st, from, to, scale, share, hit)
+    local d = M.data
+    local reach = d.hammerReach * scale
+    local damage = player.Damage * d.throwDamage * scale * share
+    local ref = EntityRef(player)
+    hitWorld(player, from, to, reach, damage, hit)
+    local mid = (from + to) * 0.5
+    for _, e in ipairs(Isaac.FindInRadius(mid, from:Distance(to) * 0.5 + reach + 80, EntityPartition.ENEMY)) do
+        local npc = e:ToNPC()
+        local hash = npc and GetPtrHash(npc)
+        if eligible(npc) and not hit[hash] and segmentDistance(npc.Position, from, to) <= reach + npc.Size then
+            hit[hash] = true
+            DamageProvenance.withTriggeredSource(player, DRAWN_KEY, nil, DRAWN_KEY, function()
+                npc:TakeDamage(damage, 0, ref, 0)
+            end)
+            if eligible(npc) then st.marks[hash] = EntityPtr(npc) end
+        end
+    end
 end
 
 local function catch(player, st, scale)
@@ -945,148 +1074,6 @@ local function unlockBone(player, club, st)
     if locked and player and type(player.SetCanShoot) == "function" then player:SetCanShoot(locked.could) end
 end
 
-local function landHammer(player, st, at, scale)
-    local d = M.data
-    if not st.spots or #st.spots == 0 then
-        st.spot, st.tick, st.scale = Vector(at.X, at.Y), 0, scale
-        st.radius, st.plantedAt, st.spots = fieldRadius(player.TearRange), Isaac.GetFrameCount(), {}
-    end
-    local planted = { spot = Vector(at.X, at.Y) }
-    st.spots[#st.spots + 1] = planted
-    local crater = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant.BOMB_CRATER, 0, planted.spot, Vector.Zero, player)
-    if crater then
-        crater.SpriteScale = Vector(d.craterScale * scale, d.craterScale * scale)
-        planted.crater = EntityPtr(crater)
-    end
-    impact(player, planted, scale)
-    Game():ShakeScreen(d.plantShake)
-    playVanilla(PLANT_SOUND, d.plantVolume)
-    playVanilla(PLANT_ZAP_SOUND, d.plantZapVolume)
-    pulse(player, planted.spot, scale)
-    burstMarks(player, st, scale)
-end
-
--- Let go: the hammers are in the air. Each lands where its rocket explodes;
--- once every rocket is gone the hammers are planted.
-local function startLob(player, club, st)
-    st.phase, st.marks, st.rose, st.spots, st.drawn = "lob", {}, false, {}, true
-    lockBone(player, club, st)
-end
-
-local function updateLob(player, club, st, scale)
-    lockBone(player, club, st)
-    local lobs = lobsOf(st)
-    for i = #lobs, 1, -1 do
-        local lob = lobs[i]
-        local rocket = lob.rocket and lob.rocket.Ref
-        if lob.lead then
-            -- below, once its lead has moved
-        elseif rocket and rocket:Exists() then
-            rocket.Visible = false
-            lob.at = Vector(rocket.Position.X, rocket.Position.Y)
-            if airborne(rocket) then lob.flew = true end
-            if lob.flew then lob.age = lob.age + 1 end
-        else
-            -- Gone: it exploded. A rocket that never flew plants nothing.
-            local at = lob.land or lob.at
-            if lob.flew and at then landHammer(player, st, at, scale) end
-            lob.done = true
-            table.remove(lobs, i)
-        end
-    end
-    -- Monstro's Lung's other rockets (see `lungRockets`): beside their lead all
-    -- the way, landing and exploding when it does.
-    for i = #lobs, 1, -1 do
-        local lob = lobs[i]
-        local lead = lob.lead
-        if lead then
-            lob.flew, lob.age = lead.flew, lead.age
-            if lead.at then lob.at = lead.at + lob.offset end
-            if lead.done then
-                local at = lead.flew and (lead.land or lead.at)
-                if at then
-                    at = at + lob.offset
-                    local room = Game():GetRoom()
-                    if type(room.GetClampedPosition) == "function" then at = room:GetClampedPosition(at, 0) end
-                    local d = M.data
-                    Isaac.Explode(at, player, player.Damage * d.rocketDamage[1] + d.rocketDamage[2])
-                    landHammer(player, st, at, scale)
-                end
-                table.remove(lobs, i)
-            end
-        end
-    end
-    if #st.spots > 0 then
-        st.scale = scale
-        holdField(player, st, scale)
-    end
-    if #lobs > 0 then return end
-    if #st.spots == 0 then
-        st.phase, st.drawn, st.spots = "hand", nil, nil
-        unlockBone(player, club, st)
-    else
-        st.phase = "planted"
-    end
-end
-
--- Called back: every drawn hammer flies home along a straight line.
-local function recallDrawn(st)
-    st.returns = {}
-    for _, planted in ipairs(st.spots or {}) do
-        st.returns[#st.returns + 1] = { at = Vector(planted.spot.X, planted.spot.Y), hit = {}, age = 0 }
-    end
-    for _, fling in ipairs(st.flings or {}) do
-        if not fling.landed then st.returns[#st.returns + 1] = { at = Vector(fling.at.X, fling.at.Y), hit = {}, age = 0 } end
-    end
-    st.flings = nil
-    unplant(nil, st)
-    st.phase, st.held = "back", {}
-end
-
--- A drawn hammer moving from `from` to `to` hits each enemy it passes once (per
--- flight, `hit`) for the throw's damage and marks it, as the thrown club does.
-local function hitAlong(player, st, from, to, scale, hit)
-    local d = M.data
-    local reach = d.hammerReach * scale
-    local damage = player.Damage * d.throwDamage * scale
-    local ref = EntityRef(player)
-    hitWorld(player, from, to, reach, damage, hit)
-    local mid = (from + to) * 0.5
-    for _, e in ipairs(Isaac.FindInRadius(mid, from:Distance(to) * 0.5 + reach + 80, EntityPartition.ENEMY)) do
-        local npc = e:ToNPC()
-        local hash = npc and GetPtrHash(npc)
-        if eligible(npc) and not hit[hash] and segmentDistance(npc.Position, from, to) <= reach + npc.Size then
-            hit[hash] = true
-            DamageProvenance.withTriggeredSource(player, DRAWN_KEY, nil, DRAWN_KEY, function()
-                npc:TakeDamage(damage, 0, ref, 0)
-            end)
-            if eligible(npc) then st.marks[hash] = EntityPtr(npc) end
-        end
-    end
-end
-
--- Each passing hits an enemy once for the throw's damage and marks it, as the
--- thrown hammer does on its way back.
-local function flyHome(player, club, st, scale)
-    local d = M.data
-    local home = true
-    for _, back in ipairs(st.returns or {}) do
-        if not back.done then
-            local from = back.at
-            local to = player.Position - from
-            local arrived = to:Length() <= d.recallSpeed
-            local next = arrived and Vector(player.Position.X, player.Position.Y) or from + to:Resized(d.recallSpeed)
-            hitAlong(player, st, from, next, scale, back.hit)
-            back.at, back.age, back.done = next, back.age + 1, arrived
-            if not arrived then home = false end
-        end
-    end
-    if not home then return end
-    st.returns, st.drawn = nil, nil
-    catch(player, st, scale)
-    unlockBone(player, club, st)
-end
-
 -- A Flat Stone hop touches down: lightning on each enemy near it, or on the
 -- floor when there is none.
 local function skipStrike(player, spot, scale)
@@ -1102,11 +1089,22 @@ end
 -- out as a swing reaches and hits what it passes for the holder's damage.
 local function swingReach(player, scale)
     local r = M.data.swingReach
-    return r[1] + r[2] * math.max(0, player.TearRange - r[3]) + r[4] * scale
+    return r[1] + r[4] * scale * M.swingGrowth(player)
 end
 
 local function spinAngle(st)
-    return (st.spinBase or 0) + (Isaac.GetFrameCount() - st.spinAt) * M.data.spinSpeed / 2
+    return (st.spinBase or 0) + (Isaac.GetFrameCount() - st.spinAt) * M.data.spinSpeed / 2 * (st.spinRate or 1)
+end
+
+-- The spin's speed for the holder's fire rate, `spinMax` from `spinTopTears`
+-- tears a second, by the square root below (see `spinSpeed`); set when a
+-- spin starts.
+function M.spinRate(player)
+    local d = M.data
+    local delay = tonumber(player.MaxFireDelay) or 10
+    if delay + 1 <= 0 then return d.spinMax end
+    local share = math.min(1, 30 / (delay + 1) / d.spinTopTears)
+    return math.max(d.spinMin, d.spinMax * math.sqrt(share))
 end
 
 
@@ -1122,7 +1120,10 @@ end
 local function familiarClubsOf(player)
     local list, hash = {}, GetPtrHash(player)
     for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
-        local k = BONE_KNIVES[e.Variant] and e.SubType ~= HITBOX and e:ToKnife()
+        -- (a club removed this update, a spin's let go, is still listed, its data
+        -- gone: counted, a familiar threw twice, `cb test mjolnir shots`)
+        local data = BONE_KNIVES[e.Variant] and e.SubType ~= HITBOX and e:Exists() and e:GetData()
+        local k = data and not data.cbMjolnirHammer and not data.cbMjolnirSpin and e:ToKnife()
         local parent = k and k.Parent
         if parent and parent.Type == EntityType.ENTITY_FAMILIAR then
             local owner, familiar = ownerOf(k)
@@ -1158,18 +1159,46 @@ local function petShare(player, st, familiar, club)
     return st.shares[hash] or 1
 end
 
+-- The engine's club a spinning hammer is (see `spinPush`): made by FireKnife
+-- from whoever swings it and shot, or the one it already has while that flies.
+local function spinClub(player, st, row, club)
+    st.spinClubs = st.spinClubs or {}
+    local ptr = st.spinClubs[row.key]
+    local k = ptr and ptr.Ref and ptr.Ref:ToKnife()
+    if k and k:Exists() and k:IsFlying() then return k end
+    if k and k:Exists() then k:Remove() end
+    st.spinClubs[row.key] = nil
+    local who = row.who.Ref
+    if not who or type(player.FireKnife) ~= "function" then return nil end
+    local ok, made = pcall(player.FireKnife, player, who, 0, true, 0, club and club.Variant or CLUB)
+    k = ok and made and made:ToKnife() or nil
+    if not k then return nil end
+    local data = k:GetData()
+    data.cbMjolnirSpin = { key = row.key, share = row.share }
+    if row.size ~= 1 then data.cbMjolnirScale, data.cbMjolnirSprite = row.size, Vector(row.size, row.size) end
+    dressClub(k, copyScale(copies(player)))
+    k.Color = Color(1, 1, 1, 0)
+    k:Shoot(1, 1)
+    st.spinClubs[row.key] = EntityPtr(k)
+    return k
+end
+
 -- Charging: the hammers swing round. One per shot of the multishot spread,
 -- spaced evenly round the holder (user: "멀티샷일때 돌리는 망치 늘어나게"), and as
 -- many round each familiar that swings its own club, at that familiar's share
 -- of the damage (`petShare`); their clubs are hidden meanwhile (user: "인큐 페어같은애들도 전부 확인해줘 특히 돌릴때").
+-- Each is the engine's club (see `spinPush`); its hits come back through the
+-- damage callbacks (`onEntityTakeDamage`, `onPostEntityTakeDamage`).
 local function spin(player, club, st, scale)
     local d = M.data
     local now = Game():GetFrameCount()
     if not st.spinAt then
         local aim = st.aim or Vector(1, 0)
         st.spinAt, st.spinBase, st.spinHits, st.spinTurn = Isaac.GetFrameCount(), aim:GetAngleDegrees() + 180, {}, 0
-        st.spinPrev, st.spinHidden = nil, {}
+        st.spinPrev, st.spinHidden, st.spinRate = nil, {}, M.spinRate(player)
     end
+    -- each enemy hit once per `spinEvery` updates at the base speed, as often more as it turns faster
+    local every = math.max(1, math.floor(d.spinEvery / st.spinRate + 0.5))
     if club then showClub(club, false) end
     local n = shotsOf(player)
     local hammers = {}
@@ -1187,56 +1216,40 @@ local function spin(player, club, st, scale)
         st.spinHidden[GetPtrHash(f.club)] = EntityPtr(f.club)
     end
     st.spinHammers = hammers
-    -- What each hammer swept since the last update: the angles from the last
-    -- to now, out to a swing's reach round whoever swings it.
+    -- Each hammer's club held out at its angle round whoever swings it.
+    st.spunAt = now
     local angle = spinAngle(st)
-    local ref = EntityRef(player)
+    local kept = {}
     for _, hammer in ipairs(hammers) do
         local who = hammer.who.Ref
-        local reach = swingReach(player, scale) * hammer.size
-        local head = d.hammerReach * scale * hammer.size
-        local hits = st.spinHits[hammer.key] or {}
-        st.spinHits[hammer.key] = hits
-        local now_ = angle + hammer.offset
-        local from = (st.spinPrev or angle) + hammer.offset
-        local damage = player.Damage * d.spinDamage * scale * hammer.share
-        -- fires, TNT and poop along the arc the head swept (see `hitWorld`)
-        if who then
-            st.spinWorld = st.spinWorld or {}
-            local worldHits = st.spinWorld[hammer.key] or {}
-            st.spinWorld[hammer.key] = worldHits
-            local steps = math.max(1, math.ceil((now_ - from) / 30))
-            local last
-            for i = 0, steps do
-                local a = math.rad(from + (now_ - from) * (i / steps))
-                local point = who.Position + Vector(math.cos(a), math.sin(a)) * reach
-                if last then hitWorld(player, last, point, head, damage, worldHits, d.spinEvery) end
-                last = point
-            end
-        end
-        for _, e in ipairs(who and Isaac.FindInRadius(who.Position, reach + 80, EntityPartition.ENEMY) or {}) do
-            local npc = e:ToNPC()
-            local hash = npc and GetPtrHash(npc)
-            local away = npc and npc.Position - who.Position
-            local distance = away and away:Length() or math.huge
-            local swept = false
-            if distance <= reach + (npc and npc.Size or 0) then
-                local width = math.deg(math.atan(head + npc.Size, math.max(1, distance)))
-                local at = away:GetAngleDegrees()
-                -- the enemy's angle, turned to lie at or after `from`
-                local turned = from + ((at - from) % 360)
-                swept = turned <= now_ + width or turned - 360 >= from - width
-            end
-            if swept and eligible(npc) and (hits[hash] or -math.huge) + d.spinEvery <= now then
-                hits[hash] = now
-                DamageProvenance.withTriggeredSource(player, SPIN_KEY, nil, SPIN_KEY, function()
-                    npc:TakeDamage(damage, 0, ref, 0)
-                end)
-                -- Each hit rolls lightning as a swing's does (user: "돌리는것도 번개 터지게").
-                if eligible(npc) and rolls(player:GetCollectibleRNG(ID):RandomFloat(), player.Luck) then
-                    st.pending[#st.pending + 1] = { ptr = EntityPtr(npc), share = hammer.share }
+        local k = who and spinClub(player, st, hammer, club)
+        if k then
+            kept[hammer.key] = true
+            local reach = swingReach(player, scale) * hammer.size
+            k:SetKnifeDistance(math.max(0, reach - d.hammerReach * scale * hammer.size))
+            k.Rotation = angle + hammer.offset
+            k:SetKnifeVelocity(d.spinPush)
+            k.Visible, k.Color = true, Color(1, 1, 1, 0) -- seen through: a hidden club hits nothing
+            k.CollisionDamage = player.Damage * d.spinDamage * scale * hammer.share
+            -- each thing it hit off its hit list `every` updates later, to be hit again
+            local hits = st.spinHits[hammer.key] or {}
+            st.spinHits[hammer.key] = hits
+            if type(k.RemoveFromHitList) == "function" then
+                for _, e in ipairs(Isaac.FindInRadius(who.Position, reach + 80, EntityPartition.ENEMY)) do
+                    local last = hits[GetPtrHash(e)]
+                    if last and last + every <= now then
+                        k:RemoveFromHitList(e)
+                        hits[GetPtrHash(e)] = nil
+                    end
                 end
             end
+        end
+    end
+    for key, ptr in pairs(st.spinClubs or {}) do
+        if not kept[key] then
+            local k = ptr.Ref
+            if k and k:Exists() then k:Remove() end
+            st.spinClubs[key] = nil
         end
     end
     st.spinPrev = angle
@@ -1248,12 +1261,17 @@ local function spin(player, club, st, scale)
 end
 
 local function stopSpin(club, st)
+    for _, ptr in pairs(st.spinClubs or {}) do
+        local k = ptr.Ref
+        if k and k:Exists() then k:Remove() end
+    end
+    st.spinClubs = nil
     if not st.spinAt then return end
     for _, ptr in pairs(st.spinHidden or {}) do
         local k = ptr.Ref and ptr.Ref:ToKnife()
         if k then showClub(k, true) end
     end
-    st.spinAt, st.spinPrev, st.spinHits, st.spinHammers, st.spinHidden = nil, nil, nil, nil, nil
+    st.spinAt, st.spinPrev, st.spinHits, st.spinHammers, st.spinHidden, st.spinRate = nil, nil, nil, nil, nil, nil
     if club then showClub(club, true) end
 end
 
@@ -1328,26 +1346,6 @@ local function clearCharge(player, most)
     end
 end
 
--- Flat Stone's hops for a throw `reach` px long (see `skipEvery`): each
--- { from, to } along the throw, its update count and its height.
-local function skipHops(reach)
-    local d = M.data
-    local n = math.max(d.skipLeast, math.min(d.skipMost, math.floor(reach / d.skipEvery + 0.5)))
-    local weights, total = {}, 0
-    for i = 1, n do
-        weights[i] = d.skipShrink ^ (i - 1)
-        total = total + weights[i]
-    end
-    local hops, at = {}, 0
-    for i = 1, n do
-        local length = reach * weights[i] / total
-        hops[i] = { from = at, to = at + length, frames = math.max(3, math.floor(length / d.skipSpeed + 0.5)),
-            height = length * d.skipHeight }
-        at = at + length
-    end
-    return hops
-end
-
 local function flatStone(player)
     local item = CollectibleType and CollectibleType.COLLECTIBLE_FLAT_STONE
     return item ~= nil and player:HasCollectible(item)
@@ -1389,140 +1387,197 @@ local function throwSpread(player, aim, reach)
     return out
 end
 
--- A throw's distance and flight time for `charge` updates held past throwHold.
+-- A throw's distance for `charge` updates held past throwHold.
 local function throwReach(charge, player)
     local d = M.data
     local delay = player and tonumber(player.MaxFireDelay) or d.throwMostCharge / d.throwChargePerDelay
     local most = math.max(1, delay * d.throwChargePerDelay)
     -- the share of the farthest throw, as the bone's base charge it would be
     local c = d.throwMostCharge * math.min(1, math.max(0, charge or 0) / most)
-    return math.max(d.throwLeast, d.throwPerCharge * c), math.max(1, math.floor(d.throwFrames[1] + d.throwFrames[2] * c + 0.5))
+    return math.max(d.throwLeast, d.throwPerCharge * c)
 end
 
--- ------------------------------------------------------------- familiars' throw
--- The familiars that swing the holder's hammer (Incubus, Twisted Pair) throw
--- theirs with each of the holder's throws, one per shot of the spread, from
--- where they stand; each plants the throw's distance away with a field and
--- lightning of its own at the familiar's share, and flies back to its
--- familiar when the holder's hammer is called back (user: "펫이 던진건
--- 안박히는중인거같은데", "인큐페어같은애들도 똑같이 돌릴때 여러개로 돌리고 고정도").
--- The engine's own throw of a familiar's club is taken back at once.
-local function petsThrow(player, st, scale, reach, frames)
-    st.pets = st.pets or {}
-    for _, f in ipairs(familiarClubsOf(player)) do
-        local share = petShare(player, st, f.familiar, f.club)
-        local size = f.club.SpriteScale and f.club.SpriteScale.X or 1
-        local from = Vector(f.familiar.Position.X, f.familiar.Position.Y)
-        for _, shot in ipairs(throwSpread(player, st.aim or Vector(1, 0), reach)) do
-            st.pets[#st.pets + 1] = { state = "out", from = from, dir = shot.dir, reach = shot.reach, frames = frames, age = 0,
-                at = from, hit = {}, share = share, size = size > 0 and size or 1, home = EntityPtr(f.familiar),
-                club = GetPtrHash(f.club), fieldHits = {}, tick = 0 }
-        end
-        if f.club:IsFlying() then f.club:Reset() end
-        showClub(f.club, false)
-    end
-end
-
-local function dropPet(pet)
-    local crater = pet.crater and pet.crater.Ref
-    if crater and crater:Exists() then crater:Remove() end
-    pet.crater = nil
-end
-
-local function dropPets(st)
-    for _, pet in ipairs(st.pets or {}) do dropPet(pet) end
-    st.pets, st.petHidden = nil, nil
-end
-
-local function updatePets(player, st, scale)
+-- ------------------------------------------------------------- throwing
+-- One hammer from `home` along `dir`, flying `reach` px (see `shootPerRange`).
+local function launch(player, st, home, dir, reach, share, size, auto)
+    if type(player.FireKnife) ~= "function" then return nil end
+    local club = clubOf(player, st)
+    local ok, made = pcall(player.FireKnife, player, home, 0, true, 0, club and club.Variant or CLUB)
+    local k = ok and made and made:ToKnife() or nil
+    if not k then return nil end
     local d = M.data
-    local clubs = familiarClubsOf(player)
-    for _, f in ipairs(clubs) do petShare(player, st, f.familiar, f.club) end
-    local pets = st.pets
-    if pets and #pets > 0 then
-        local room = Game():GetRoom()
-        local now = Game():GetFrameCount()
-        local ref = EntityRef(player)
-        local holderAway = st.phase == "out" or st.phase == "planted" or st.phase == "lob"
-        st.paralysed = st.paralysed or {}
-        for _, pet in ipairs(pets) do
-            local home = pet.home.Ref
-            local power = scale * pet.share
-            if not (home and home:Exists()) then
-                pet.done = true
-            elseif not pet.auto and pet.state ~= "back" and not holderAway then
-                dropPet(pet)
-                pet.state, pet.hit, pet.age = "back", {}, 0
-            end
-            if pet.done then
-                dropPet(pet)
-            elseif pet.state == "out" then
-                pet.age = pet.age + 1
-                local t = math.min(1, pet.age / pet.frames)
-                local next = room:GetClampedPosition(pet.from + pet.dir * (pet.reach * (1 - (1 - t) * (1 - t))), 10)
-                -- an auto-thrown hammer marks what it passes for its own landing
-                hitAlong(player, pet.auto and pet or st, pet.at, next, power, pet.hit)
-                pet.at = next
-                if t >= 1 then
-                    pet.state, pet.spot, pet.plantedAt = "planted", Vector(next.X, next.Y), Isaac.GetFrameCount()
-                    local crater = Isaac.Spawn(EntityType.ENTITY_EFFECT, EffectVariant.BOMB_CRATER, 0, pet.spot, Vector.Zero, player)
-                    if crater then
-                        crater.SpriteScale = Vector(d.craterScale * scale * pet.size, d.craterScale * scale * pet.size)
-                        pet.crater = EntityPtr(crater)
-                    end
-                    impact(player, pet, scale * pet.size)
-                    pulse(player, pet.spot, power)
-                    if pet.auto then burstMarks(player, pet, power) end
+    local h = newHammer(st, home, share, size, auto, reach)
+    h.knife = EntityPtr(k)
+    local data = k:GetData()
+    data.cbMjolnirHammer = h
+    if size ~= 1 then data.cbMjolnirScale, data.cbMjolnirSprite = size, Vector(size, size) end -- dressed at the copies' size times this
+    dressClub(k, copyScale(copies(player)))
+    k.Rotation = dir:Length() > 0.01 and dir:GetAngleDegrees() or 0
+    k:Shoot(1, math.max(1, (reach - d.shootBase) / d.shootPerRange))
+    h.rest = k.PositionOffset and k.PositionOffset.Y or nil
+    return h
+end
+
+-- A throw: one hammer along each shot of the spread (Monstro's Lung's burst,
+-- see `throwSpread`) from the holder, and as many from each familiar that
+-- swings the holder's hammer (Incubus, Twisted Pair) at its share (user: "펫이
+-- 던진건 안박히는중인거같은데", "인큐페어같은애들도 똑같이 돌릴때 여러개로 돌리고 고정도").
+local function throwFrom(player, st, reach, auto)
+    local aim = st.aim or Vector(1, 0)
+    local function from(home, share, size)
+        for _, shot in ipairs(throwSpread(player, aim, reach)) do
+            launch(player, st, home, shot.dir, shot.reach, share, size, auto)
+        end
+    end
+    from(player, 1, 1)
+    for _, f in ipairs(familiarClubsOf(player)) do
+        local size = f.club:GetData().cbMjolnirScale or f.club.Scale or 1
+        from(f.familiar, petShare(player, st, f.familiar, f.club), size > 0 and size or 1)
+    end
+end
+
+-- Epic Fetus: a hammer planted where its rocket came down.
+local function landHammer(player, st, at, scale)
+    plantHammer(player, st, newHammer(st, player, 1, 1, false, 0), scale, at)
+end
+
+-- Let go: the hammers are in the air. Each lands where its rocket explodes;
+-- once every rocket is gone the hammers are planted.
+local function startLob(player, club, st)
+    st.phase, st.marks, st.rose = "lob", {}, false
+    lockBone(player, club, st)
+end
+
+local function updateLob(player, club, st, scale)
+    lockBone(player, club, st)
+    local lobs = lobsOf(st)
+    for i = #lobs, 1, -1 do
+        local lob = lobs[i]
+        local rocket = lob.rocket and lob.rocket.Ref
+        if lob.lead then
+            -- below, once its lead has moved
+        elseif rocket and rocket:Exists() then
+            rocket.Visible = false
+            lob.at = Vector(rocket.Position.X, rocket.Position.Y)
+            if airborne(rocket) then lob.flew = true end
+            if lob.flew then lob.age = lob.age + 1 end
+        else
+            -- Gone: it exploded. A rocket that never flew plants nothing.
+            local at = lob.land or lob.at
+            if lob.flew and at then landHammer(player, st, at, scale) end
+            lob.done = true
+            table.remove(lobs, i)
+        end
+    end
+    -- Monstro's Lung's other rockets (see `lungRockets`): beside their lead all
+    -- the way, landing and exploding when it does.
+    for i = #lobs, 1, -1 do
+        local lob = lobs[i]
+        local lead = lob.lead
+        if lead then
+            lob.flew, lob.age = lead.flew, lead.age
+            if lead.at then lob.at = lead.at + lob.offset end
+            if lead.done then
+                local at = lead.flew and (lead.land or lead.at)
+                if at then
+                    at = at + lob.offset
+                    local room = Game():GetRoom()
+                    if type(room.GetClampedPosition) == "function" then at = room:GetClampedPosition(at, 0) end
+                    local d = M.data
+                    Isaac.Explode(at, player, player.Damage * d.rocketDamage[1] + d.rocketDamage[2])
+                    landHammer(player, st, at, scale)
                 end
-            elseif pet.state == "planted" then
-                pet.tick = pet.tick + 1
-                if pet.auto and pet.tick >= d.autoLife then
-                    pet.done = true
-                    dropPet(pet)
-                end
-                if pet.tick % d.pulseTicks == 0 then pulse(player, pet.spot, power) end
-                for _, npc in ipairs(enemiesNear(pet.spot, fieldRadius(player.TearRange))) do
-                    local hash = GetPtrHash(npc)
-                    local last = pet.fieldHits[hash]
-                    if not last or now - last >= d.fieldEvery then
-                        pet.fieldHits[hash] = now
-                        npc:AddFreeze(ref, d.fieldFreeze)
-                        st.paralysed[hash] = { ptr = EntityPtr(npc), till = now + d.fieldFreeze }
-                        strike(player, npc, power)
-                    end
-                end
-            elseif pet.state == "back" then
-                pet.age = pet.age + 1
-                local to = home.Position - pet.at
-                local arrived = to:Length() <= d.recallSpeed
-                local next = arrived and Vector(home.Position.X, home.Position.Y) or pet.at + to:Resized(d.recallSpeed)
-                hitAlong(player, st, pet.at, next, power, pet.hit)
-                pet.at, pet.done = next, arrived
+                table.remove(lobs, i)
             end
         end
-        for i = #pets, 1, -1 do if pets[i].done then table.remove(pets, i) end end
     end
-    if pets and #pets == 0 then st.pets = nil end
-    if st.paralysed and st.pets then
-        local now, d = Game():GetFrameCount(), M.data
-        for hash, row in pairs(st.paralysed) do
-            local npc = row.ptr.Ref
-            if row.till <= now or not (npc and npc:Exists()) then
-                st.paralysed[hash] = nil
+    if #lobs > 0 then return end
+    for _, h in ipairs(st.hammers or {}) do
+        if not h.auto then
+            st.phase = "planted"
+            return
+        end
+    end
+    st.phase = "hand"
+    unlockBone(player, club, st)
+end
+
+-- Flat Stone (user: "Flat Stone은 퉁퉁 튕기잖아. 튕길때마다 번개치고 마지막에
+-- 멈추는거"): the engine hops the thrown club (`cb test mjolnir clubshoot`: its
+-- PositionOffset rises and falls); each low point between hops is a touchdown.
+local function hop(player, h, k, scale)
+    local y = k.PositionOffset and k.PositionOffset.Y
+    if not y then return end
+    h.rest = h.rest or y
+    local height = h.rest - y
+    local last = h.lastHeight
+    if last and h.falling and height > last + 0.5 and last < M.data.hopTouch then
+        skipStrike(player, h.lastAt or k.Position, scale * h.share)
+    end
+    h.falling = last ~= nil and height < last - 0.5
+    h.lastHeight, h.lastAt = height, Vector(k.Position.X, k.Position.Y)
+end
+
+-- Each hammer's course: the engine's club flying out until the update before
+-- it would turn, where it is planted (see `hopTouch`); called back, drawn
+-- flying home, where it goes. The lasers the engine gives a club flying out
+-- stay on its hammer planted and flying home (`mjolnir_lasers.lua`).
+local function updateHammers(player, st, scale)
+    local list = st.hammers
+    if not list then return end
+    local d = M.data
+    local kept, outs = {}, {}
+    for _, h in ipairs(list) do
+        local k = h.state == "out" and hammerKnife(h)
+        if k then outs[#outs + 1] = { hammer = h, club = k } end
+    end
+    Lasers.watch(outs)
+    for _, h in ipairs(list) do
+        local home = h.home.Ref
+        local gone = not (home and home:Exists())
+        if gone then
+            -- nothing to do
+        elseif h.state == "out" then
+            local k = hammerKnife(h)
+            if not k or not k:IsFlying() then
+                gone = true
             else
-                npc.Velocity = Vector.Zero
-                npc:SetColor(colorOf(d.fieldColor), 2, 3, false, false)
+                hop(player, h, k, scale)
+                local v = k:GetKnifeVelocity()
+                local drop = h.lastV and h.lastV - v or 0
+                h.lastV = v
+                if v <= math.max(drop, 0) then plantHammer(player, st, h, scale, k.Position) end
             end
+        elseif h.state == "planted" then
+            h.tick = h.tick + 1
+            if h.auto and h.tick >= d.autoLife then gone = true else Lasers.keep(player, h, h.spot) end
+        elseif h.state == "back" then
+            local to = home.Position - h.at
+            local arrived = to:Length() <= d.recallSpeed
+            local next = arrived and Vector(home.Position.X, home.Position.Y) or h.at + to:Resized(d.recallSpeed)
+            hitAlong(player, st, h.at, next, scale * h.size, h.share, h.hit)
+            h.at, h.age, gone = next, h.age + 1, arrived
+            if not gone then Lasers.keep(player, h, h.at) end
         end
+        if gone then dropHammer(h) else kept[#kept + 1] = h end
     end
-    -- A familiar's club stays in its hand, hidden while its hammer is away.
+    st.hammers = #kept > 0 and kept or nil
+end
+
+-- A familiar's club stays in its hand, hidden while a hammer it threw is away;
+-- every throw is a hammer of ours, so the engine's own throw of it comes back.
+local function keepFamiliarClubs(player, st)
     local away = {}
-    for _, pet in ipairs(st.pets or {}) do if pet.club then away[pet.club] = true end end
+    for _, h in ipairs(st.hammers or {}) do
+        local home = h.home.Ref
+        if home and not h.auto then away[GetPtrHash(home)] = true end
+    end
     st.petHidden = st.petHidden or {}
-    for _, f in ipairs(clubs) do
+    for _, f in ipairs(familiarClubsOf(player)) do
+        petShare(player, st, f.familiar, f.club)
         local hash = GetPtrHash(f.club)
-        if away[hash] then
-            if f.club:IsFlying() then f.club:Reset() end
+        if f.club:IsFlying() then f.club:Reset() end
+        if away[GetPtrHash(f.familiar)] then
             showClub(f.club, false)
             st.petHidden[hash] = true
         elseif st.petHidden[hash] then
@@ -1532,27 +1587,12 @@ local function updatePets(player, st, scale)
     end
 end
 
--- Fire rate above `autoTears` (`autoThrowing`), each turn of the spin: one
--- hammer a shot of the spread, the holder's and each familiar's that swings its hammer, flown the
--- farthest throw like a drawn throw and planted with its field.
+-- Fire rate above `autoTears` (`autoThrowing`), each turn of the spin: a
+-- throw of the farthest distance, every hammer planting with its field and
+-- gone `autoLife` after it lands.
 local function autoThrow(player, st)
-    local d = M.data
-    local reach, frames = throwReach(math.huge, player)
-    st.pets = st.pets or {}
-    local function throwFrom(from, home, share, size, club)
-        for _, shot in ipairs(throwSpread(player, st.aim or Vector(1, 0), reach)) do
-            st.pets[#st.pets + 1] = { state = "out", auto = true, from = from, dir = shot.dir, reach = shot.reach,
-                frames = frames, age = 0, at = from, hit = {}, marks = {}, share = share, size = size, home = home,
-                club = club, fieldHits = {}, tick = 0 }
-        end
-    end
-    throwFrom(Vector(player.Position.X, player.Position.Y), EntityPtr(player), 1, 1, nil)
-    for _, f in ipairs(familiarClubsOf(player)) do
-        local size = f.club.SpriteScale and f.club.SpriteScale.X or 1
-        throwFrom(Vector(f.familiar.Position.X, f.familiar.Position.Y), EntityPtr(f.familiar),
-            petShare(player, st, f.familiar, f.club), size > 0 and size or 1, nil)
-    end
-    playVanilla(SWING_SOUND, d.autoVolume, d.swingPitch)
+    throwFrom(player, st, throwReach(math.huge, player), true)
+    playVanilla(SWING_SOUND, M.data.autoVolume, M.data.swingPitch)
 end
 
 local function autoHold(player, club, st, scale, press)
@@ -1560,7 +1600,7 @@ local function autoHold(player, club, st, scale, press)
         stopSpin(club, st)
         if st.autoOn then st.lastHold = st.hold or 0 end
         st.autoOn, st.autoPrev, st.hold, st.trigAt, st.chargeMode, st.swings, st.lastCharge = nil, nil, 0, nil, nil, nil, nil
-        if st.locked and not st.drawn then unlockBone(player, club, st) end
+        if st.locked and st.phase == "hand" then unlockBone(player, club, st) end
         return
     end
     st.hold, st.chargeMode = (st.hold or 0) + 1, nil
@@ -1579,63 +1619,14 @@ local function autoHold(player, club, st, scale, press)
     st.autoPrev = angle
 end
 
-local function throwDrawn(player, club, st, scale, charge)
-    local d = M.data
-    local reach, frames = throwReach(charge, player)
-    local from = Vector(player.Position.X, player.Position.Y)
-    local skips = flatStone(player)
-    st.flings = {}
-    for _, shot in ipairs(throwSpread(player, st.aim or Vector(1, 0), reach)) do
-        st.flings[#st.flings + 1] = { from = from, dir = shot.dir, reach = shot.reach, frames = frames, age = 0, at = from,
-            hit = {}, hops = skips and skipHops(shot.reach) or nil, hop = 1, height = 0 }
-    end
-    st.phase, st.marks, st.rose, st.spots, st.drawn, st.scale = "out", {}, false, {}, true, scale
+-- Let go after `throwHold`: the throw (see `throwFrom`), the bone locked in
+-- the hand until every hammer is home.
+local function throwHammers(player, club, st, charge)
+    throwFrom(player, st, throwReach(charge, player), false)
+    st.phase, st.marks, st.rose = "out", {}, false
     lockBone(player, club, st)
     clearCharge(player)
     playVanilla(SWING_SOUND, 1, M.data.swingPitch)
-    petsThrow(player, st, scale, reach, frames)
-end
-
--- Out: each drawn hammer slows to a stop the throw's distance away (kept in
--- the room) and plants there.
-local function updateFling(player, club, st, scale)
-    lockBone(player, club, st)
-    local room = Game():GetRoom()
-    local flying = false
-    for _, fling in ipairs(st.flings or {}) do
-        if not fling.landed then
-            fling.age = fling.age + 1
-            local hop = fling.hops and fling.hops[fling.hop]
-            local t, distance
-            if hop then
-                -- Flat Stone: along the hop at an even pace, up and down again.
-                t = math.min(1, fling.age / hop.frames)
-                distance = hop.from + (hop.to - hop.from) * t
-                fling.height = math.sin(math.pi * t) * hop.height
-            else
-                t = math.min(1, fling.age / fling.frames)
-                distance = fling.reach * (1 - (1 - t) * (1 - t))
-            end
-            local next = room:GetClampedPosition(fling.from + fling.dir * distance, 10)
-            hitAlong(player, st, fling.at, next, scale, fling.hit)
-            fling.at = next
-            if t >= 1 and hop and fling.hop < #fling.hops then
-                skipStrike(player, next, scale)
-                fling.hop, fling.age, fling.height = fling.hop + 1, 0, 0
-                flying = true
-            elseif t >= 1 then
-                fling.landed = true
-                landHammer(player, st, next, scale)
-            else
-                flying = true
-            end
-        end
-    end
-    if #st.spots > 0 then
-        st.scale = scale
-        holdField(player, st, scale)
-    end
-    if not flying then st.flings, st.phase = nil, "planted" end
 end
 
 -- Epic Fetus turns the charge into its rocket, lobbed as the hammer (see
@@ -1658,6 +1649,9 @@ end
 -- In hand: count the hold, tell the item's charge from the bone's own, lock
 -- the attack once it is a throw, and throw on letting go.
 local rawHold = false -- dev: the engine's own bone, untouched (`M._test.setRawHold`)
+-- Full holds let go in the hand that threw nothing, and why (`M._test.kept`):
+-- every Mjolnir bench fails on one it cannot explain (item_test_mjolnir.lua).
+local kept = {}
 
 local function chargeHold(player, club, st, scale, press)
     local d = M.data
@@ -1675,27 +1669,23 @@ local function chargeHold(player, club, st, scale, press)
         if not st.chargeMode and st.hold < d.throwHold and charge >= d.chargeCount and st.rises >= d.chargeRises then
             st.chargeMode = true
         end
-        -- A bone that swings again while held (Soy Milk) charges its throw by
-        -- swings, not updates, and swings on behind the spin: its throw is
-        -- drawn like an item's, locked at `throwHold`.
-        if not st.chargeMode and st.hold >= d.throwHold and (st.swings or 0) >= 2 then st.chargeMode = true end
+        -- The plain bone (and Soy Milk's, which swings again while held) never
+        -- throws on its own: its charge stays short of a throw after the swing.
         if not st.chargeMode and st.trigAt and st.hold < d.throwHold then clearCharge(player, d.plainCharge) end
-        -- With Flat Stone every throw is drawn, so it can skip.
-        if flatStone(player) then st.chargeMode = true end
         -- The item's own charged attack never fires (one rule: a tap swings, a
         -- charge throws): from the moment it shows its charge is held at
         -- `chargeCount`, never full, or an item that charges within a tap fires
         -- it (user: "soy milk 먹고 몬폐먹고 하면 눈물이 바로나가네"); not at nothing,
         -- since the engine swings the bone on letting go only with some charge
-        -- (`cb test mjolnir matrix`: a tap at nothing swung nothing). At the lock
-        -- it goes to nothing, and our own bar shows the throw's charge
-        -- (`drawChargeBars`). Epic Fetus needs its charge for the rocket the
-        -- hammer rides.
-        if st.chargeMode and #lobsOf(st) == 0 and not rocketsComing(player) and not holdOpen then
+        -- (`cb test mjolnir matrix`: a tap at nothing swung nothing). From
+        -- `throwHold` every hold is a throw: the attack locked, the charge at
+        -- nothing, our own bar showing the throw's (`drawChargeBars`). Epic Fetus
+        -- needs its charge for the rocket the hammer rides.
+        if #lobsOf(st) == 0 and not rocketsComing(player) and not holdOpen then
             if st.hold >= d.throwHold then
                 clearCharge(player)
                 lockBone(player, nil, st)
-            else
+            elseif st.chargeMode then
                 clearCharge(player, d.chargeCount)
             end
         end
@@ -1707,10 +1697,14 @@ local function chargeHold(player, club, st, scale, press)
     end
     stopSpin(club, st)
     st.lastHold = st.hold or 0
-    if st.chargeMode and st.locked and (st.hold or 0) >= d.throwHold then
-        throwDrawn(player, club, st, scale, st.hold - d.throwHold)
-    elseif st.locked and not st.drawn then
+    if st.locked and (st.hold or 0) >= d.throwHold then
+        throwHammers(player, club, st, st.hold - d.throwHold)
+    elseif st.locked and st.phase == "hand" then
         unlockBone(player, club, st)
+    end
+    if (st.hold or 0) >= d.throwHold and st.phase == "hand" then
+        kept[#kept + 1] = { frame = Game():GetFrameCount(), hold = st.hold, why = holdOpen and "holdOpen"
+            or #lobsOf(st) > 0 and "lob" or rocketsComing(player) and "rocket" or "unlocked" }
     end
     st.hold, st.trigAt, st.chargeMode, st.swings, st.lastCharge = 0, nil, nil, nil, nil
 end
@@ -1727,21 +1721,13 @@ end
 
 local function release(player, st)
     local club = clubOf(player, st) -- found again after a room change cleared the pointer
-    unplant(club, st)
+    dropHammers(st)
     for _, lob in ipairs(lobsOf(st)) do
         local rocket = lob.rocket and lob.rocket.Ref
         if rocket and rocket:Exists() then rocket.Visible, rocket:GetData().cbMjolnirLob = true, nil end
     end
     unlockBone(player, club, st)
-    if club then
-        undressClub(club)
-        -- A planted club flies home by itself once it is no longer pinned (a
-        -- drawn hammer's bone never left the hand).
-        if (st.phase == "planted" or st.phase == "back") and club:IsFlying() then
-            club.Visible = true
-            club:SetKnifeVelocity(-M.data.recallSpeed)
-        end
-    end
+    if club then undressClub(club) end
     states[GetPtrHash(player)] = nil
 end
 
@@ -1769,7 +1755,7 @@ local function updatePlayer(player, frame)
     for i = 1, #st.pending do
         local row = st.pending[i]
         local npc = row.ptr.Ref and row.ptr.Ref:ToNPC()
-        if npc then strike(player, npc, scale * row.share) end
+        if npc then strike(player, npc, scale * row.share, nil, nil, nil, row.chain) end
     end
     st.pending = {}
 
@@ -1784,43 +1770,27 @@ local function updatePlayer(player, frame)
     -- was away and threw at once when let go; then "캔슬시킨 키 꾹누르면 차징안되는것도
     -- 좀 부자연스러워서 근본적인 원인을 해결해줘").
     if press and st.phase ~= "hand" then st.carried = true end
+    st.scale = scale
     local club = clubOf(player, st)
     if not club then
-        st.phase, st.held = "hand", {}
+        updateHammers(player, st, scale)
         return
     end
-    local hitboxes = dressClub(club, scale)
-    local flying = club:IsFlying()
-    -- One hammer at a time (user: "가끔 멀티샷 없는데도 두개씩 나가는버그"): while a
-    -- drawn hammer is away the bone is locked in the hand; should the engine
-    -- throw it anyway, it is pulled back at once (`cb test mjolnir inputs`
-    -- never saw two in 47 input scripts; this keeps it so).
-    if flying and st.drawn and st.phase ~= "hand" then
-        club:Reset()
-        club.Visible = false
-        flying = false
-    end
+    local hitboxes = dressClub(club, scale, M.swingGrowth(player))
+    -- Every throw is a hammer of ours: should the engine throw the bone anyway,
+    -- it is back in the hand at once (one hammer at a time, user: "가끔 멀티샷
+    -- 없는데도 두개씩 나가는버그"; `cb test mjolnir inputs`).
+    if club:IsFlying() then club:Reset() end
     pace(player, club, hitboxes)
     -- The spin is the charge in the hand: it ends the moment the press does or
-    -- the hammer leaves (the engine throws the plain bone on release; drawn
-    -- below a spin left on was drawn beside the holder while the hammer was
-    -- planted, user: "지금이 딱 이상태야").
-    if st.spinAt and (st.phase ~= "hand" or flying or not press) then
-        -- The bone is shown again only where it is the hammer: thrown by the
-        -- engine, or in the hand with no drawn throw to follow (a drawn throw
-        -- keeps it hidden, lockBone).
+    -- the hammer leaves (drawn on, it was drawn beside the holder while the
+    -- hammer was planted, user: "지금이 딱 이상태야").
+    if st.spinAt and (st.phase ~= "hand" or not press) then
         stopSpin(nil, st)
-        if flying or (st.phase == "hand" and not st.locked) then club.Visible = true end
+        if st.phase == "hand" and not st.locked then club.Visible = true end
     end
     if st.phase == "hand" then
-        if flying then
-            st.phase, st.marks, st.rose = "out", {}, false
-            -- the engine may throw on the very update the press ends, before
-            -- chargeHold sees it let go
-            local held = (st.hold or 0) > 0 and st.hold or st.lastHold or 0
-            local reach, frames = throwReach(held - M.data.throwHold, player)
-            petsThrow(player, st, scale, reach, frames)
-        elseif flyingLob(st) then
+        if flyingLob(st) then
             st.hold, st.trigAt, st.chargeMode, st.swings, st.lastCharge = 0, nil, nil, nil, nil
             stopSpin(club, st)
             startLob(player, club, st)
@@ -1840,50 +1810,85 @@ local function updatePlayer(player, frame)
                 chargeHold(player, club, st, scale, press)
             end
         end
-    elseif st.phase == "out" and st.drawn then
-        if edge then recallDrawn(st) else updateFling(player, club, st, scale) end
     elseif st.phase == "lob" then
         updateLob(player, club, st, scale)
-    elseif st.phase == "out" then
-        if not flying then
-            catch(player, st, scale)
-        elseif edge then
-            recall(club, st)
-        elseif club:GetKnifeVelocity() > 0 then
-            st.rose = true
-        elseif st.rose then
-            -- It flew out and turned: it plants itself where it stopped.
-            plant(player, club, st, scale)
-            burstMarks(player, st, scale)
-            pin(player, club, st)
-        end
-    elseif st.phase == "planted" and st.drawn then
+    else
         lockBone(player, club, st)
-        if edge then
-            recallDrawn(st)
-        else
-            st.scale = scale
-            holdField(player, st, scale)
-        end
-    elseif st.phase == "back" and st.drawn then
-        lockBone(player, club, st)
-        flyHome(player, club, st, scale)
-    elseif st.phase == "planted" then
-        if edge or not flying then
-            recall(club, st)
-        else
-            st.scale, club.Visible = scale, false
-            pin(player, club, st)
-            follow(st)
-            holdField(player, st, scale)
-        end
-    elseif st.phase == "back" and not flying then
-        catch(player, st, scale)
+        if edge and st.phase ~= "back" then recallHammers(st) end
     end
-    -- Multishot's extra clubs go with the bone: hidden whenever it is (spun,
-    -- drawn away, planted), so no extra hammer stays in the hand.
+    updateHammers(player, st, scale)
+    holdField(player, st, scale)
+    -- The throw's course: planted once every hammer of it is down, caught once
+    -- every one is home.
+    if st.phase == "out" or st.phase == "planted" or st.phase == "back" then
+        local away, down = false, true
+        for _, h in ipairs(st.hammers or {}) do
+            if not h.auto then
+                away = true
+                if h.state ~= "planted" then down = false end
+            end
+        end
+        if not away then
+            catch(player, st, scale)
+            unlockBone(player, club, st)
+        elseif st.phase == "out" and down then
+            st.phase = "planted"
+        end
+    end
+    -- Multishot's extra clubs go with the bone: hidden whenever it is.
     showClub(club, club.Visible)
-    updatePets(player, st, scale)
+    keepFamiliarClubs(player, st)
+end
+
+-- Where the holder's hammers hit right now, for what the companions do to
+-- what a hammer touches (Jarngreipr's parry, Megingjord's chests): each
+-- swing's hitbox, the hammers swung round in a spin, and every hammer flying
+-- out or home, each a spot and its reach. A swing's spot is its hitbox with
+-- the swing's measured reach (`swingReach`), in front of the holder only
+-- (`origin`, `dir`; see `M.inSpot`).
+function M.hammerSpots(player)
+    local st = player and states[GetPtrHash(player)]
+    if not st then return {} end
+    local d, scale = M.data, st.scale or 1
+    local list = {}
+    local club = clubOf(player, st)
+    for _, hitbox in ipairs(club and hitboxesOf(club) or {}) do
+        list[#list + 1] = { position = hitbox.Position, radius = d.swingReach[4] * scale * M.swingGrowth(player),
+            origin = player.Position, dir = hitbox.Position - player.Position }
+    end
+    if st.spinAt then
+        local angle = spinAngle(st)
+        for _, row in ipairs(st.spinHammers or {}) do
+            local who = row.who.Ref
+            if who then
+                local a = math.rad(angle + row.offset)
+                list[#list + 1] = { position = who.Position + Vector(math.cos(a), math.sin(a)) * swingReach(player, scale) * row.size,
+                    radius = d.hammerReach * scale * row.size }
+            end
+        end
+    end
+    for _, h in ipairs(st.hammers or {}) do
+        local k = hammerKnife(h)
+        local at = k and k.Position or (h.state == "back" and h.at)
+        if at then list[#list + 1] = { position = at, radius = d.hammerReach * scale * h.size } end
+    end
+    return list
+end
+
+-- Whether something of `size` at `position` is inside a hammer spot: within
+-- its reach, and for a swing on the holder's front side.
+function M.inSpot(spot, position, size)
+    if position:Distance(spot.position) > spot.radius + (size or 0) then return false end
+    local dir = spot.dir
+    if dir and dir:Length() > 0.5 then return (position - spot.origin):Dot(dir) >= 0 end
+    return true
+end
+
+-- The sheet a drawn hammer of `st`'s holder wears (`clockwise` for the spins).
+function M.drawnSheet(st, clockwise)
+    local owner = st.owner and st.owner.Ref
+    local player = owner and owner:ToPlayer()
+    return player and Thor.sheetFor(player, clockwise and "Spin" or "Idle") or HAMMER_SHEET
 end
 
 -- ------------------------------------------------------------------ callbacks
@@ -1917,7 +1922,7 @@ local function attackOf(source, extra)
     elseif not extraEntity and sourceEntity and sourceEntity.Type == EntityType.ENTITY_KNIFE
         and BONE_KNIVES[sourceEntity.Variant] and sourceEntity.SubType ~= HITBOX then
         player, familiar = ownerOf(sourceEntity:ToKnife())
-        kind, variant = "throw", sourceEntity.Variant
+        kind, variant = sourceEntity:GetData().cbMjolnirSpin and "spin" or "throw", sourceEntity.Variant
     end
     if player and copies(player) > 0 then return player, kind, variant, familiar end
     return nil
@@ -1941,7 +1946,15 @@ function M.onEntityTakeDamage(_, entity, amount, _, source, _, extra)
         return { Damage = amount * d.swingDamage / native.swing * scale }
     elseif kind == "swing" then
         return { Damage = amount * d.swingDamage / native.swing * scale }
+    elseif kind == "spin" then
+        local row = source.Entity:GetData().cbMjolnirSpin
+        return { Damage = player.Damage * d.spinDamage * scale * (row.share or 1) }
     end
+    -- A hammer's club is made at the holder's damage whoever throws it
+    -- (`cb test mjolnir clubshoot`: CollisionDamage 3.5 from the holder and
+    -- from Incubus alike): the throw's damage at the thrower's share.
+    local hammer = source.Entity:GetData().cbMjolnirHammer
+    if hammer then return { Damage = player.Damage * d.throwDamage * scale * (hammer.share or 1) } end
     return { Damage = amount * d.throwDamage / native.throw * scale }
 end
 
@@ -1963,14 +1976,27 @@ end
 -- The strikes wait for the update, outside the damage callback.
 function M.onPostEntityTakeDamage(_, entity, amount, _, source, _, extra)
     if ID <= 0 or not entity or amount <= 0 then return end
-    local npc = entity:ToNPC()
-    if not eligible(npc) then return end -- a killing blow leaves nothing to strike or mark
     local player, kind, _, familiar = attackOf(source, extra)
     if not player or not acting(player) then return end
     local st = stateOf(player)
-    if kind == "swing" then
+    if kind == "spin" then
+        -- what a spinning club hit, fires too, waits a turn to be hit again (see `spin`)
+        local row = source.Entity:GetData().cbMjolnirSpin
+        st.spinHits = st.spinHits or {}
+        st.spinHits[row.key] = st.spinHits[row.key] or {}
+        st.spinHits[row.key][GetPtrHash(entity)] = Game():GetFrameCount()
+    end
+    local npc = entity:ToNPC()
+    if not eligible(npc) then return end -- a killing blow leaves nothing to strike or mark
+    if kind == "spin" then
+        -- Each hit rolls lightning as a swing's does (user: "돌리는것도 번개 터지게"),
+        -- and its bolt goes on nowhere (only a swing's chains).
+        if Thor.always(player) or M.rollLightning(player) then
+            st.pending[#st.pending + 1] = { ptr = EntityPtr(npc), share = source.Entity:GetData().cbMjolnirSpin.share or 1 }
+        end
+    elseif kind == "swing" then
         knockBack(npc, familiar or player)
-        if rolls(player:GetCollectibleRNG(ID):RandomFloat(), player.Luck) then
+        if Thor.always(player) or M.rollLightning(player) then
             -- a familiar's bolt is at its share of the holder's damage, as its swing is
             local share = 1
             if familiar then
@@ -1979,7 +2005,8 @@ function M.onPostEntityTakeDamage(_, entity, amount, _, source, _, extra)
                 st.shares = st.shares or {}
                 st.shares[GetPtrHash(familiar)] = share
             end
-            st.pending[#st.pending + 1] = { ptr = EntityPtr(npc), share = share }
+            -- with the Thor set only a swing's bolt chains on (`strike`)
+            st.pending[#st.pending + 1] = { ptr = EntityPtr(npc), share = share, chain = true }
         end
     else
         st.marks[GetPtrHash(npc)] = EntityPtr(npc)
@@ -1997,6 +2024,16 @@ function M.onUpdate()
     -- Marked enemies glow until they are struck.
     local mark = colorOf(M.data.markColor)
     for _, st in pairs(states) do
+        -- A spin's clubs go the update it stops while the hold goes on (an Epic
+        -- Fetus rocket takes the hold over): left out they would turn, firing
+        -- Mom's Knives with Brimstone (`cb test mjolnir epicbrim`).
+        if st.spinClubs and st.spunAt ~= frame then
+            for _, ptr in pairs(st.spinClubs) do
+                local k = ptr.Ref
+                if k and k:Exists() then k:Remove() end
+            end
+            st.spinClubs = nil
+        end
         for _, ptr in pairs(st.marks) do
             local npc = ptr.Ref
             if npc and npc:Exists() then npc:SetColor(mark, 2, 2, false, false) end
@@ -2030,12 +2067,39 @@ local function dressIfHeld(knife)
     end
     local owner, familiar = ownerOf(club)
     local n = owner and copies(owner) or 0
-    if n > 0 and acting(owner) then dressClub(club, copyScale(n))
+    if n > 0 and acting(owner) then dressClub(club, copyScale(n), M.swingGrowth(owner))
     elseif n == 0 and familiar and club:GetData().cbMjolnirSheet ~= nil then
         undressClub(club) -- the holder let Mjolnir go: the familiar's bone is a bone again
     end
 end
 function M.onKnifeInit(_, knife) dressIfHeld(knife) end
+
+-- See `swingGrow`: after the engine's update a swing's hitbox is grown, and
+-- brought in to as far out as it is at TearRange 260, by the share the engine
+-- pushed it (the push grows through the swing's first frames, as the hitbox
+-- goes out). The engine steers the hitbox by its Velocity, added after this
+-- callback (set the Position alone and it swung 22 to 50 out at 700, `cb test
+-- mjolnir swingarea`), so the Velocity is zeroed where it is put.
+function M.onKnifeUpdate(_, knife)
+    if ID <= 0 or knife.SubType ~= HITBOX or not BONE_KNIVES[knife.Variant]
+        or type(knife.GetHitboxParentKnife) ~= "function" then return end
+    local club = knife:GetHitboxParentKnife()
+    club = club and club:ToKnife()
+    if not club or club:IsFlying() or club:GetData().cbMjolnirHammer then return end
+    local owner, familiar = ownerOf(club)
+    if not owner or copies(owner) <= 0 then return end
+    setScale(knife, copyScale(copies(owner)) * M.swingGrowth(owner), true)
+    local r = M.data.swingReach
+    local push = r[2] * math.max(0, owner.TearRange - r[3])
+    if push <= 0 then return end
+    local from = (familiar or owner).Position
+    local goal = knife.Position + knife.Velocity
+    knife.Position = from + (goal - from) * (r[1] / (r[1] + push))
+    knife.Velocity = Vector.Zero
+end
+if ModCallbacks and ModCallbacks.MC_POST_KNIFE_UPDATE then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_UPDATE, M.onKnifeUpdate)
+end
 function M.onPreKnifeRender(_, knife) dressIfHeld(knife) end
 local PRE_KNIFE_RENDER = ModCallbacks and ModCallbacks.MC_PRE_KNIFE_RENDER
 if PRE_KNIFE_RENDER then ConchBlessing:AddCallback(PRE_KNIFE_RENDER, M.onPreKnifeRender) end
@@ -2436,38 +2500,60 @@ local function jitter(seed)
     return (x - math.floor(x)) * 2 - 1
 end
 
--- A live yellow current from the planted hammer to every enemy it holds.
-local function drawCurrents(pixel)
+-- One current from a world spot to another, jittering every few frames.
+function M.drawCurrent(pixel, fromWorld, toWorld, seed, tick)
     local d = M.data
+    local from = Isaac.WorldToScreen(fromWorld)
+    local along = Isaac.WorldToScreen(toWorld) - from
+    if along:Length() < 0.5 then return end
+    local side = Vector(-along.Y, along.X):Resized(1)
+    local last = from
+    for s = 1, 5 do
+        local point = from + along * (s / 5)
+        if s < 5 then point = point + side * (jitter(seed + s * 7 + tick) * 6) end
+        pixel.Color = shade(d.body, 0.4)
+        line(pixel, last, point, 3)
+        pixel.Color = shade(d.light, 0.95)
+        line(pixel, last, point, 1)
+        last = point
+    end
+end
+
+-- The Thor set's chain (thor.lua) hops from the enemy a bolt struck to the
+-- next one with the same current a planted hammer holds an enemy by (user:
+-- "망치에서 범위 내 적한테 잇는 번개를 맞은적 - 범위에 있는 적"), for `ticks`
+-- updates.
+M.hops = {}
+function M.addHop(from, npc, ticks)
+    M.hops[#M.hops + 1] = { from = Vector(from.X, from.Y), ptr = EntityPtr(npc),
+        till = Game():GetFrameCount() + (ticks or 8), seed = math.random(997) }
+end
+
+-- A live current from each planted hammer to every enemy it holds, and the
+-- chain's hops.
+local function drawCurrents(pixel)
     local tick = Isaac.GetFrameCount() // 3
     local drawn = {}
     for hash, st in pairs(states) do
-        if st.phase == "planted" and st.spot then
-            for k, ptr in ipairs(st.held or {}) do
-                local npc = ptr.Ref
-                -- one current an enemy, from the first field that holds it
-                local key = npc and GetPtrHash(npc)
-                if key and drawn[key] then npc = nil elseif key then drawn[key] = true end
-                local planted = st.spots and st.spots[st.heldFrom and st.heldFrom[k] or 1]
-                local from = Isaac.WorldToScreen(planted and planted.spot or st.spot)
-                if npc and npc:Exists() then
-                    local to = Isaac.WorldToScreen(npc.Position)
-                    local along = to - from
-                    local side = Vector(-along.Y, along.X):Resized(1)
-                    local last = from
-                    for s = 1, 5 do
-                        local point = from + along * (s / 5)
-                        if s < 5 then point = point + side * (jitter(hash % 997 + k * 31 + s * 7 + tick) * 6) end
-                        pixel.Color = shade(d.body, 0.4)
-                        line(pixel, last, point, 3)
-                        pixel.Color = shade(d.light, 0.95)
-                        line(pixel, last, point, 1)
-                        last = point
-                    end
-                end
+        for k, row in ipairs(st.held or {}) do
+            local npc = row.ptr.Ref
+            -- one current an enemy, from the first field that holds it
+            local key = npc and GetPtrHash(npc)
+            if key and drawn[key] then npc = nil elseif key then drawn[key] = true end
+            if npc and npc:Exists() and row.spot then
+                M.drawCurrent(pixel, row.spot, npc.Position, hash % 997 + k * 31, tick)
             end
         end
     end
+    local now, keep = Game():GetFrameCount(), {}
+    for _, hop in ipairs(M.hops) do
+        local npc = hop.ptr.Ref
+        if hop.till >= now and npc and npc:Exists() then
+            keep[#keep + 1] = hop
+            M.drawCurrent(pixel, hop.from, npc.Position, hop.seed, tick)
+        end
+    end
+    M.hops = keep
 end
 
 -- A smooth or crackling circle of `segments` lines around a screen point.
@@ -2495,8 +2581,7 @@ end
 local function plantedCount()
     local n = 0
     for _, st in pairs(states) do
-        if st.phase == "planted" or st.phase == "lob" or st.phase == "out" then n = n + #(st.spots or {}) end
-        for _, pet in ipairs(st.pets or {}) do if pet.state == "planted" then n = n + 1 end end
+        for _, h in ipairs(st.hammers or {}) do if h.state == "planted" then n = n + 1 end end
     end
     return n
 end
@@ -2512,8 +2597,9 @@ local function drawCracks(pixel, detail)
     local now = Isaac.GetFrameCount()
     local branches = math.max(2, math.floor(d.crackBranches * (detail or 1) + 0.5))
     for _, st in pairs(states) do
-        local scale = st.scale or 1
-        for _, planted in ipairs((st.phase == "planted" or st.phase == "lob") and st.spots or {}) do
+        for _, planted in ipairs(st.hammers or {}) do
+            if planted.state ~= "planted" then goto next end
+            local scale = (st.scale or 1) * planted.size
             local age = now - (planted.landedAt or -math.huge)
             local open = math.min(1, math.max(0, age) / d.crackOpen)
             local seed = planted.seed or 1
@@ -2541,6 +2627,7 @@ local function drawCracks(pixel, detail)
                     from = to
                 end
             end
+            ::next::
         end
     end
 end
@@ -2552,15 +2639,12 @@ local function drawField(pixel)
     local now = Isaac.GetFrameCount()
     local fields = {}
     for hash, st in pairs(states) do
-        for index, planted in ipairs(st.phase == "planted" and st.radius and st.radius > 0 and st.spots or {}) do
-            fields[#fields + 1] = { spot = planted.spot, radius = st.radius, at = st.plantedAt, seed = hash % 997 + index * 101 }
-        end
         local owner = st.owner and st.owner.Ref
         local holder = owner and owner:ToPlayer()
-        for index, pet in ipairs(holder and st.pets or {}) do
-            if pet.state == "planted" then
-                fields[#fields + 1] = { spot = pet.spot, radius = fieldRadius(holder.TearRange), at = pet.plantedAt,
-                    seed = hash % 997 + (index + 50) * 101 }
+        local radius = holder and fieldRadius(holder.TearRange) or 0
+        for index, h in ipairs(radius > 0 and st.hammers or {}) do
+            if h.state == "planted" then
+                fields[#fields + 1] = { spot = h.spot, radius = radius, at = h.plantedAt, seed = hash % 997 + index * 101 }
             end
         end
     end
@@ -2744,8 +2828,7 @@ local function drawBolts()
 end
 
 -- ------------------------------------------------------------------ the strap
-local STRAP_ANM2 = "gfx/effects/conch_mjolnir_strap.anm2"
-local function strapSprite() return sprite("strap", STRAP_ANM2, "Hang") end
+local function strapSprite() return sprite("strap", "gfx/effects/conch_mjolnir_strap.anm2", "Hang") end
 
 -- The ring's centre in each cell of the hammer sheet (club_sprite.py: the
 -- strap ring at 26.6, 16 in the Idle cell, turned and shifted with each cell).
@@ -2784,15 +2867,26 @@ local function pommelOf(at, rotation, scale)
     return at + Vector(math.sin(r), -math.cos(r)) * (M.data.ropePommel * scale)
 end
 
+-- Its head's centre, on the other side of the pivot.
+function M.headAt(at, rotation, scale)
+    local r = math.rad(rotation)
+    return at - Vector(math.sin(r), -math.cos(r)) * (M.data.headPivot * scale)
+end
+
 -- The ring of an engine club on screen, from its animation frame and the
 -- sprite's own rotation (a held club's Rotation points at the aim, its sprite
--- turns apart: Idle 0 while Rotation is 90, `cb test mjolnir pommel`).
-local function clubRing(club, at)
+-- turns apart: Idle 0 while Rotation is 90, `cb test mjolnir pommel`); with
+-- `head`, the head's centre instead.
+local function clubRing(club, at, head)
     local spr = club:GetSprite()
     local frames = CLUB_FRAMES[spr:GetAnimation()]
     local f = frames and frames[math.min(#frames, spr:GetFrame() + 1)]
     local cell = f and RING[f[1]] and RING[f[1]][f[2]]
     if not cell then return nil end
+    if head then
+        local k = M.data.headShare
+        cell = { 16 + (16 - cell[1]) * k, 16 + (16 - cell[2]) * k }
+    end
     local scale = club.SpriteScale.X * (spr.Scale and spr.Scale.X or 1)
     local local_ = turned(Vector(cell[1] - f[3], cell[2] - f[4]), f[5]) + Vector(f[6], f[7])
     return at + turned(local_, spr.Rotation or 0) * scale, scale
@@ -2833,26 +2927,49 @@ local function pullStrap(from, to, scale)
     strap.Rotation, strap.Scale = 0, Vector(1, 1)
 end
 
-local function plantedHammer()
-    if art.planted == nil then
+-- The planted hammer and the spinning one (`kind` "planted" or "lob"), one
+-- sprite a sheet.
+local function plantedHammer(sheet, kind)
+    sheet = sheet or HAMMER_SHEET
+    local key = (kind or "planted") .. sheet
+    if art[key] == nil then
         local ok, s = pcall(function()
             local s = Sprite()
             s:Load(CLUB_ANM2, false)
-            s:ReplaceSpritesheet(0, HAMMER_SHEET)
+            s:ReplaceSpritesheet(0, sheet)
             s:LoadGraphics()
             s:SetFrame("Spin", M.data.plantedFrame)
             return s
         end)
-        art.planted = ok and s or false
+        art[key] = ok and s or false
     end
-    return art.planted or nil
+    return art[key] or nil
+end
+
+-- The Thor set's planted Stormbreaker (Thor.plantedFor): its own picture,
+-- standing by its blade, or nil.
+function M.plantedStorm(st)
+    local owner = st.owner and st.owner.Ref
+    local player = owner and owner:ToPlayer()
+    local look = player and Thor.plantedFor and Thor.plantedFor(player)
+    if not look then return nil end
+    local key = "planted" .. look.anm2
+    if art[key] == nil then
+        local ok, s = pcall(function()
+            local s = Sprite()
+            s:Load(look.anm2, true)
+            s:SetFrame(look.animation, 0)
+            return s
+        end)
+        art[key] = ok and s or false
+    end
+    return art[key] or nil, look
 end
 
 local function drawPlanted()
     local d = M.data
-    local hammer = plantedHammer()
-    if not hammer then return end
-    local function draw(planted, scale)
+    local hammer, storm, look, who
+    local function draw(planted, scale, n)
         -- The slam: down the last px, then a squash (see `plantDrop`).
         local age = Isaac.GetFrameCount() - (planted.landedAt or -math.huge)
         local lift, wide = 0, 0
@@ -2862,23 +2979,35 @@ local function drawPlanted()
         elseif age < d.plantDrop + d.plantSquash then
             wide = d.plantSquashAmount * (1 - (age - d.plantDrop) / d.plantSquash)
         end
-        hammer.Scale = Vector(scale * (1 + wide), scale * (1 - wide))
         local at = Isaac.WorldToScreen(planted.spot)
+        if storm then
+            -- the frame's bottom is under the blade: the cut rows are in the ground
+            local tall = scale * (1 - wide)
+            storm.Scale = Vector(scale * (1 + wide), tall)
+            storm:Render(Vector(at.X, at.Y - lift + look.sink * tall), Vector(0, 0), Vector(0, look.sink))
+            local head = look.head
+            if head then
+                Thor.crackle(who, Vector(at.X + head[1] * scale, at.Y - lift + (look.sink + head[2]) * tall),
+                    scale * (look.headSize or 1), n)
+            end
+            return
+        end
+        hammer.Scale = Vector(scale * (1 + wide), scale * (1 - wide))
         local drawn = Vector(at.X, at.Y - (d.plantedLift * scale + lift))
         hammer:Render(drawn, Vector(0, 0), Vector(0, d.plantedSink))
         -- down the front of the handle (behind it the grip hid it)
         hangStrap(drawn - Vector(0, d.ropePommel * scale * (1 - wide)), scale, 0)
     end
     for _, st in pairs(states) do
-        local scale = st.scale or 1
-        for _, planted in ipairs((st.phase == "planted" or st.phase == "lob" or st.phase == "out") and st.spots or {}) do
-            draw(planted, scale)
+        hammer = plantedHammer(M.drawnSheet(st, false))
+        storm, look = M.plantedStorm(st)
+        who = st.owner and st.owner.Ref
+        for n, h in ipairs(hammer and st.hammers or {}) do
+            if h.state == "planted" then draw(h, (st.scale or 1) * h.size, n) end
         end
-        for _, pet in ipairs(st.pets or {}) do
-            if pet.state == "planted" then draw(pet, scale * pet.size) end
-        end
+        if hammer then hammer.Scale = Vector(1, 1) end
+        if storm then storm.Scale = Vector(1, 1) end
     end
-    hammer.Scale = Vector(1, 1)
 end
 
 -- The lobbed hammer, spinning, where the hidden rocket is drawn on its arc.
@@ -2894,7 +3023,6 @@ end
 -- at nothing once it shows (see chargeHold), so this one, of the game's own
 -- chargebar.anm2, shows the throw's charge while such an item is held: full
 -- at the farthest throw, then the charged flash, and gone when let go.
-local CHARGEBAR_ANM2 = "gfx/chargebar.anm2"
 local barAlways = false -- dev: drawn on every charge, beside the engine's, to line them up
 local function drawChargeBars()
     local d = M.data
@@ -2902,13 +3030,14 @@ local function drawChargeBars()
     for hash, st in pairs(states) do
         local owner = st.owner and st.owner.Ref
         local player = owner and owner:ToPlayer()
-        local charging = player and st.phase == "hand" and (st.chargeMode or barAlways) and st.fired and (st.hold or 0) > 0
+        local charging = player and st.phase == "hand" and not st.autoOn and st.fired and (st.hold or 0) > 0
+            and (st.chargeMode or barAlways or st.hold >= d.throwHold)
         if charging then
             st.barGone = nil
         elseif st.barShown and not st.barGone then
             st.barGone = now
         end
-        local bar = player and (charging or st.barGone) and sprite("chargebar" .. hash, CHARGEBAR_ANM2, "Charging")
+        local bar = player and (charging or st.barGone) and sprite("chargebar" .. hash, "gfx/chargebar.anm2", "Charging")
         if bar then
             if charging then
                 st.barShown = true
@@ -2941,20 +3070,7 @@ local function drawChargeBars()
     end
 end
 
-local function lobHammer()
-    if art.lob == nil then
-        local ok, s = pcall(function()
-            local s = Sprite()
-            s:Load(CLUB_ANM2, false)
-            s:ReplaceSpritesheet(0, HAMMER_SHEET)
-            s:LoadGraphics()
-            s:SetFrame("Spin", M.data.plantedFrame)
-            return s
-        end)
-        art.lob = ok and s or false
-    end
-    return art.lob or nil
-end
+local function lobHammer(sheet) return plantedHammer(sheet, "lob") end
 
 -- Charging: each hammer swings round whoever swings it on its strap, head
 -- out (the Spin cell's head is 15 px below its pivot). Above them it is drawn
@@ -2966,7 +3082,7 @@ local function drawSpin(front)
         local owner = st.spinAt and st.phase == "hand" and st.owner and st.owner.Ref
         local player = owner and owner:Exists() and owner:ToPlayer()
         local base = player and spinAngle(st)
-        local hammer = player and lobHammer()
+        local hammer = player and lobHammer(M.drawnSheet(st, true))
         for _, row in ipairs(hammer and st.spinHammers or {}) do
             local who = row.who.Ref
             local a = base + row.offset
@@ -2989,6 +3105,7 @@ local function drawSpin(front)
                 hammer.Scale = Vector(size, size)
                 hammer.Rotation = a - 90
                 hammer:Render(at, Vector(0, 0), Vector(0, 0))
+                Thor.crackle(player, M.headAt(at, a - 90, size), size, row.offset)
                 hammer.Rotation = 0
             end
         end
@@ -3002,57 +3119,33 @@ local function drawLob()
         for _, lob in ipairs(st.phase == "lob" and lobsOf(st) or {}) do
             local lead = lob.lead or lob -- Monstro's Lung's others fly beside their lead
             local rocket = lob.flew and lead.rocket and lead.rocket.Ref
-            local hammer = rocket and rocket:Exists() and lobHammer()
+            local hammer = rocket and rocket:Exists() and lobHammer(M.drawnSheet(st, true))
             if hammer then
                 hammer.Scale = Vector(scale, scale)
                 hammer.Rotation = lob.age * d.lobSpin + (lob.spin or 0)
                 local at = Isaac.WorldToScreen(rocket.Position + (lob.offset or Vector.Zero) + (rocket.PositionOffset or Vector.Zero))
                 trailRope(pommelOf(at, hammer.Rotation, scale), (rocket.Velocity or Vector(0, -1)) * -1, scale, lob.age)
                 hammer:Render(at, Vector(0, 0), Vector(0, 0))
+                Thor.crackle(st.owner and st.owner.Ref, M.headAt(at, hammer.Rotation, scale), scale, lob.spin)
             end
         end
-        -- Thrown without a club (see `throwHold`): spinning out at the same height.
-        for _, fling in ipairs(st.phase == "out" and st.flings or {}) do
-            local hammer = not fling.landed and lobHammer()
+        -- Called back: each hammer spinning home at the held club's height.
+        for _, h in ipairs(st.hammers or {}) do
+            local hammer = h.state == "back" and lobHammer(M.drawnSheet(st, true))
             if hammer then
-                hammer.Scale = Vector(scale, scale)
-                hammer.Rotation = fling.age * d.lobSpin
-                local at = Isaac.WorldToScreen(fling.at)
-                at = Vector(at.X, at.Y - d.plantedLift * scale - worldToScreen(fling.height or 0))
-                trailRope(pommelOf(at, hammer.Rotation, scale), fling.dir * -1, scale, fling.age)
-                hammer:Render(at, Vector(0, 0), Vector(0, 0))
-            end
-        end
-        -- A familiar's hammer, out or on its way back to it.
-        for _, pet in ipairs(st.pets or {}) do
-            local hammer = pet.state ~= "planted" and lobHammer()
-            if hammer then
-                local size = scale * pet.size
+                local size = scale * h.size
                 hammer.Scale = Vector(size, size)
-                hammer.Rotation = pet.age * d.lobSpin
-                local at = Isaac.WorldToScreen(pet.at)
+                hammer.Rotation = h.age * d.lobSpin
+                local at = Isaac.WorldToScreen(h.at)
                 at = Vector(at.X, at.Y - d.plantedLift * size)
-                local home = pet.home.Ref
-                local away = pet.state == "out" and pet.dir * -1 or (home and pet.at - home.Position) or Vector(0, 1)
-                trailRope(pommelOf(at, hammer.Rotation, size), away, size, pet.age)
+                local home = h.home.Ref
+                trailRope(pommelOf(at, hammer.Rotation, size), home and h.at - home.Position or Vector(0, 1), size, h.age)
                 hammer:Render(at, Vector(0, 0), Vector(0, 0))
+                Thor.crackle(st.owner and st.owner.Ref, M.headAt(at, hammer.Rotation, size), size, h.size)
             end
         end
-        -- Called back: each drawn hammer spinning home at the held club's height.
-        for _, back in ipairs(st.phase == "back" and st.returns or {}) do
-            local hammer = not back.done and lobHammer()
-            if hammer then
-                hammer.Scale = Vector(scale, scale)
-                hammer.Rotation = back.age * d.lobSpin
-                local at = Isaac.WorldToScreen(back.at)
-                at = Vector(at.X, at.Y - d.plantedLift * scale)
-                local owner = st.owner and st.owner.Ref
-                local away = owner and back.at - owner.Position or Vector(0, 1)
-                trailRope(pommelOf(at, hammer.Rotation, scale), away, scale, back.age)
-                hammer:Render(at, Vector(0, 0), Vector(0, 0))
-            end
-        end
-        if lobHammer() then lobHammer().Rotation = 0 end
+        local spun = lobHammer(M.drawnSheet(st, true))
+        if spun then spun.Rotation = 0 end
     end
 end
 
@@ -3101,13 +3194,14 @@ end
 function M.onKnifeRender(_, knife, offset)
     if ID <= 0 or not knife or not knife.Visible or knife.SubType == HITBOX or not BONE_KNIVES[knife.Variant] then return end
     local data = knife:GetData()
-    if data.cbMjolnirSheet == nil or reflecting() then return end
+    if data.cbMjolnirSheet == nil or data.cbMjolnirSpin or reflecting() then return end -- a spin's club is drawn as the spin
     local owner = ownerOf(knife)
     if not owner or copies(owner) <= 0 then return end
     local at = Isaac.WorldToScreen(knife.Position + knife.PositionOffset)
     if offset then at = at + offset end
     local ring, scale = clubRing(knife, at)
     if not ring then return end
+    Thor.crackle(owner, clubRing(knife, at, true), scale, knife.Index)
     local last = data.cbStrapAt
     local moved = last and ring - last or Vector.Zero
     data.cbStrapAt = ring
@@ -3120,8 +3214,9 @@ function M.onKnifeRender(_, knife, offset)
     data.cbStrapLean = lean
     hangStrap(ring, scale, lean)
 end
-local POST_KNIFE_RENDER = ModCallbacks and ModCallbacks.MC_POST_KNIFE_RENDER
-if POST_KNIFE_RENDER then ConchBlessing:AddCallback(POST_KNIFE_RENDER, M.onKnifeRender) end
+if ModCallbacks and ModCallbacks.MC_POST_KNIFE_RENDER then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_RENDER, M.onKnifeRender)
+end
 
 -- ------------------------------------------------------------------ resets
 local function resetRoom()
@@ -3140,15 +3235,15 @@ local function resetRoom()
         -- 초기화됨"). Its lock stays; the spin starts again in the new room.
         local holding = st.phase == "hand" and (st.hold or 0) > 0 and st.fired
         if not holding then unlockBone(owner and owner:ToPlayer(), club, st) end
-        dropPets(st)
-        st.spots, st.lobs, st.returns, st.drawn, st.flings = nil, nil, nil, nil, nil
+        dropHammers(st)
+        st.lobs = nil
         if not holding then
             st.hold, st.trigAt, st.chargeMode, st.carried, st.swings, st.lastCharge = 0, nil, nil, nil, nil, nil
             st.autoOn, st.autoPrev = nil, nil
         end
         st.autoPrev = nil
         stopSpin(club, st)
-        st.spinAt, st.spinPrev, st.spinHits, st.fieldHits, st.paralysed, st.spinWorld = nil, nil, nil, nil, nil, nil
+        st.spinAt, st.spinPrev, st.spinHits, st.paralysed = nil, nil, nil, nil
         st.phase, st.marks, st.pending, st.held, st.rose, st.recoil = "hand", {}, {}, {}, false, nil
         st.club = nil
     end
@@ -3166,20 +3261,20 @@ function M.onGameExit()
     states = {}
 end
 
--- Restore every club this module dressed, and let a planted one fly home.
+-- Take every hammer away and restore every club this module dressed.
 function M.onModUnload()
+    for _, st in pairs(states) do dropHammers(st) end
     for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
         local knife = BONE_KNIVES[e.Variant] and e:ToKnife()
         local data = knife and knife:GetData()
-        if data and (data.cbMjolnirSheet ~= nil or data.cbMjolnirScale ~= nil) then
+        if data and (data.cbMjolnirHammer or data.cbMjolnirSpin) then
+            knife:Remove()
+        elseif data and (data.cbMjolnirSheet ~= nil or data.cbMjolnirScale ~= nil) then
             undressClub(knife)
             if knife.SubType ~= HITBOX then knife.Visible = true end
-            if knife.SubType ~= HITBOX and knife:IsFlying() then knife:SetKnifeVelocity(-M.data.recallSpeed) end
         end
     end
     for _, st in pairs(states) do
-        unplant(nil, st)
-        dropPets(st)
         for _, lob in ipairs(lobsOf(st)) do
             local rocket = lob.rocket and lob.rocket.Ref
             if rocket and rocket:Exists() then rocket.Visible, rocket:GetData().cbMjolnirLob = true, nil end
@@ -3201,6 +3296,7 @@ end
 M._test = {
     throwReach = throwReach,
     setRawHold = function(on) rawHold = on == true end,
+    kept = function() return kept end,
     copyScale = copyScale,
     boltChance = boltChance,
     rolls = rolls,
@@ -3210,6 +3306,7 @@ M._test = {
     orbs = function() return orbs end,
     setHoldOpen = function(on) holdOpen = on and true or false end,
     hitWorld = hitWorld,
+    swingReach = swingReach,
     setBarAlways = function(on) barAlways = on and true or false end,
 }
 

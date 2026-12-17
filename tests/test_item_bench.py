@@ -73,6 +73,28 @@ class BenchTests(unittest.TestCase):
             assert(output():find('suite END: 2 PASS, 0 FAIL, 2 SKIP',1,true))
         """)
 
+    def test_a_bench_without_checks_reports_measured_not_passing(self):
+        """A bench that only records (notes and fixture requires) passed its
+        fixture, nothing more: it says so under its END line and a suite counts
+        its PASS apart (user: "다 pass로 처리하는거야?", Mjolnir's probes)."""
+        self.run_lua("""
+            bench.register({command='probe', restartCommand='restart 0', build=function(p)
+                p.require('fixture', function() return true, 'ok' end)
+                p.note('measured', function() return 'n=3' end)
+            end})
+            bench.register({command='tested', restartCommand='restart 0', build=function(p)
+                p.require('fixture', function() return true, 'ok' end)
+                p.check('behaviour', function() return true, 'ok' end)
+            end})
+            assert(bench.startSuite('suite', {'probe','tested'}))
+            drain()
+            local text = output()
+            assert(text:find('probe END: 1 PASS, 0 FAIL, 0 SKIP ==\\n  MEASURED: no checks',1,true), text)
+            assert(not text:find('tested END: 2 PASS, 0 FAIL, 0 SKIP ==\\n  MEASURED',1,true), text)
+            assert(text:find('suite END: 2 PASS, 0 FAIL, 0 SKIP',1,true), text)
+            assert(text:find('MEASURED 1 benches without checks (not tests, their PASS not counted): probe',1,true), text)
+        """)
+
     def test_a_bench_does_not_start_while_another_mod_holds_the_controls(self):
         # Inventory Descriptions answers every action with "not pressed" while
         # its list is open; benches that shoot or walk would all fail.
@@ -387,7 +409,7 @@ class BenchTests(unittest.TestCase):
                     total=total+1
                 end
             end
-            assert(total==208,'update the documented synergy inventory when it changes')
+            assert(total==211,'update the documented synergy inventory when it changes')
             for _,name in ipairs({'cb test kronos detail','cb test live_eye detail','cb test appraisal detail'}) do
                 bench.register({command=name,build=function() end})
             end
@@ -438,7 +460,7 @@ class BenchTests(unittest.TestCase):
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'kronos detail')
             assert(started=='cb test kronos detail')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'all')
-            assert(label=='cb test' and #selected==533,'update the documented suite count when it changes (got '..#selected..')')
+            assert(label=='cb test' and #selected==566,'update the documented suite count when it changes (got '..#selected..')')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'rat characters')
             assert(label=='cb test rat characters' and #selected==34,'every selectable character once')
             for _,name in ipairs(selected) do assert(name:match('^cb test rat same_')) end
@@ -651,6 +673,36 @@ class BenchTests(unittest.TestCase):
             assert(table.concat(seen)=='ab' and table.concat(cleaned)=='ab','failed case cleanup or abort was lost')
             assert(#restarts==2 and output():find('FAIL clean boundary',1,true))
             assert(output():find('NOT RUN FIXTURE / c',1,true),'unexecuted case hidden by bundle summary')
+        ''')
+
+    def test_an_items_around_frames_every_case_and_its_bundles(self):
+        """`S.around[key]` wraps each of the item's cases, bundled ones too: Mjolnir
+        ends every case on "every full hold let go threw" this way."""
+        self.run_lua('''
+            local S=require('scripts.dev.item_scenarios'); local H=require('scripts.dev.item_test_support')
+            Game=function() return {GetFrameCount=function() return 10 end} end
+            local trail={}
+            S.around.FRAMED=function(p,id,build)
+                p.act(function() trail[#trail+1]='in' end)
+                build(p,id)
+                p.check('closing check',function() trail[#trail+1]='out'; return true,'ok' end)
+            end
+            for _,name in ipairs({'a','b'}) do
+                S.add('FRAMED',name,{},function(p) p.act(function() trail[#trail+1]=name end) end)
+            end
+            S.add('PLAIN','c',{},function(p) p.act(function() trail[#trail+1]='c' end) end)
+            S.sequenceBundle('FRAMED','batch',{}, {'a','b'})
+            local bundle=S.rows[#S.rows].build
+            bench.register({command='wrapped',build=function(p) bundle(p,1) end,cleanup=H.cleanup})
+            bench.start('wrapped',true); drain()
+            assert(table.concat(trail,' ')=='in a out in b out',table.concat(trail,' '))
+            assert(not output():find('MEASURED',1,true),'the closing check makes it a test')
+            trail={}
+            local plain
+            for _,row in ipairs(S.rows) do if row.key=='PLAIN' then plain=row.build end end
+            bench.register({command='plain',build=function(p) plain(p,1) end,cleanup=H.cleanup})
+            bench.start('plain',true); drain()
+            assert(table.concat(trail,' ')=='c',table.concat(trail,' '))
         ''')
 
     def test_command_help_and_invalid_parameters_never_start_a_run(self):

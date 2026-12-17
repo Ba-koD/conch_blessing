@@ -30,6 +30,7 @@ Record a new rule or decision in the narrowest tier that fits: one item's decisi
 | Appraisal Certificate, anything in `scripts/rooms/` | `docs/systems/appraisal.md` |
 | Magic Conch upgrades: `conch_blessing_upgrade.lua`, `template.lua`, `conch_blessing_highlight.lua`, upgrade visuals | `docs/systems/magic_conch_upgrades.md` |
 | Items that react to the player being hit | `docs/systems/player_hits.md` |
+| Megingjörð, Járngreipr, their synergies with Mjolnir, the Thor set (ISP), Stormbreaker | `docs/systems/thor_set.md` |
 | April Fools 3D set | `docs/systems/april_fools.md` |
 | New module or subsystem, code review, custom entities, rooms or stages, or unsure | `docs/rules/general.md` |
 | An exact engine or REPENTOGON API | `ISAAC_DOCS_REFERENCE.md` |

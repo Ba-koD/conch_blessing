@@ -1466,6 +1466,69 @@ ConchBlessing.ItemData = {
         },
     },
 
+    -- Thor's belt of strength (docs/systems/thor_set.md): The Belt's neutral
+    -- answer. Damage x1.5, and a chest that costs a key or a bomb is broken open
+    -- without spending it (REPENTOGON's TryOpenChest). With Mjolnir and
+    -- Jarngreipr, the Thor set (scripts/items/sets/thor.lua, through ISP).
+    MEGINGJORD = {
+        type = "passive",
+        id = Isaac.GetItemIdByName("Megingjord"),
+        gfx = "megingjord.png",
+        tags = "offensive",
+        cache = "damage",
+        -- Each pair's line is declared once, on one of its two rows: EID shows
+        -- it on both descriptions.
+        synergies = {
+            [{ id = Isaac.GetItemIdByName("Mjolnir"), type = "collectible" }] = "mjolnir",
+        },
+        pool = { RoomType.ROOM_BOSS }, -- user decision: The Belt's pool
+        quality = 4,
+        hidden = false,
+        shopprice = 30, -- user decision: a little under Mjolnir's
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_BELT, type = "collectible" },
+        flag = "neutral",
+        script = "scripts/items/collectibles/megingjord",
+        callbacks = {
+            postPEffectUpdate = "megingjord.onPlayerUpdate",
+            prePickupCollision = "megingjord.onPrePickupCollision",
+            postUpdate = "megingjord.onUpdate",
+        },
+    },
+
+    -- Thor's iron gloves (docs/systems/thor_set.md): Mom's Bracelet's neutral
+    -- answer. Fire rate +0.7, and any attack of the holder's that touches an
+    -- enemy projectile sends it back at its shooter for damage x2.
+    JARNGREIPR = {
+        type = "passive",
+        id = Isaac.GetItemIdByName("Jarngreipr"),
+        gfx = "jarngreipr.png",
+        tags = "offensive",
+        cache = "firedelay",
+        synergies = {
+            [{ id = Isaac.GetItemIdByName("Mjolnir"), type = "collectible" }] = "mjolnir",
+            [{ id = Isaac.GetItemIdByName("Megingjord"), type = "collectible" }] = "megingjord",
+        },
+        pool = { RoomType.ROOM_SHOP }, -- user decision: Mom's Bracelet's pool
+        quality = 4,
+        hidden = false,
+        shopprice = 30, -- user decision: a little under Mjolnir's
+        devilprice = 2,
+        origin = { id = CollectibleType.COLLECTIBLE_MOMS_BRACELET, type = "collectible" },
+        flag = "neutral",
+        script = "scripts/items/collectibles/jarngreipr",
+        callbacks = {
+            postPEffectUpdate = "jarngreipr.onPlayerUpdate",
+            postUpdate = "jarngreipr.onUpdate",
+            preKnifeCollision = "jarngreipr.onPreKnifeCollision",
+            preProjectileCollision = "jarngreipr.onPreProjectileCollision",
+            postEffectInit = "jarngreipr.onEffectInit",
+            postNewRoom = "jarngreipr.onNewRoom",
+            gameStarted = "jarngreipr.onGameStarted",
+            preModUnload = "jarngreipr.onModUnload",
+        },
+    },
+
     -- The twelve zodiac items (십이지) close the collectible group in their own
     -- order, 자 … 해, followed by the familiars and trinkets.
     RAT = {

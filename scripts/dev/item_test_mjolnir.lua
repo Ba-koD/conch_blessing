@@ -38,6 +38,28 @@ local CLUB, HITBOX = 1, 4
 -- recorded on the tracked enemies.
 local rig = { hold = nil, player = nil, tracked = {}, hits = {} }
 
+-- Every Mjolnir case ends on this check: a full hold let go in the hand threw
+-- the hammer, unless the case opened the hold to measure the engine's own
+-- charge (`setHoldOpen`) or Epic Fetus's rocket or a lob carries it (user:
+-- "차지모드에서도 망치안나가고 그대로인경우가 많이 보이는데 다 pass로
+-- 처리하는거야?"). Mjolnir lists each such release (`_test.kept`).
+local EXPLAINED = { holdOpen = true, rocket = true, lob = true }
+S.around.MJOLNIR = function(plan, id, build)
+    plan.act(function(_, ctx) ctx.keptFrom = #ConchBlessing.mjolnir._test.kept() end)
+    build(plan, id)
+    plan.check("every full hold let go threw the hammer, or a rocket, a lob or an opened hold carried it", function(_, ctx)
+        local list, counts, odd = ConchBlessing.mjolnir._test.kept(), {}, {}
+        for i = (ctx.keptFrom or 0) + 1, #list do
+            local row = list[i]
+            counts[#counts + 1] = row.why
+            if not EXPLAINED[row.why] then odd[#odd + 1] = string.format("frame %d hold %d", row.frame, row.hold) end
+        end
+        local detail = #counts == 0 and "no full hold stayed in the hand" or "stayed: " .. table.concat(counts, ",")
+        if #odd > 0 then detail = detail .. "; unexplained at " .. table.concat(odd, ", ") end
+        return #odd == 0, detail
+    end)
+end
+
 ConchBlessing:AddCallback(ModCallbacks.MC_INPUT_ACTION, function(_, entity, hook, action)
     if not entity or GetPtrHash(entity) ~= rig.player then return end
     if not ((rig.hold and action == rig.hold) or (rig.hold2 and action == rig.hold2) or (rig.move and action == rig.move)) then
@@ -172,6 +194,7 @@ local function clubs(player)
         local knife = (e.Variant == CLUB or e.Variant == 2) and e:ToKnife()
         if not knife then goto next end
         local owner = knife.SubType == HITBOX and knife:GetHitboxParentKnife() or knife
+        if owner and owner:GetData().cbMjolnirHammer then goto next end
         owner = owner and ((owner.Parent and owner.Parent:ToPlayer()) or (owner.SpawnerEntity and owner.SpawnerEntity:ToPlayer()))
         if owner and GetPtrHash(owner) == hash then
             if knife.SubType == HITBOX then hitboxes[#hitboxes + 1] = knife else main[#main + 1] = knife end
@@ -188,6 +211,26 @@ local function sheetOf(knife)
 end
 
 local function state(player) return ConchBlessing.mjolnir._test.state(player) end
+-- The hammers of the throws out, every one the engine's club (see mjolnir.lua
+-- "the throw"), in `wanted` state if given; the planted ones; the first spot.
+local function hammersOf(st, wanted)
+    local out = {}
+    for _, h in ipairs(st and st.hammers or {}) do
+        if wanted == nil or h.state == wanted then out[#out + 1] = h end
+    end
+    return out
+end
+local function spotsOf(st) return hammersOf(st, "planted") end
+local function plantedSpot(st) local h = spotsOf(st)[1]; return h and h.spot end
+local function fieldOf(player) return ConchBlessing.mjolnir._test.fieldRadius(player.TearRange) end
+
+-- Mom's Knives the engine fires (with Brimstone, off a club out of the hand).
+local knivesMade = 0
+if ModCallbacks.MC_POST_KNIFE_INIT then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_INIT, function(_, knife)
+        if knife.SubType == (KnifeSubType and KnifeSubType.PROJECTILE or 1) then knivesMade = knivesMade + 1 end
+    end)
+end
 
 -- Press fire for `press` updates, then watch `watch` more, pinning the named
 -- enemies; ctx.far is the farthest the player got from where the press began.
@@ -332,11 +375,10 @@ S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
     end)
     plan.act(function(player, ctx)
         local st = state(player)
-        ctx.spot = st.spot
+        ctx.spot = plantedSpot(st)
         ctx.club = clubs(player)[1]
-        ctx.clubDistance = ctx.club and ctx.club:GetKnifeDistance()
         local npc = enemy(player, ctx, "field", Vector(0, 0))
-        npc.Position = st.spot + Vector(0, 50)
+        npc.Position = plantedSpot(st) + Vector(0, 50)
         ctx.fieldStart = Vector(npc.Position.X, npc.Position.Y)
     end)
     plan.waitUntil(function(player, ctx)
@@ -351,12 +393,15 @@ S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
         hold(player, ctx, { "path", "side" })
         return ctx.t >= 30
     end, 31, "a second planted")
-    plan.check("the hammer stays planted", function(player, ctx)
-        local club = clubs(player)[1]
+    plan.check("the hammer stays planted on its spot, no club of the engine's left out", function(player, ctx)
         local st = state(player)
-        return st and st.phase == "planted" and club and club:IsFlying() and club.Position:Distance(ctx.spot) <= 10,
-            string.format("phase=%s flying=%s off the spot %.1f", tostring(st and st.phase),
-                tostring(club and club:IsFlying()), club and club.Position:Distance(ctx.spot) or -1)
+        local h = spotsOf(st)[1]
+        local out = 0
+        for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
+            if e:GetData().cbMjolnirHammer then out = out + 1 end
+        end
+        return st and st.phase == "planted" and h ~= nil and h.knife == nil and h.spot:Distance(ctx.spot) < 0.01 and out == 0,
+            string.format("phase=%s, clubs of ours out %d", tostring(st and st.phase), out)
     end)
     plan.check("the field holds the enemy beside it and strikes it by lightning once a second (3x)", function(player, ctx)
         local npc = npcOf(ctx, "field")
@@ -433,10 +478,10 @@ S.add("MJOLNIR", "wave", { core = true }, function(plan, id)
     end, 170, "charged, thrown and planted")
     plan.act(function(player, ctx)
         local st = state(player)
-        ctx.spot = st.spot
-        ctx.offset = Vector(0, -(st.radius + 60))
+        ctx.spot = plantedSpot(st)
+        ctx.offset = Vector(0, -(fieldOf(player) + 60))
         local npc = enemy(player, ctx, "far", Vector(0, 0))
-        npc.Position = st.spot + ctx.offset
+        npc.Position = plantedSpot(st) + ctx.offset
     end)
     plan.waitUntil(function(player, ctx)
         player.Velocity = Vector.Zero
@@ -551,6 +596,43 @@ if ModCallbacks.MC_POST_TRIGGER_WEAPON_FIRED then
             tostring(weapon and weapon:GetCharge()))
     end)
 end
+-- When the engine fires Mom's Knives off a thrown club with Brimstone, by
+-- update: the club's velocity and distance after the engine's update, and
+-- each knife's frame. Probe only (`cb test mjolnir turnknife`).
+local turnLog
+if ModCallbacks.MC_POST_KNIFE_UPDATE then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_UPDATE, function(_, knife)
+        if turnLog and knife:GetData().cbMjolnirHammer and #turnLog < 60 then
+            turnLog[#turnLog + 1] = string.format("%d:v%.2f d%.1f%s", Game():GetFrameCount(), knife:GetKnifeVelocity(),
+                knife:GetKnifeDistance(), knife:IsFlying() and "" or " idle")
+        end
+    end)
+end
+if ModCallbacks.MC_POST_KNIFE_INIT then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_INIT, function(_, knife)
+        if turnLog and knife.SubType == (KnifeSubType and KnifeSubType.PROJECTILE or 1) and #turnLog < 60 then
+            turnLog[#turnLog + 1] = string.format("%d:KNIFE", Game():GetFrameCount())
+        end
+    end)
+end
+S.add("MJOLNIR", "turnknife", { probe = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(player)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE, 0, false)
+        place(player)
+    end)
+    plan.wait(8)
+    plan.act(function(_, ctx) ctx.t = 0; turnLog = {}; rig.hold = RIGHT end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        player.Velocity = Vector.Zero
+        if ctx.t == 90 then rig.hold = nil end
+        return ctx.t >= 140
+    end, 141, "charged and let go")
+    plan.note("club by update", function() local s = table.concat(turnLog or {}, " "); turnLog = nil; return s:sub(1, 1500) end)
+    plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE) end)
+end)
+
 S.add("MJOLNIR", "brimwave", { core = true }, function(plan, id)
     setup(plan, id)
     plan.act(function(player, ctx)
@@ -569,6 +651,7 @@ S.add("MJOLNIR", "brimwave", { core = true }, function(plan, id)
     -- User: "차징하면 무조건 망치가 박히고 거기서 wave가 나오게".
     plan.act(function(_, ctx)
         ctx.t, ctx.alive, ctx.flew, ctx.phases, ctx.made, ctx.ringStyles, ctx.seen = 0, 0, 0, {}, ballsMade, {}, {}
+        ctx.knives0, ctx.knifeAt = knivesMade, {}
         for _, w in ipairs(ConchBlessing.wave.waves()) do ctx.seen[w] = true end
         rig.hold = RIGHT
     end)
@@ -579,13 +662,17 @@ S.add("MJOLNIR", "brimwave", { core = true }, function(plan, id)
         for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_EFFECT, 113)) do
             if e:Exists() then ctx.alive = ctx.alive + 1 end
         end
-        for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
-            local k = e:ToKnife()
-            if k and k:IsFlying() then ctx.flew = ctx.flew + 1 end
-        end
+        local main = clubs(player)
+        if main[1] and main[1]:IsFlying() then ctx.flew = ctx.flew + 1 end
         local st = state(player)
         local phase = st and st.phase or "?"
         if ctx.phases[#ctx.phases] ~= phase then ctx.phases[#ctx.phases + 1] = phase end
+        -- Mom's Knives the engine fires (see `knivesMade`), by the phase they came in
+        local made = knivesMade - ctx.knives0
+        if made > 0 then
+            ctx.knifeAt[phase] = (ctx.knifeAt[phase] or 0) + made
+            ctx.knives0 = knivesMade
+        end
         for _, w in ipairs(ConchBlessing.wave.waves()) do
             if not ctx.seen[w] then
                 ctx.seen[w] = true
@@ -596,11 +683,13 @@ S.add("MJOLNIR", "brimwave", { core = true }, function(plan, id)
         if ctx.pressAt and ctx.t == ctx.pressAt then rig.hold = RIGHT elseif ctx.pressAt and ctx.t == ctx.pressAt + 3 then rig.hold = nil end
         return (ctx.pressAt and ctx.t > ctx.pressAt + 5 and phase == "hand") or ctx.t >= 260
     end, 261, "charged, let go, called back")
-    plan.check("the charge throws the hammer: it plants and comes back, no Brimstone ball, no club out", function(_, ctx)
+    plan.check("the charge throws the hammer: it plants and comes back, no Brimstone ball, no Mom's Knife, the bone in hand", function(_, ctx)
         local path = table.concat(ctx.phases, ">")
-        return ballsMade == ctx.made and ctx.alive == 0 and ctx.flew == 0 and path == "hand>out>planted>back>hand",
-            string.format("balls made %d, alive in updates %d, a knife flying in %d updates, phases %s",
-                ballsMade - ctx.made, ctx.alive, ctx.flew, path)
+        local knives, parts = 0, {}
+        for phase, n in pairs(ctx.knifeAt) do knives = knives + n; parts[#parts + 1] = phase .. " " .. n end
+        return ballsMade == ctx.made and ctx.alive == 0 and ctx.flew == 0 and knives == 0 and path == "hand>out>planted>back>hand",
+            string.format("balls made %d, alive in updates %d, bone flying %d updates, knives fired %d (%s), phases %s",
+                ballsMade - ctx.made, ctx.alive, ctx.flew, knives, table.concat(parts, ", "), path)
     end)
     plan.check("the planted hammer's rings are Brimstone's waves", function(_, ctx)
         local all = #ctx.ringStyles >= 2
@@ -754,8 +843,8 @@ S.add("MJOLNIR", "epic", { core = true }, function(plan, id)
             ctx.boom = ctx.boom or Vector(e.Position.X, e.Position.Y)
         end
         if phase == "planted" and not ctx.plantedAt then
-            ctx.plantedAt, ctx.spot, ctx.plantFrame = ctx.t, Vector(st.spot.X, st.spot.Y), Game():GetFrameCount()
-            local crater = st.spots and st.spots[1] and st.spots[1].crater and st.spots[1].crater.Ref
+            ctx.plantedAt, ctx.spot, ctx.plantFrame = ctx.t, Vector(plantedSpot(st).X, plantedSpot(st).Y), Game():GetFrameCount()
+            local crater = spotsOf(st)[1] and spotsOf(st)[1].crater and spotsOf(st)[1].crater.Ref
             ctx.crater = crater and crater:Exists() and EntityPtr(crater) or nil
         end
         if ctx.crater then
@@ -884,7 +973,7 @@ S.add("MJOLNIR", "multishot", { core = true }, function(plan, id)
     plan.wait(10)
     plan.check("all three hammers plant, the clubs out of sight (none left spinning)", function(player)
         local st = state(player)
-        local spots = st and st.spots or {}
+        local spots = spotsOf(st)
         local shown, apart = 0, true
         for _, k in ipairs(clubs(player)) do if k.Visible then shown = shown + 1 end end
         for i = 2, #spots do if spots[i].spot:Distance(spots[1].spot) < 20 then apart = false end end
@@ -895,7 +984,7 @@ S.add("MJOLNIR", "multishot", { core = true }, function(plan, id)
     end)
     plan.act(function(player, ctx)
         local st = state(player)
-        ctx.spot = st.spots[2].spot
+        ctx.spot = spotsOf(st)[2].spot
         local npc = enemy(player, ctx, "extra", Vector(0, 0))
         npc.Position = ctx.spot + Vector(0, -20)
         ctx.extraStart = Vector(npc.Position.X, npc.Position.Y)
@@ -917,8 +1006,8 @@ S.add("MJOLNIR", "multishot", { core = true }, function(plan, id)
         if not npc then return false, "enemy gone" end
         local st = state(player)
         local fields = 0
-        for _, planted in ipairs(st and st.spots or {}) do
-            if npc.Position:Distance(planted.spot) <= st.radius + npc.Size then fields = fields + 1 end
+        for _, planted in ipairs(spotsOf(st)) do
+            if npc.Position:Distance(planted.spot) <= fieldOf(player) + npc.Size then fields = fields + 1 end
         end
         local list = hitsOn("extra", ctx.from)
         return npc.Position:Distance(ctx.extraStart) <= 2 and fields >= 1 and #list == fields
@@ -1542,7 +1631,7 @@ S.add("MJOLNIR", "epicfx", { probe = true }, function(plan, id)
                 end
             end
             if st and st.phase == "planted" and not ctx.plantedAt then
-                ctx.plantedAt = string.format("t%d planted at %.0f,%.0f", ctx.t, st.spot.X, st.spot.Y)
+                ctx.plantedAt = string.format("t%d planted at %.0f,%.0f", ctx.t, plantedSpot(st).X, plantedSpot(st).Y)
             end
             if ctx.t == 110 or ctx.t == 111 then rig.hold = RIGHT elseif ctx.t > 111 then rig.hold = nil end
             return ctx.t >= 150
@@ -1616,12 +1705,6 @@ local function strayCount(ctx)
     return tears, balls, bombs
 end
 
-local knivesMade = 0
-if ModCallbacks.MC_POST_KNIFE_INIT then
-    ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_INIT, function(_, knife)
-        if knife.SubType == (KnifeSubType and KnifeSubType.PROJECTILE or 1) then knivesMade = knivesMade + 1 end
-    end)
-end
 S.add("MJOLNIR", "forgottenbrim", { probe = true }, function(plan, id)
     requireApi(plan)
     arm(plan)
@@ -1698,7 +1781,7 @@ local function lobAndCallBack(plan, label, planted)
         for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_EFFECT, EffectVariant.SMALL_ROCKET)) do
             if e.Visible then ctx.rocketsShown = ctx.rocketsShown + 1 end
         end
-        ctx.spotsMax = math.max(ctx.spotsMax, st and st.spots and #st.spots or 0)
+        ctx.spotsMax = math.max(ctx.spotsMax, #spotsOf(st))
         if phase == "planted" and not ctx.called then ctx.called = ctx.t + 20 end
         if ctx.called and ctx.t == ctx.called then rig.hold = RIGHT elseif ctx.called and ctx.t == ctx.called + 2 then rig.hold = nil end
         return ctx.called ~= nil and ctx.t > ctx.called + 2 and phase == "hand" or ctx.t >= 200
@@ -1746,7 +1829,7 @@ S.add("MJOLNIR", "epicwave", { core = true }, function(plan, id)
             ctx.landedAt, ctx.drawn0 = ctx.t, ev.drawn
             -- an enemy a ring's way off the hammer, out of its field
             local npc = enemy(player, ctx, "ringed", Vector(0, 0))
-            ctx.ringAt = st.spot + Vector(0, -(st.radius + 50))
+            ctx.ringAt = plantedSpot(st) + Vector(0, -(fieldOf(player) + 50))
             npc.Position, ctx.hitsFrom = ctx.ringAt, Game():GetFrameCount()
         end
         local npc = npcOf(ctx, "ringed")
@@ -1815,7 +1898,7 @@ S.add("MJOLNIR", "auto", { core = true }, function(plan, id)
         ctx.t = ctx.t + 1
         player.Velocity = Vector.Zero
         local st = state(player)
-        if st and (st.autoOn or st.pets) then ctx.out = true end
+        if st and (st.autoOn or st.hammers) then ctx.out = true end
         return ctx.t >= 30
     end, 31, "held 30 at 25 tears")
     plan.check("at 25 tears a hold charges as ever, nothing thrown on its own", function(player, ctx)
@@ -1840,6 +1923,8 @@ S.add("MJOLNIR", "auto", { core = true }, function(plan, id)
     plan.act(function(player, ctx)
         ctx.t, ctx.thrown, ctx.firstAt, ctx.spun, ctx.hitboxes, ctx.flew, ctx.landed, ctx.seen = 0, 0, nil, 0, 0, 0, {}, {}
         ctx.from = Game():GetFrameCount()
+        -- a turn: 12 updates at the spin's old speed, faster with the fire rate (`spinrate`)
+        ctx.turn = 12 / ConchBlessing.mjolnir.spinRate(player)
         rig.hold = RIGHT
     end)
     plan.waitUntil(function(player, ctx)
@@ -1848,7 +1933,7 @@ S.add("MJOLNIR", "auto", { core = true }, function(plan, id)
         hold(player, ctx, { "far" })
         if ctx.t == 45 then rig.hold = nil end
         local st = state(player)
-        for _, pet in ipairs(st and st.pets or {}) do
+        for _, pet in ipairs(hammersOf(st)) do
             if pet.auto and not ctx.seen[pet] then
                 ctx.seen[pet], ctx.thrown = ctx.t, ctx.thrown + 1
                 ctx.firstAt = ctx.firstAt or ctx.t
@@ -1867,30 +1952,33 @@ S.add("MJOLNIR", "auto", { core = true }, function(plan, id)
             if main[1] and main[1]:IsFlying() then ctx.flew = ctx.flew + 1 end
         end
         if ctx.t == 46 then ctx.released = player:CanShoot() and st ~= nil and st.spinAt == nil end
-        if ctx.t == 60 then ctx.alive = st and st.pets and #st.pets or 0 end
-        return ctx.t >= 45 + 150 or (ctx.t > 50 and st ~= nil and st.pets == nil)
+        if ctx.t == 60 then ctx.alive = #hammersOf(st) end
+        return ctx.t >= 45 + 150 or (ctx.t > 50 and st ~= nil and st.hammers == nil)
     end, 200, "held 45 updates, then until every hammer is gone")
-    plan.check("one each turn of the spin (12 updates), the first half a turn in, the bone not swung after the press or thrown", function(_, ctx)
+    plan.check("one each turn of the spin, the first half a turn in, the bone not swung after the press or thrown", function(_, ctx)
         local gaps, even = {}, true
         for i = 2, #(ctx.times or {}) do
             gaps[#gaps + 1] = ctx.times[i] - ctx.times[i - 1]
-            if math.abs(gaps[#gaps] - 12) > 1 then even = false end
+            if math.abs(gaps[#gaps] - ctx.turn) > 1 then even = false end
         end
-        return ctx.firstAt ~= nil and ctx.firstAt >= 5 and ctx.firstAt <= 8 and ctx.thrown >= 3 and ctx.thrown <= 4 and even
+        local half = ctx.turn / 2
+        local turns = ctx.firstAt and math.floor((45 - ctx.firstAt) / ctx.turn) or -1
+        return ctx.firstAt ~= nil and ctx.firstAt >= half and ctx.firstAt <= half + 3
+            and ctx.thrown >= turns and ctx.thrown <= turns + 1 and even
             and ctx.spun >= 40 and ctx.hitboxes == 0 and ctx.flew == 0 and ctx.released == true,
-            string.format("first at %s, thrown %d, gaps %s, spinning %d updates, hitbox updates %d, bone flying %d, attack back %s",
-                tostring(ctx.firstAt), ctx.thrown, table.concat(gaps, ","), ctx.spun, ctx.hitboxes, ctx.flew, tostring(ctx.released))
+            string.format("a turn %.1f updates; first at %s, thrown %d, gaps %s, spinning %d updates, hitbox updates %d, bone flying %d, attack back %s",
+                ctx.turn, tostring(ctx.firstAt), ctx.thrown, table.concat(gaps, ","), ctx.spun, ctx.hitboxes, ctx.flew, tostring(ctx.released))
     end)
     plan.check("each goes the farthest throw, plants and is gone 3 s after it lands, hitting the enemy", function(player, ctx)
         local lives, ok = {}, true
         for pet, at in pairs(ctx.landed) do
-            local life = (pet.done and pet.tick) or -1
+            local life = (pet.knife == nil and pet.tick) or -1
             lives[#lives + 1] = life
             if life ~= 90 then ok = false end
         end
         local landedCount = #lives
         return ok and landedCount == ctx.thrown and math.abs((ctx.reach or 0) - 3.78 * 63) < 1 and ctx.alive > 0
-            and #hitsOn("far", ctx.from) > 0 and state(player).pets == nil,
+            and #hitsOn("far", ctx.from) > 0 and state(player).hammers == nil,
             string.format("landed %d of %d, planted for %s, reach %.1f, alive at 60 %s, hits on the enemy %d", landedCount, ctx.thrown,
                 table.concat(lives, ","):sub(1, 60), ctx.reach or -1, tostring(ctx.alive), #hitsOn("far", ctx.from))
     end)
@@ -1998,7 +2086,7 @@ S.add("MJOLNIR", "crater", { probe = true }, function(plan, id)
         if ctx.t == 70 then rig.hold = nil end
         local st = state(player)
         if st and st.phase == "planted" and not ctx.crater then
-            local c = st.spots and st.spots[1] and st.spots[1].crater and st.spots[1].crater.Ref
+            local c = spotsOf(st)[1] and spotsOf(st)[1].crater and spotsOf(st)[1].crater.Ref
             ctx.crater, ctx.at = c and EntityPtr(c), ctx.t
         end
         local c = ctx.crater and ctx.crater.Ref
@@ -2268,8 +2356,9 @@ local function matrixPlan(plan, id, combos)
         plan.wait(8)
         plan.act(function(player, ctx)
             place(player)
-            -- The swing's hitbox sits 8 px out plus 0.15 px per TearRange over 260
-            -- (`cb test mjolnir swingrange`; 지뢰's +40 tiles put it 248 px out).
+            -- The swing stays 8 px out and grows with range (`swingGrow`), reaching
+            -- 8 + 64 x its growth out, so a dummy 8 + 0.15 px per TearRange over 260
+            -- out (where the engine alone would push the swing) is inside it.
             enemy(player, ctx, name, Vector(math.max(36, 8 + 0.15 * (player.TearRange - 260)), 0))
             ctx.lastDummy = name
         end)
@@ -2406,7 +2495,7 @@ S.add("MJOLNIR", "switch", { core = true }, function(plan, id)
         plan.check(label .. ": held through both keys, the charge goes on and is thrown the way of the last pressed",
             function(player, ctx)
             local st = state(player)
-            local spot = st and st.spots and st.spots[1] and st.spots[1].spot
+            local spot = plantedSpot(st)
             local dx, dy = spot and spot.X - ctx.start.X or 0, spot and spot.Y - ctx.start.Y or 0
             return spot ~= nil and dx > 40 and math.abs(dy) < 30 and (ctx.leftAt or 0) >= 47,
                 string.format("left the hand at %s, planted %.0f,%.0f from the start; %s", tostring(ctx.leftAt), dx, dy,
@@ -2499,7 +2588,7 @@ S.add("MJOLNIR", "lag", { probe = true }, function(plan, id)
                 for _, row in ipairs(top) do parts[#parts + 1] = string.format("%s %.2fms/%d", row.label, row.ms / 60, row.calls) end
             end
             return string.format("idle %s | planted %d+%d pets: full detail %s, cut %s | per update: %s", ctx.idle,
-                st and st.spots and #st.spots or 0, st and st.pets and #st.pets or 0, tostring(ctx.fullStats), stats,
+                #spotsOf(st), #hammersOf(st), tostring(ctx.fullStats), stats,
                 table.concat(parts, " | "))
         end)
         plan.act(function(_, ctx) ctx.t = 0 end)
@@ -2507,7 +2596,7 @@ S.add("MJOLNIR", "lag", { probe = true }, function(plan, id)
             ctx.t = ctx.t + 1
             local st = state(player)
             rig.hold = st ~= nil and st.phase == "planted" and ctx.t % 6 < 2 and RIGHT or nil
-            return st ~= nil and st.phase == "hand" and not st.pets and ctx.t > 10
+            return st ~= nil and st.phase == "hand" and not st.hammers and ctx.t > 10
         end, 300, label .. ": back in hand")
     end
     plan.act(function(player, ctx) for _, held in ipairs(ctx.helds or {}) do player:RemoveCollectible(held) end end)
@@ -2681,7 +2770,7 @@ S.add("MJOLNIR", "soy", { core = true }, function(plan, id)
                 if ctx.t == press then rig.hold = nil end
                 strays(player, ctx)
                 local st = state(player)
-                if st and st.spots then ctx.planted = math.max(ctx.planted, #st.spots) end
+                ctx.planted = math.max(ctx.planted, #spotsOf(st))
                 return ctx.t >= press + 45
             end, press + 46, label .. ": held " .. press)
             plan.check(string.format("%s: held %d, no tears or balls%s", label, press, press == 40 and ", the throw plants" or ""),
@@ -2851,8 +2940,7 @@ S.add("MJOLNIR", "chargerate", { probe = true }, function(plan, id)
                 if ctx.t == held then rig.hold = nil end
                 local st = state(player)
                 if st and st.phase == "planted" and not ctx.spot then
-                    local first = st.spots and st.spots[1]
-                    local spot = first and first.spot or st.spot
+                    local spot = plantedSpot(st)
                     if spot then ctx.spot = Vector(spot.X, spot.Y) end
                 end
                 return ctx.spot ~= nil or ctx.t > held + 80
@@ -2953,7 +3041,7 @@ S.add("MJOLNIR", "soytrace", { probe = true }, function(plan, id)
                 local _, hitboxes = clubs(player)
                 local main = clubs(player)[1]
                 local st = state(player)
-                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%d%s%s%s", ctx.t, ctx.t <= held and "P" or "-", w and w:GetCharge() or -1,
+                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%.0f%s%s%s", ctx.t, ctx.t <= held and "P" or "-", w and w:GetCharge() or -1,
                     #hitboxes > 0 and "H" or "", main and main:IsFlying() and "F" or "", st and st.chargeMode and "C" or "")
                 return ctx.t >= held + 14
             end, held + 15, label)
@@ -3007,7 +3095,7 @@ S.add("MJOLNIR", "chargetrace", { probe = true }, function(plan, id)
                 local main, hitboxes = clubs(player)
                 local k = main[1]
                 local spr = k and k:GetSprite()
-                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%d%s%s/%s%d", ctx.t, ctx.t <= held and "P" or "-", w and w:GetCharge() or -1,
+                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%.0f%s%s/%s%d", ctx.t, ctx.t <= held and "P" or "-", w and w:GetCharge() or -1,
                     #hitboxes > 0 and "H" or "", k and k:IsFlying() and "F" or "", spr and spr:GetAnimation():sub(1, 3) or "?",
                     spr and spr:GetFrame() or -1)
                 return ctx.t >= held + 14
@@ -3051,7 +3139,7 @@ S.add("MJOLNIR", "cstrace", { probe = true }, function(plan, id)
                 local w = player:GetWeapon(1)
                 local _, hitboxes = clubs(player)
                 local st = state(player)
-                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%d%s%s%s r%s s%s", ctx.t, ctx.t <= held and "P" or "-", w and w:GetCharge() or -1,
+                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%.0f%s%s%s r%s s%s", ctx.t, ctx.t <= held and "P" or "-", w and w:GetCharge() or -1,
                     #hitboxes > 0 and "H" or "", st and st.chargeMode and "C" or "", st and st.locked and "L" or "",
                     tostring(st and st.rises), tostring(st and st.swings))
                 return ctx.t >= held + 12
@@ -3107,7 +3195,7 @@ S.add("MJOLNIR", "roomhold", { core = true }, function(plan, id)
             local w = player:GetWeapon(1)
             local st = state(player)
             if ctx.t % 2 == 0 or (ctx.t >= 18 and ctx.t <= 26) then
-                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%d h%s%s%s%s%s", ctx.t, ctx.t <= 50 and "P" or "-", w and w:GetCharge() or -1,
+                ctx.rows[#ctx.rows + 1] = string.format("%d:%s%.0f h%s%s%s%s%s", ctx.t, ctx.t <= 50 and "P" or "-", w and w:GetCharge() or -1,
                     tostring(st and st.hold), st and st.chargeMode and "C" or "", st and st.spinAt and "S" or "", st and st.locked and "L" or "",
                     player:CanShoot() and "" or "x")
             end
@@ -3127,9 +3215,9 @@ S.add("MJOLNIR", "roomhold", { core = true }, function(plan, id)
         end
         plan.note(label, function(player, ctx)
             local st = state(player)
-            local fling = st and st.flings and st.flings[1]
-            return string.format("room %d, phase after %s, drawn reach %s | %s", Game():GetLevel():GetCurrentRoomIndex(), tostring(ctx.phase),
-                tostring(fling and fling.reach), table.concat(ctx.rows, " "))
+            local h = hammersOf(st)[1]
+            return string.format("room %d, phase after %s, reach %s | %s", Game():GetLevel():GetCurrentRoomIndex(), tostring(ctx.phase),
+                tostring(h and h.reach), table.concat(ctx.rows, " "))
         end)
         plan.act(function(_, ctx) ctx.t = 0; rig.hold = nil end)
         plan.waitUntil(function(player, ctx)
@@ -3144,6 +3232,514 @@ S.add("MJOLNIR", "roomhold", { core = true }, function(plan, id)
         end)
     end
 end)
+
+-- Probe: what an engine club made by FireKnife does with Shoot(charge, range):
+-- the farthest it gets and the update it gets there, for ranges and charges;
+-- whether its rotation follows the aim while it flies (aimed up meanwhile);
+-- its CollisionDamage from the holder and from Incubus; its sheet (dressed?);
+-- and with Flat Stone its PositionOffset every update.
+S.add("MJOLNIR", "clubshoot", { probe = true }, function(plan, id)
+    setup(plan, id)
+    plan.wait(10)
+    local function shot(label, charge, range, opts)
+        opts = opts or {}
+        plan.act(function(player, ctx)
+            place(player)
+            ctx.t, ctx.far, ctx.farAt, ctx.rows, ctx.dmg, ctx.rot = 0, 0, 0, {}, nil, {}
+            local parent = player
+            if opts.incubus then parent = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.INCUBUS)[1] or player end
+            local k = player:FireKnife(parent, 0, true, 0, 1)
+            ctx.made, ctx.from = k and EntityPtr(k), Vector(parent.Position.X, parent.Position.Y)
+            if k then k.Rotation = opts.angle or 0 end
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            rig.hold = opts.aimUp and ctx.t >= 4 and ButtonAction.ACTION_SHOOTUP or nil
+            local k = ctx.made and ctx.made.Ref and ctx.made.Ref:ToKnife()
+            if not k then return true end
+            if ctx.t == 2 then k:Shoot(charge, range) end
+            local away = k.Position - ctx.from
+            if k:IsFlying() and away:Length() > ctx.far then ctx.far, ctx.farAt, ctx.farDir = away:Length(), ctx.t, away:GetAngleDegrees() end
+            if k:IsFlying() and (k.CollisionDamage or 0) > 0 then ctx.dmg = k.CollisionDamage end
+            if ctx.t % 4 == 0 then ctx.rot[#ctx.rot + 1] = string.format("%.0f", k.Rotation) end
+            if opts.hops then ctx.rows[#ctx.rows + 1] = string.format("%d:%.1f", ctx.t, k.PositionOffset.Y) end
+            ctx.sheet = sheetOf(k)
+            return ctx.t > 6 and not k:IsFlying() or ctx.t >= 60
+        end, 61, label)
+        plan.note(label, function(player, ctx)
+            return string.format("farthest %.1f at update %d (from shot at 2), angle %.0f, dmg %s (holder %.2f), rot %s, sheet %s %s",
+                ctx.far, ctx.farAt, ctx.farDir or 0, tostring(ctx.dmg), player.Damage, table.concat(ctx.rot, ","),
+                tostring(ctx.sheet), table.concat(ctx.rows, " "))
+        end)
+        plan.act(function(_, ctx)
+            rig.hold = nil
+            local k = ctx.made and ctx.made.Ref
+            if k and k:Exists() then k:Remove() end
+        end)
+        plan.wait(5)
+    end
+    for _, range in ipairs({ 50, 100, 150, 238, 300 }) do shot("range " .. range, 1, range) end
+    for _, charge in ipairs({ 0.25, 0.5, 2, 4 }) do shot("charge " .. charge .. " range 150", charge, 150) end
+    shot("angle 90, aimed up in flight", 1, 150, { angle = 90, aimUp = true })
+    plan.act(function(player) player:AddCollectible(CollectibleType.COLLECTIBLE_FLAT_STONE, 0, false) end)
+    shot("Flat Stone range 238", 1, 238, { hops = true })
+    shot("Flat Stone range 100", 1, 100, { hops = true })
+    plan.act(function(player)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_FLAT_STONE)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_INCUBUS, 0, false)
+    end)
+    plan.wait(15)
+    shot("Incubus range 150", 1, 150, { incubus = true })
+    plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_INCUBUS) end)
+end)
+
+-- Probe: can every throw be a real engine club (user: "코드 재사용하면 이럴일
+-- 없잖아. 일관되게 망치 던지고 망치가 남아있으면")? With Technology: a club made
+-- by FireKnife (variant 1) with the holder as parent, shot on its own with
+-- Shoot(1, 150) at a 30 degree offset; then one made with the holder's club as
+-- parent (as multishot's extras are), riding a plain throw held 40. Every 3
+-- updates each club's parent, offset from the holder, flying, distance,
+-- rotation, visibility, and the lasers.
+S.add("MJOLNIR", "clubspawn", { probe = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(player) player:AddCollectible(CollectibleType.COLLECTIBLE_TECHNOLOGY, 0, false); place(player) end)
+    plan.wait(20)
+    local function watch(label, make, throw)
+        plan.act(function(player, ctx)
+            place(player)
+            ctx.t, ctx.rows, ctx.made, ctx.err = 0, {}, nil, nil
+            local ok, made = pcall(make, player)
+            if ok and made then ctx.made = EntityPtr(made) else ctx.err = tostring(made) end
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            local k = ctx.made and ctx.made.Ref and ctx.made.Ref:ToKnife()
+            throw(player, ctx, k)
+            if ctx.t % 3 == 0 then
+                local parts = {}
+                for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
+                    local kn = e:ToKnife()
+                    if kn.SubType ~= HITBOX then
+                        local at = kn.Position - player.Position
+                        parts[#parts + 1] = string.format("[%s v%d s%d par%s at%.0f,%.0f fly%s dist%.0f rot%.0f vis%s]",
+                            (k and GetPtrHash(kn) == GetPtrHash(k)) and "NEW" or "k", kn.Variant, kn.SubType,
+                            kn.Parent and (kn.Parent.Type .. "." .. kn.Parent.Variant) or "-", at.X, at.Y,
+                            tostring(kn:IsFlying()), kn:GetKnifeDistance(), kn.Rotation, tostring(kn.Visible))
+                    end
+                end
+                for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
+                    local l = e:ToLaser()
+                    local okE, endp = pcall(function() return l:GetEndPoint() end)
+                    local e2 = okE and endp and (endp - player.Position)
+                    parts[#parts + 1] = string.format("<L v%d s%d par%s end%s>", l.Variant, l.SubType,
+                        l.Parent and (l.Parent.Type .. "." .. l.Parent.Variant) or "-",
+                        e2 and string.format("%.0f,%.0f", e2.X, e2.Y) or "?")
+                end
+                ctx.rows[#ctx.rows + 1] = ctx.t .. " " .. table.concat(parts, "")
+            end
+            return ctx.t >= 75
+        end, 80, label)
+        plan.note(label, function(_, ctx)
+            return (ctx.err and ("ERR " .. ctx.err .. " | ") or "") .. table.concat(ctx.rows, " | ")
+        end)
+        plan.act(function(_, ctx)
+            rig.hold = nil
+            local k = ctx.made and ctx.made.Ref
+            if k and k:Exists() then k:Remove() end
+        end)
+        plan.wait(20)
+    end
+    -- shot at 3, held where it stops (as `pin` holds the holder's club), let
+    -- go home at 50, removed if still there at 70
+    local function shootAndPin(player, ctx, k)
+        if not k then return end
+        if ctx.t == 3 then k:Shoot(1, 150) end
+        if ctx.t > 4 and ctx.t < 50 and not ctx.spot and k:GetKnifeVelocity() <= 0 then
+            ctx.spot = Vector(k.Position.X, k.Position.Y)
+        end
+        if ctx.spot and ctx.t < 50 then
+            local to = ctx.spot - (k.Parent or player).Position
+            k:SetKnifeDistance(to:Length()); k.Rotation = to:GetAngleDegrees(); k:SetKnifeVelocity(0)
+        end
+        if ctx.t == 50 then ctx.spot = nil; k:SetKnifeVelocity(-20) end
+        if ctx.t == 70 and k:Exists() and not k:IsFlying() then k:Remove() end
+        if ctx.t % 3 == 0 then
+            ctx.rows[#ctx.rows + 1] = string.format("  ^off%.1f,%.1f h%.1f vel%.1f", k.PositionOffset.X, k.PositionOffset.Y,
+                k.Height or -1, k:GetKnifeVelocity())
+        end
+    end
+    watch("own: FireKnife(holder), Shoot(1,150)", function(player)
+        return player:FireKnife(player, 30, true, 0, 1)
+    end, shootAndPin)
+    plan.act(function(player) player:AddCollectible(CollectibleType.COLLECTIBLE_TECH_X, 0, false) end)
+    watch("own + Tech X", function(player)
+        return player:FireKnife(player, 30, true, 0, 1)
+    end, shootAndPin)
+    plan.act(function(player)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_TECH_X)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_FLAT_STONE, 0, false)
+    end)
+    watch("own + Flat Stone", function(player)
+        return player:FireKnife(player, 30, true, 0, 1)
+    end, shootAndPin)
+    plan.act(function(player)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_FLAT_STONE)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_INCUBUS, 0, false)
+    end)
+    plan.wait(20)
+    watch("own: FireKnife(Incubus)", function(player)
+        local inc = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.INCUBUS)[1]
+        return inc and player:FireKnife(inc, 30, true, 0, 1)
+    end, shootAndPin)
+    plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_INCUBUS) end)
+    watch("child: FireKnife(holder's club), thrown with it", function(player)
+        local main = clubs(player)[1]
+        return main and player:FireKnife(main, 30, true, 0, 1)
+    end, function(player, ctx, k)
+        rig.hold = ctx.t <= 40 and RIGHT or nil
+    end)
+end)
+
+-- The lasers the engine gives the thrown bone, on every drawn hammer too (user:
+-- "테크 시너지로 테크가 연결될 때, 몬스트로폐는 안되던데 망치는 공통코드아님?"): with
+-- Technology, then Tech X, a plain throw held 40, flying, planted and called
+-- back, then Monstro's Lung's drawn throw; every 4 updates each laser's
+-- variant, subtype, parent, timeout, length, angle, damage and where it starts
+-- and ends. Each hammer flying out has the engine's beam ending at it or ring
+-- on it, and keeps it planted (user: "테크 X시너지로 망치 박혔을때도 그대로 테크
+-- 레이저가 감긴다던가 테크가 나와 망치사이에 연결된다던가 해야하는데";
+-- `mjolnir_lasers.lua`); none is left once they are home.
+S.add("MJOLNIR", "techlink", {}, function(plan, id)
+    setup(plan, id)
+    local C = CollectibleType
+    for _, row in ipairs({ { "Technology", { C.COLLECTIBLE_TECHNOLOGY }, "beam" }, { "Tech X", { C.COLLECTIBLE_TECH_X }, "ring" },
+        { "Technology + Monstro's Lung", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_MONSTROS_LUNG }, "beam" },
+        { "Tech X + Monstro's Lung", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_MONSTROS_LUNG }, "ring" } }) do
+        local label, drawnKind = row[1], row[3]
+        plan.act(function(player, ctx)
+            for _, item in ipairs(row[2]) do player:AddCollectible(item, 0, false) end
+            place(player)
+            ctx.t, ctx.rows = 0, {}
+        end)
+        plan.wait(20)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            rig.hold = (ctx.t <= 40 or (ctx.t >= 90 and ctx.t <= 91)) and RIGHT or nil
+            local st = state(player)
+            if drawnKind and ctx.t >= 44 and not ctx.spots and st and st.phase == "out" then
+                -- flying out: every hammer's club has the engine's laser, ending at it (beam) or on it (ring)
+                local out, lasers, matched = {}, {}, 0
+                for _, h in ipairs(hammersOf(st, "out")) do
+                    local k = h.knife and h.knife.Ref
+                    if k then out[#out + 1] = Vector(k.Position.X, k.Position.Y) end
+                end
+                for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
+                    local l = e:ToLaser()
+                    local okE, endp = pcall(function() return l:GetEndPoint() end)
+                    lasers[#lasers + 1] = drawnKind == "ring" and l.Position or (okE and endp) or l.Position
+                end
+                for _, at in ipairs(out) do
+                    for _, laser in ipairs(lasers) do
+                        if laser:Distance(at) <= 24 then matched = matched + 1; break end
+                    end
+                end
+                ctx.spots, ctx.lasers, ctx.matched = #out, #lasers, matched
+            end
+            if ctx.t == 70 and drawnKind and st then
+                -- planted: every hammer has the same kind again, ours, on it or ending at it
+                local spots, ends, kept = {}, {}, 0
+                for _, h in ipairs(hammersOf(st, "planted")) do spots[#spots + 1] = h.spot end
+                for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
+                    local l = e:ToLaser()
+                    if l:GetData().cbMjolnirKept then
+                        kept = kept + 1
+                        local okE, endp = pcall(function() return l:GetEndPoint() end)
+                        ends[#ends + 1] = drawnKind == "ring" and l.Position or (okE and endp) or l.Position
+                    end
+                end
+                local matched = 0
+                for _, at in ipairs(spots) do
+                    for _, tip in ipairs(ends) do
+                        if tip:Distance(at) <= 24 then matched = matched + 1; break end
+                    end
+                end
+                ctx.plantedSpots, ctx.plantedLasers, ctx.plantedMatched = #spots, kept, matched
+            end
+            if ctx.t >= 38 and ctx.t % 4 == 0 and ctx.t <= 110 then
+                local k = clubs(player)[1]
+                local parts = {}
+                for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
+                    local l = e:ToLaser()
+                    local parent = l.Parent and (l.Parent.Type .. "." .. l.Parent.Variant) or "-"
+                    local from = l.Position - player.Position
+                    local okE, endp = pcall(function() return l:GetEndPoint() end)
+                    local e2 = okE and endp and (endp - player.Position) or nil
+                    local okR, radius = pcall(function() return l.Radius end)
+                    parts[#parts + 1] = string.format("[v%d s%d p%s to%d len%.0f ang%.0f dmg%.1f at%.0f,%.0f end%s circ%s r%s]", l.Variant, l.SubType,
+                        parent, l.Timeout, tonumber(l.MaxDistance) or -1, l.AngleDegrees or 0, l.CollisionDamage, from.X, from.Y,
+                        e2 and string.format("%.0f,%.0f", e2.X, e2.Y) or "?", tostring(l:IsCircleLaser()), tostring(okR and radius))
+                end
+                local cl = k and (k.Position - player.Position)
+                ctx.rows[#ctx.rows + 1] = string.format("%d %s club@%s %s", ctx.t, st and st.phase or "?",
+                    cl and string.format("%.0f,%.0f", cl.X, cl.Y) or "-", table.concat(parts, ""))
+            end
+            return ctx.t >= 110 and (st == nil or st.phase == "hand") or ctx.t >= 200
+        end, 201, label)
+        -- cut short: a line of many kilobytes swallowed the log's next lines
+        plan.note(label, function(_, ctx) return table.concat(ctx.rows, " | "):sub(1, 1500) end)
+        if drawnKind then
+            plan.check(label .. ": a " .. drawnKind .. " on every hammer flying out, one on each planted, none left once home", function(_, ctx)
+                local left = #Isaac.FindByType(EntityType.ENTITY_LASER)
+                return (ctx.spots or 0) >= 1 and ctx.matched == ctx.spots and ctx.lasers >= ctx.spots
+                    and (ctx.plantedSpots or 0) >= 1 and ctx.plantedMatched == ctx.plantedSpots
+                    -- one each: the engine joins one beam or ring to a club (24 beams on 14 once)
+                    and ctx.plantedLasers == ctx.plantedSpots and left == 0,
+                    string.format("flying out %s, lasers %s, matched %s; planted %s, kept lasers %s, matched %s; left at home %d",
+                        tostring(ctx.spots), tostring(ctx.lasers), tostring(ctx.matched), tostring(ctx.plantedSpots),
+                        tostring(ctx.plantedLasers), tostring(ctx.plantedMatched), left)
+            end)
+        end
+        plan.act(function(player) for _, item in ipairs(row[2]) do player:RemoveCollectible(item) end end)
+        plan.wait(10)
+    end
+end)
+
+-- What each item's tear effects do to the hammer's hits in every stretch of a
+-- throw (user: "그외에 또 구현안된거있으면 확인점"): the spin, the engine's club
+-- flying out, planted, the drawn flight home and back in hand. An enemy on the
+-- throw's line 60 out and one beside, luck 30; each update, every status flag
+-- an enemy gains and every entity new in the room (Type.Variant) is put down
+-- under the stretch it came in. The first row has no item, the rest are read
+-- against it. A measurement, not a test.
+local FX_FLAGS = { "FLAG_POISON", "FLAG_BURN", "FLAG_SLOW", "FLAG_CHARM", "FLAG_FEAR", "FLAG_FREEZE", "FLAG_MIDAS_FREEZE",
+    "FLAG_CONFUSION", "FLAG_SHRINK", "FLAG_BLEED_OUT", "FLAG_ICE", "FLAG_MAGNETIZED", "FLAG_BAITED", "FLAG_WEAKNESS",
+    "FLAG_BRIMSTONE_MARKED" }
+local FX_ITEMS = { "NOTHING", "SCORPIO", "FIRE_MIND", "SPIDER_BITE", "MOMS_CONTACTS", "MOMS_PERFUME", "MOMS_EYESHADOW",
+    "IRON_BAR", "IPECAC", "JACOBS_LADDER", "HAEMOLACRIA", "HOLY_LIGHT", "TECHNOLOGY_2", "PARASITOID",
+    "HEAD_OF_THE_KEEPER", "GODHEAD", "EUTHANASIA", "DEAD_ONION", "BRIMSTONE" }
+S.add("MJOLNIR", "drawnfx", {}, function(plan, id)
+    setup(plan, id)
+    for _, name in ipairs(FX_ITEMS) do
+        local item = CollectibleType["COLLECTIBLE_" .. name]
+        plan.act(function(player, ctx)
+            if item and item > 0 then player:AddCollectible(item, 0, false) end
+            player.Luck = 30
+            for _, e in ipairs(Isaac.GetRoomEntities()) do if e:IsActiveEnemy(false) then e:Remove() end end
+            place(player)
+            enemy(player, ctx, "line", Vector(60, 0))
+            enemy(player, ctx, "beside", Vector(0, 32))
+            ctx.t, ctx.stage, ctx.fx, ctx.seen, ctx.flags = 0, "hold", {}, {}, {}
+        end)
+        ready(plan, { "line", "beside" })
+        plan.act(function(_, ctx)
+            for _, e in ipairs(Isaac.GetRoomEntities()) do ctx.seen[GetPtrHash(e)] = true end
+            rig.hold = RIGHT
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            hold(player, ctx, { "line", "beside" })
+            local st = state(player)
+            local phase = st and (st.spinAt and "spin" or st.phase) or "?"
+            if phase == "hand" then phase = ctx.stage == "hold" and "press" or "caught" end
+            if ctx.stage == "hold" and ctx.t >= 70 then ctx.stage, rig.hold = "out", nil end
+            if ctx.stage == "out" and st and st.phase == "planted" then ctx.stage, ctx.plantedAt = "planted", ctx.t end
+            if ctx.stage == "planted" and ctx.t - ctx.plantedAt >= 20 then ctx.stage, rig.hold, ctx.pressAt = "recall", RIGHT, ctx.t end
+            if ctx.stage == "recall" and ctx.t - ctx.pressAt >= 2 then rig.hold = nil end
+            if ctx.stage == "recall" and st and st.phase == "hand" then ctx.stage, ctx.homeAt = "home", ctx.t end
+            local row = ctx.fx[phase] or { flags = {}, spawns = {} }
+            ctx.fx[phase] = row
+            for _, who in ipairs({ "line", "beside" }) do
+                local npc = npcOf(ctx, who)
+                ctx.flags[who] = ctx.flags[who] or {}
+                for _, flag in ipairs(FX_FLAGS) do
+                    local bit = EntityFlag[flag]
+                    local on = npc and bit and npc:HasEntityFlags(bit) or false
+                    if on and not ctx.flags[who][flag] then
+                        local key = who .. ":" .. flag:sub(6):lower()
+                        row.flags[key] = (row.flags[key] or 0) + 1
+                    end
+                    ctx.flags[who][flag] = on
+                end
+            end
+            for _, e in ipairs(Isaac.GetRoomEntities()) do
+                local hash = GetPtrHash(e)
+                if not ctx.seen[hash] then
+                    ctx.seen[hash] = true
+                    local key = e.Type .. "." .. e.Variant
+                    row.spawns[key] = (row.spawns[key] or 0) + 1
+                end
+            end
+            return ctx.stage == "home" and ctx.t - ctx.homeAt >= 10 or ctx.t >= 400
+        end, 401, name .. ": a throw from hold to hand")
+        plan.note(name, function(_, ctx)
+            local parts = {}
+            for _, phase in ipairs({ "press", "spin", "out", "planted", "back", "caught" }) do
+                local row = ctx.fx[phase]
+                if row then
+                    local bits = {}
+                    for key, n in pairs(row.flags) do bits[#bits + 1] = key .. "x" .. n end
+                    table.sort(bits)
+                    local spawned = {}
+                    for key, n in pairs(row.spawns) do spawned[#spawned + 1] = key .. "x" .. n end
+                    table.sort(spawned)
+                    parts[#parts + 1] = string.format("%s{%s|%s}", phase, table.concat(bits, " "), table.concat(spawned, " "))
+                end
+            end
+            return string.format("stage %s: %s", ctx.stage, table.concat(parts, " "))
+        end)
+        plan.act(function(player)
+            if item and item > 0 then player:RemoveCollectible(item) end
+            rig.hold = nil
+        end)
+        plan.wait(15)
+    end
+end)
+S.rows[#S.rows].manual = true
+
+-- Probe: can the charge's spin be the engine's own club (user: "지금 엔진
+-- 클럽으로 회전하고")? A club made by FireKnife and shot, then each update held
+-- `SPIN_R` out at an angle turning 30 degrees an update (a turn in 12, the
+-- spin at 1x), with an enemy north and one east on its circle, Luck 30, for
+-- 72 updates (6 turns), with each item; "clear" takes the enemies off the
+-- club's hit list every update, "hidden" holds it with Visible false (it hit
+-- nothing), "push" with that knife velocity instead of 0 (with Brimstone a
+-- club at 0.01 turns and fires Mom's Knives, at 3 or 6 none), "dressed" marks
+-- it a spin's club (`cbMjolnirSpin`), "live" holds the attack for Mjolnir's
+-- own spin and lists every club. Per row: the update of each hit on each
+-- enemy (counted from the shot), the flags they gained, what was spawned, the
+-- Mom's Knives made, how many updates the club was flying and where it was.
+local SPIN_R = 50
+S.add("MJOLNIR", "spinclub", { probe = true }, function(plan, id)
+    setup(plan, id)
+    local names = { "north", "east" }
+    for _, row in ipairs({ { "BRIMSTONE", push = 0.01 }, { "BRIMSTONE", push = 3 }, { "BRIMSTONE", push = 6 },
+        { "BRIMSTONE", live = true }, { "NOTHING", hidden = true }, { "NOTHING", push = 3 }, { "NOTHING", dressed = true },
+        { "NOTHING", live = true },
+        { "NOTHING" }, { "NOTHING", clear = true }, { "SCORPIO" }, { "JACOBS_LADDER" }, { "IPECAC" },
+        { "TECHNOLOGY" }, { "MOMS_CONTACTS" } }) do
+        local name = row[1] .. (row.clear and " clear" or "") .. (row.hidden and " hidden" or "")
+            .. (row.push and " push" or "") .. (row.dressed and " dressed" or "") .. (row.live and " live" or "")
+        local item = CollectibleType["COLLECTIBLE_" .. row[1]]
+        plan.act(function(player, ctx)
+            if item and item > 0 then player:AddCollectible(item, 0, false) end
+            player.Luck = 30
+            for _, e in ipairs(Isaac.GetRoomEntities()) do if e:IsActiveEnemy(false) then e:Remove() end end
+            place(player)
+            player.Position = Game():GetRoom():GetCenterPos()
+            enemy(player, ctx, "north", Vector(0, -SPIN_R))
+            enemy(player, ctx, "east", Vector(SPIN_R, 0))
+        end)
+        ready(plan, names)
+        plan.act(function(player, ctx)
+            ctx.t, ctx.from, ctx.flying, ctx.where, ctx.err = 0, Game():GetFrameCount(), 0, {}, nil
+            ctx.knives0 = knivesMade
+            ctx.fx, ctx.flags, ctx.seen = { flags = {}, spawns = {} }, {}, {}
+            for _, e in ipairs(Isaac.GetRoomEntities()) do ctx.seen[GetPtrHash(e)] = true end
+            if row.live then rig.hold = RIGHT return end
+            local ok, made = pcall(player.FireKnife, player, player, 0, true, 0, 1)
+            local k = ok and made and made:ToKnife() or nil
+            if not k then ctx.err = tostring(made) return end
+            ctx.seen[GetPtrHash(k)] = true
+            if row.dressed then
+                k:GetData().cbMjolnirSpin = { key = "probe", share = 1 }
+            else
+                k:GetData().cbMjolnirHammer = { share = 1, probe = true } -- not taken for the holder's own club
+            end
+            if row.hidden then k.Visible = false end
+            k.Rotation = 0
+            k:Shoot(1, 1)
+            ctx.k = EntityPtr(k)
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            hold(player, ctx, names)
+            local k = ctx.k and ctx.k.Ref and ctx.k.Ref:ToKnife()
+            if row.live and ctx.t % 6 == 0 then
+                local parts = {}
+                for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
+                    local kn = e:ToKnife()
+                    local at = kn.Position - player.Position
+                    parts[#parts + 1] = string.format("[v%d s%d spin%s fly%s vis%s dist%.0f rot%.0f at%.0f,%.0f vel%.1f dmg%.1f col%s]",
+                        kn.Variant, kn.SubType, tostring(kn:GetData().cbMjolnirSpin ~= nil), tostring(kn:IsFlying()),
+                        tostring(kn.Visible), kn:GetKnifeDistance(), kn.Rotation, at.X, at.Y, kn:GetKnifeVelocity(),
+                        kn.CollisionDamage, tostring(kn.EntityCollisionClass))
+                end
+                ctx.where[#ctx.where + 1] = ctx.t .. " " .. table.concat(parts, "")
+            end
+            if k then
+                k:SetKnifeDistance(SPIN_R)
+                k.Rotation = (ctx.t * 30) % 360
+                k:SetKnifeVelocity(row.push or 0)
+                if row.hidden then k.Visible = false end
+                if row.clear and type(k.RemoveFromHitList) == "function" then
+                    for _, who in ipairs(names) do
+                        local npc = npcOf(ctx, who)
+                        if npc then k:RemoveFromHitList(npc) end
+                    end
+                end
+                if k:IsFlying() then ctx.flying = ctx.flying + 1 end
+                if ctx.t == 3 or ctx.t == 6 or ctx.t == 40 then
+                    local at = k.Position - player.Position
+                    ctx.where[#ctx.where + 1] = string.format("t%d at %.0f,%.0f rot %.0f dist %.0f dmg %.2f", ctx.t, at.X, at.Y,
+                        k.Rotation, k:GetKnifeDistance(), k.CollisionDamage)
+                end
+            end
+            for _, who in ipairs(names) do
+                local npc = npcOf(ctx, who)
+                ctx.flags[who] = ctx.flags[who] or {}
+                for _, flag in ipairs(FX_FLAGS) do
+                    local bit = EntityFlag[flag]
+                    local on = npc and bit and npc:HasEntityFlags(bit) or false
+                    if on and not ctx.flags[who][flag] then
+                        local key = who .. ":" .. flag:sub(6):lower()
+                        ctx.fx.flags[key] = (ctx.fx.flags[key] or 0) + 1
+                    end
+                    ctx.flags[who][flag] = on
+                end
+            end
+            for _, e in ipairs(Isaac.GetRoomEntities()) do
+                local hash = GetPtrHash(e)
+                if not ctx.seen[hash] then
+                    ctx.seen[hash] = true
+                    local key = e.Type .. "." .. e.Variant .. "." .. e.SubType
+                    ctx.fx.spawns[key] = (ctx.fx.spawns[key] or 0) + 1
+                end
+            end
+            return ctx.t >= 72
+        end, 80, name .. ": the club held turning for 6 turns")
+        plan.note(name, function(_, ctx)
+            local parts = {}
+            for _, who in ipairs(names) do
+                local at = {}
+                for _, hit in ipairs(hitsOn(who, ctx.from)) do at[#at + 1] = string.format("%d:%.1f", hit.frame - ctx.from, hit.amount) end
+                local first = hitsOn(who, ctx.from)[1]
+                parts[#parts + 1] = string.format("%s hits [%s]%s", who, table.concat(at, " "),
+                    first and (" from " .. tostring(first.source) .. " extra " .. tostring(first.extra)) or "")
+            end
+            local bits, spawned = {}, {}
+            for key, n in pairs(ctx.fx.flags) do bits[#bits + 1] = key .. "x" .. n end
+            for key, n in pairs(ctx.fx.spawns) do spawned[#spawned + 1] = key .. "x" .. n end
+            table.sort(bits); table.sort(spawned)
+            return string.format("%s%s | flags {%s} | spawns {%s} | Mom's Knives %d | flying %d of %d | %s", ctx.err and ("ERR " .. ctx.err .. " | ") or "",
+                table.concat(parts, " | "), table.concat(bits, " "), table.concat(spawned, " "), knivesMade - ctx.knives0, ctx.flying, ctx.t,
+                table.concat(ctx.where, "; "))
+        end)
+        plan.act(function(player, ctx)
+            local k = ctx.k and ctx.k.Ref
+            if k and k:Exists() then k:Remove() end
+            ctx.k = nil
+            rig.hold = nil
+            if item and item > 0 then player:RemoveCollectible(item) end
+        end)
+        plan.wait(row.live and 120 or 15)
+    end
+end)
+S.rows[#S.rows].manual = true
 
 -- Probe: what other items fire with the charge: Dr. Fetus's bomb (user: "닥터
 -- 묠니르하면 폭탄이 하나 무조건 떨어지던데 이건뭐임"), and how many rockets Epic
@@ -3362,7 +3958,7 @@ S.add("MJOLNIR", "chargemode", { probe = true }, function(plan, id)
             local st = state(player)
             if ctx.t > holdFor and st and st.phase == "planted" then
                 ctx.reach[#ctx.reach + 1] = string.format("[%d: charge %.0f, %.0f px in %d]", holdFor, ctx.chargeAt,
-                    st.spot:Distance(player.Position), ctx.t - holdFor)
+                    plantedSpot(st):Distance(player.Position), ctx.t - holdFor)
                 return true
             end
             return ctx.t > holdFor + 80
@@ -3448,7 +4044,7 @@ S.add("MJOLNIR", "chargethrow", { core = true }, function(plan, id)
             local st = state(player)
             local phase = st and st.phase or "?"
             if ctx.phases[#ctx.phases] ~= phase then ctx.phases[#ctx.phases + 1] = phase end
-            if st and st.spots then ctx.spotsMax = math.max(ctx.spotsMax, #st.spots) end
+            ctx.spotsMax = math.max(ctx.spotsMax, #spotsOf(st))
             local main = clubs(player)
             if main[1] and main[1]:IsFlying() then ctx.flew = ctx.flew + 1 end
             if phase == "planted" and not ctx.pressAt then ctx.pressAt = ctx.t + 20 end
@@ -3672,6 +4268,49 @@ end)
 -- "인큐 + 페어도 적용되게 못하나?"): it wears the hammer, club and whoosh, hits
 -- for its share of the holder's 1x (vanilla gave it 3x: Incubus 7.88, a Twisted
 -- Pair baby 3.94 at Damage 3.5) and rolls its own lightning at that share.
+-- An Incubus's club through one tapped swing, per update: flying, animation
+-- and frame, knife distance, shown, collision. Probe only (`cb test mjolnir petswing`).
+S.add("MJOLNIR", "petswing", { probe = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(player) player:AddCollectible(CollectibleType.COLLECTIBLE_INCUBUS, 0, false); place(player) end)
+    plan.wait(20)
+    plan.act(function(player, ctx)
+        for _, e in ipairs(Isaac.GetRoomEntities()) do if e:IsActiveEnemy(false) then e:Remove() end end
+        enemy(player, ctx, "front", Vector(60, 0))
+        ctx.t, ctx.log, ctx.from = 0, {}, Game():GetFrameCount()
+        rig.hold = RIGHT
+    end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        player.Velocity = Vector.Zero
+        hold(player, ctx, { "front" })
+        for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_FAMILIAR)) do
+            local f = e:ToFamiliar()
+            if f and f.Player and GetPtrHash(f.Player) == GetPtrHash(player) then
+                f.Position, f.Velocity = player.Position + Vector(0, 24), Vector.Zero
+            end
+        end
+        if ctx.t == 3 then rig.hold = nil end
+        for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
+            local k = e:ToKnife()
+            local parent = k and (k.SubType == 4 and k:GetHitboxParentKnife() or k)
+            local fam = parent and parent.Parent and parent.Parent.Type == EntityType.ENTITY_FAMILIAR and parent.Parent
+            if fam and #ctx.log < 40 then
+                local s = k:GetSprite()
+                local rel = k.Position - player.Position
+                ctx.log[#ctx.log + 1] = string.format("%d%s %s%d at %.0f,%.0f fam %.0f,%.0f col%d ss%.2f", ctx.t, k.SubType == 4 and "H" or "C",
+                    s:GetAnimation(), s:GetFrame(), rel.X, rel.Y, (fam.Position - player.Position).X, (fam.Position - player.Position).Y,
+                    k.EntityCollisionClass, k.SpriteScale.X)
+            end
+        end
+        return ctx.t >= 20
+    end, 21, "one tapped swing")
+    plan.note("Incubus club", function(player, ctx)
+        return table.concat(ctx.log, " | "):sub(1, 1200) .. " || hits " .. describe(hitsOn("front", ctx.from))
+    end)
+    plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_INCUBUS) end)
+end)
+
 S.add("MJOLNIR", "familiars", { core = true }, function(plan, id)
     setup(plan, id)
     local function bare(k)
@@ -3697,7 +4336,7 @@ S.add("MJOLNIR", "familiars", { core = true }, function(plan, id)
         plan.wait(20)
         plan.act(function(player, ctx)
             for _, e in ipairs(Isaac.GetRoomEntities()) do if e:IsActiveEnemy(false) then e:Remove() end end
-            enemy(player, ctx, "front", Vector(60, 0))
+            enemy(player, ctx, "front", Vector(40, 0))
             ctx.t, ctx.from, ctx.bare, ctx.worn, ctx.met = 0, Game():GetFrameCount(), 0, 0, {}
             rig.hold = RIGHT
         end)
@@ -3705,6 +4344,14 @@ S.add("MJOLNIR", "familiars", { core = true }, function(plan, id)
             ctx.t = ctx.t + 1
             player.Velocity = Vector.Zero
             hold(player, ctx, { "front" })
+            -- Incubus trails behind the holder, past its swing's reach (0.8 of
+            -- the holder's) of the enemy in front: each familiar is held beside
+            for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_FAMILIAR)) do
+                local f = e:ToFamiliar()
+                if f and f.Player and GetPtrHash(f.Player) == GetPtrHash(player) then
+                    f.Position, f.Velocity = player.Position + Vector(0, 16), Vector.Zero
+                end
+            end
             if ctx.t == 3 then rig.hold = nil end
             for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
                 local k = e:ToKnife()
@@ -3861,7 +4508,8 @@ S.add("MJOLNIR", "shots", { core = true }, function(plan, id)
         local shown = 0
         for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
             local k = e:ToKnife()
-            if k and k.SubType ~= 4 and (k.Variant == 1 or k.Variant == 2) and k.Visible then shown = shown + 1 end
+            -- a spin's club is seen through (alpha 0): the hammer is drawn there
+            if k and k.SubType ~= 4 and (k.Variant == 1 or k.Variant == 2) and k.Visible and k.Color.A > 0 then shown = shown + 1 end
         end
         return shown
     end
@@ -3910,9 +4558,12 @@ S.add("MJOLNIR", "shots", { core = true }, function(plan, id)
             end
             if ctx.t == 40 then rig.hold = nil end
             if ctx.t == (row.lob and 130 or 100) then
-                local planted = 0
-                for _, pet in ipairs(st and st.pets or {}) do if pet.state == "planted" then planted = planted + 1 end end
-                ctx.planted = { tostring(st and st.phase), st and st.spots and #st.spots or 0, planted }
+                local mine, theirs = 0, 0
+                for _, h in ipairs(spotsOf(st)) do
+                    local home = h.home and h.home.Ref
+                    if home and GetPtrHash(home) == GetPtrHash(player) then mine = mine + 1 else theirs = theirs + 1 end
+                end
+                ctx.planted = { tostring(st and st.phase), mine, theirs }
             end
             return ctx.t >= (row.lob and 130 or 100)
         end, 131, item .. ": a 40-update hold")
@@ -3940,13 +4591,13 @@ S.add("MJOLNIR", "shots", { core = true }, function(plan, id)
             ctx.t = ctx.t + 1
             local st = state(player)
             rig.hold = st ~= nil and st.phase == "planted" and ctx.t % 6 < 2 and RIGHT or nil
-            return st ~= nil and st.phase == "hand" and not st.pets and ctx.t > 10
+            return st ~= nil and st.phase == "hand" and not st.hammers and ctx.t > 10
         end, 300, item .. ": called back")
         plan.check(item .. ": every hammer back, the holder's and the familiars' clubs in hand", function(player)
             local st = state(player)
             local shown = clubsShown(player)
-            return st ~= nil and st.phase == "hand" and not st.pets and shown >= 1 + pets,
-                string.format("phase %s, pets out %s, %d clubs shown", tostring(st and st.phase), tostring(st and st.pets ~= nil), shown)
+            return st ~= nil and st.phase == "hand" and not st.hammers and shown >= 1 + pets,
+                string.format("phase %s, pets out %s, %d clubs shown", tostring(st and st.phase), tostring(st and st.hammers ~= nil), shown)
         end)
     end
     plan.act(function(player, ctx) for _, held in ipairs(ctx.helds or {}) do player:RemoveCollectible(held) end end)
@@ -3967,6 +4618,124 @@ end)
 -- Probe: how far a swing really reaches (user: "실제 공격범위만큼 돌리는걸로해줘"),
 -- in front and to the side, per range: the farthest distance an enemy is hit
 -- from, and the hitboxes' geometry (centre distance, Size, SizeMulti, Scale).
+-- What the engine moves when range pushes the swing's hitbox out: per update
+-- of a swing to the right, the club's and the hitbox's knife distance, their
+-- distance from the player, Size, Scale, RotationOffset and PositionOffset.
+-- Probe only (`cb test mjolnir swingbox`).
+S.add("MJOLNIR", "swingbox", { probe = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(_, ctx) ctx.cleanupFns = ctx.cleanupFns or {}; table.insert(ctx.cleanupFns, function() forcedRange = nil end) end)
+    for _, range in ipairs({ 260, 700 }) do
+        plan.act(function(player, ctx)
+            forcedRange = range
+            player:AddCacheFlags(CacheFlag.CACHE_RANGE)
+            player:EvaluateItems()
+        end)
+        plan.wait(30)
+        plan.act(function(player, ctx) place(player); ctx.t, ctx.log = 0, {}; rig.hold = RIGHT end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            if ctx.t > 3 then rig.hold = nil end
+            local main, hitboxes = clubs(player)
+            local function row(tag, k)
+                local function n(f) local ok, v = pcall(f); return ok and v or -1 end
+                ctx.log[#ctx.log + 1] = string.format("%d%s d%.1f far%.1f ang%.0f sz%.1f sc%.2f ro%.0f po%.1f,%.1f", ctx.t, tag,
+                    n(function() return k:GetKnifeDistance() end), k.Position:Distance(player.Position),
+                    (k.Position - player.Position):GetAngleDegrees(), k.Size, k.Scale or -1, k.RotationOffset or -1,
+                    k.PositionOffset.X, k.PositionOffset.Y)
+            end
+            if #hitboxes > 0 and #ctx.log < 40 then
+                for _, k in ipairs(main) do row("C", k) end
+                for _, k in ipairs(hitboxes) do row("H", k) end
+            end
+            return ctx.t >= 14
+        end, 15, "swing at range " .. range)
+        plan.note("range " .. range, function(player, ctx)
+            return ("TearRange %.0f: "):format(player.TearRange) .. table.concat(ctx.log, " | "):sub(1, 1400)
+        end)
+    end
+    plan.act(function(player)
+        forcedRange = nil
+        player:AddCacheFlags(CacheFlag.CACHE_RANGE)
+        player:EvaluateItems()
+    end)
+end)
+
+-- Range grows the swing where it is instead of pushing it out (see
+-- `swingGrow`; user: "때리는 위치가아니라 그냥 때리는 범위가 전체적으로 커지는건데"):
+-- which enemies in front, to the side and behind a swing to the right hits at
+-- TearRange 260 and 700, and how far out the hitbox goes (`cb test mjolnir swingarea`).
+S.add("MJOLNIR", "swingarea", { core = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(_, ctx)
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        table.insert(ctx.cleanupFns, function() forcedRange = nil end)
+    end)
+    local spots = {}
+    for _, distance in ipairs({ 16, 40, 72, 96, 120, 136, 160 }) do spots[#spots + 1] = { "front", distance, 0, distance } end
+    for _, distance in ipairs({ 24, 48 }) do spots[#spots + 1] = { "side", 0, distance, distance } end
+    for _, distance in ipairs({ 24, 40 }) do spots[#spots + 1] = { "back", -distance, 0, distance } end
+    local function set(list) local s = {}; for _, v in ipairs(list) do s[v] = true end; return s end
+    for _, range in ipairs({ 260, 700 }) do
+        plan.act(function(player, ctx)
+            forcedRange = range
+            player:AddCacheFlags(CacheFlag.CACHE_RANGE)
+            player:EvaluateItems()
+            ctx.far, ctx.hit, ctx.missed = 0, { front = {}, side = {}, back = {} }, 0
+        end)
+        plan.wait(4)
+        for _, spot in ipairs(spots) do
+            local side, dx, dy, distance = spot[1], spot[2], spot[3], spot[4]
+            plan.act(function(player, ctx)
+                place(player)
+                for _, e in ipairs(Isaac.GetRoomEntities()) do if e:IsActiveEnemy(false) then e:Remove() end end
+                enemy(player, ctx, "d", Vector(dx, dy))
+                ctx.t, ctx.from, ctx.swungAt = 0, Game():GetFrameCount(), nil
+            end)
+            plan.wait(2)
+            plan.act(function(_, ctx) ctx.t = 0; rig.hold = RIGHT end)
+            plan.waitUntil(function(player, ctx)
+                ctx.t = ctx.t + 1
+                player.Velocity = Vector.Zero
+                hold(player, ctx, { "d" })
+                local _, hitboxes = clubs(player)
+                if #hitboxes > 0 and not ctx.swungAt then ctx.swungAt = ctx.t end
+                if ctx.swungAt or ctx.t > 40 then rig.hold = nil end
+                for _, h in ipairs(hitboxes) do ctx.far = math.max(ctx.far, h.Position:Distance(player.Position)) end
+                return (ctx.swungAt and ctx.t >= ctx.swungAt + 14) or ctx.t > 60
+            end, 61, side .. " " .. distance)
+            plan.act(function(_, ctx)
+                if not ctx.swungAt then ctx.missed = ctx.missed + 1
+                elseif #hitsOn("d", ctx.from) > 0 then ctx.hit[side][#ctx.hit[side] + 1] = distance end
+            end)
+        end
+        local function report(player, ctx)
+            return string.format("TearRange %.0f: hitbox out to %.1f, no swing %d; hit front [%s], side [%s], back [%s]",
+                player.TearRange, ctx.far, ctx.missed, table.concat(ctx.hit.front, ","), table.concat(ctx.hit.side, ","),
+                table.concat(ctx.hit.back, ","))
+        end
+        if range == 260 then
+            plan.check("at 260 the engine's own swing: in front to 72, not 96, nothing behind", function(player, ctx)
+                local front, back = set(ctx.hit.front), set(ctx.hit.back)
+                return ctx.missed == 0 and front[16] and front[40] and front[72] and not front[96] and not next(back),
+                    report(player, ctx)
+            end)
+        else
+            plan.check("at 700 the hitbox stays by the holder and the swing grows: in front from 16 to 136 (the engine's 8 + 0.15 x 440 + 64), not 160, not behind", function(player, ctx)
+                local front, back = set(ctx.hit.front), set(ctx.hit.back)
+                return ctx.missed == 0 and ctx.far <= 12 and front[16] and front[40] and front[72] and front[96] and front[120]
+                    and front[136] and not front[160] and not next(back), report(player, ctx)
+            end)
+        end
+    end
+    plan.act(function(player)
+        forcedRange = nil
+        player:AddCacheFlags(CacheFlag.CACHE_RANGE)
+        player:EvaluateItems()
+    end)
+end)
+
 S.add("MJOLNIR", "reach", { probe = true }, function(plan, id)
     setup(plan, id)
     plan.act(function(_, ctx) ctx.cleanupFns = ctx.cleanupFns or {}; table.insert(ctx.cleanupFns, function() forcedRange = nil end) end)
@@ -4184,12 +4953,8 @@ S.add("MJOLNIR", "inputs", { probe = true }, function(plan, id)
                 ctx.pressed = press and ctx.pressed + 1 or 0
                 local main = clubs(player)
                 local flying = main[1] ~= nil and main[1]:IsFlying()
-                local out = 0
-                if flying and not (st and st.drawn) then out = out + 1 end
-                for _, f in ipairs(st and st.flings or {}) do if not f.landed then out = out + 1 end end
-                for _, b in ipairs(st and st.returns or {}) do if not b.done then out = out + 1 end end
-                if st and st.drawn and st.phase == "planted" then out = out + #(st.spots or {}) end
-                if flying and not (st and st.drawn) and st and st.phase == "planted" then out = math.max(out, 1) end
+                local out = flying and 1 or 0
+                for _, h in ipairs(hammersOf(st)) do if not h.auto then out = out + 1 end end
                 ctx.most = math.max(ctx.most, out)
                 local w = player:GetWeapon(1)
                 if flying and not ctx.flying then
@@ -4198,7 +4963,7 @@ S.add("MJOLNIR", "inputs", { probe = true }, function(plan, id)
                 end
                 if c.phase ~= ctx.lastPhase then
                     ctx.events[#ctx.events + 1] = string.format("t%d %s>%s%s (press %d, charge %.0f, can shoot %s)", c.t,
-                        ctx.lastPhase, c.phase, st and st.drawn and " drawn" or "", ctx.pressed, w and w:GetCharge() or -1,
+                        ctx.lastPhase, c.phase, "", ctx.pressed, w and w:GetCharge() or -1,
                         tostring(player:CanShoot()))
                 end
                 ctx.flying, ctx.lastPhase = flying, c.phase
@@ -4250,7 +5015,7 @@ S.add("MJOLNIR", "spent", { core = true }, function(plan, id)
             local st = state(player)
             local phase = st and st.phase or "?"
             local main = clubs(player)
-            local flying = main[1] ~= nil and main[1]:IsFlying() or (st ~= nil and st.drawn == true and phase == "out")
+            local flying = main[1] ~= nil and main[1]:IsFlying() or phase == "out"
             if flying and not ctx.flying then
                 ctx.throws = ctx.throws + 1
                 if ctx.throws == 2 then ctx.secondAt = ctx.t end
@@ -4294,7 +5059,7 @@ S.add("MJOLNIR", "spent", { core = true }, function(plan, id)
             if ctx.t == 50 then rig.hold = nil end
             local st = state(player)
             local main = clubs(player)
-            local flying = main[1] ~= nil and main[1]:IsFlying() or (st ~= nil and st.drawn == true and st.phase == "out")
+            local flying = main[1] ~= nil and main[1]:IsFlying() or (st ~= nil and st.phase == "out")
             if flying and not ctx.flying then ctx.throws = ctx.throws + 1 end
             ctx.flying = flying
             return ctx.t > 50 and ctx.throws > 0 or ctx.t > 90
@@ -4317,10 +5082,12 @@ end)
 -- 이거는 번개안되는 내데미지 피해로", then "돌리는것도 번개 터지게 해주고, 실제
 -- 공격범위만큼 돌리는걸로해줘"): an enemy beside the holder and one 60 out (a
 -- swing reaches 64) take the holder's damage as the head passes, each hit
--- calling a bolt at luck 30; one 100 out is never touched.
+-- calling a bolt at luck 30; one 100 out is never touched. At 3.3 tears, where
+-- the spin turns at its old speed (see `spinrate`).
 S.add("MJOLNIR", "spin", { core = true }, function(plan, id)
     setup(plan, id)
     plan.act(function(player, ctx)
+        setFireDelay(player, 8)
         player.Luck = 30
         enemy(player, ctx, "beside", Vector(0, 32))
         enemy(player, ctx, "out", Vector(-60, 0))
@@ -4351,6 +5118,68 @@ S.add("MJOLNIR", "spin", { core = true }, function(plan, id)
         rig.hold = st ~= nil and st.phase == "planted" and ctx.t % 6 < 2 and RIGHT or nil
         return st ~= nil and st.phase == "hand" and player:CanShoot() and ctx.t > 10
     end, 180, "back in hand")
+    plan.act(function(player) setFireDelay(player, nil) end)
+end)
+
+-- The spin turns with the fire rate (user: "돌리는 속도 스탯 비례해서 빠르게
+-- 해도되나?", "연사 비례하고 연사가 높아야 지금수준으로 되게 해줘", "좀 더 빠르게
+-- 할 수는 있는데 적당히 조절하라는거였어", "기본연사때 너무 느린데 저점 보완에
+-- 고점 고정하는법없나"), an enemy beside hit once a turn (user: "같이 빨라짐"):
+-- the updates between its hits are a turn, 12 / the rate (12 at 3.3 tears, the
+-- old speed; 8 at 15, the fastest; 18.8 at Mjolnir's own 1.36).
+S.add("MJOLNIR", "spinrate", { core = true }, function(plan, id)
+    setup(plan, id)
+    local M = ConchBlessing.mjolnir
+    plan.act(function(player, ctx)
+        player.Luck = -10
+        ctx.rows, ctx.bad = {}, 0
+        enemy(player, ctx, "beside", Vector(0, 32))
+    end)
+    ready(plan, { "beside" })
+    for _, delay in ipairs({ false, 8, 1 }) do
+        local label = delay and string.format("MaxFireDelay %d", delay) or "own rate"
+        plan.act(function(player, ctx)
+            setFireDelay(player, delay or nil)
+            ctx.t, ctx.from, ctx.rate = 0, nil, nil
+            rig.hold = RIGHT
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            hold(player, ctx, { "beside" })
+            local st = state(player)
+            if st and st.spinAt and not ctx.from then ctx.from, ctx.rate = Game():GetFrameCount(), st.spinRate end
+            -- three turns once spinning
+            return ctx.rate ~= nil and Game():GetFrameCount() - ctx.from >= 3 * 12 / ctx.rate + 4
+        end, 200, label .. ": spun three turns")
+        plan.act(function(player, ctx)
+            local frames = {}
+            for _, hit in ipairs(hitsOn("beside", ctx.from)) do
+                if math.abs(hit.amount - player.Damage) <= 0.01 * player.Damage + 0.001 then frames[#frames + 1] = hit.frame end
+            end
+            local gaps = {}
+            for i = 2, #frames do gaps[#gaps + 1] = frames[i] - frames[i - 1] end
+            local want = 12 / ctx.rate
+            local ok = #gaps >= 2
+            for _, g in ipairs(gaps) do if math.abs(g - want) > 1.5 then ok = false end end
+            if not ok then ctx.bad = ctx.bad + 1 end
+            ctx.rows[#ctx.rows + 1] = string.format("%s: %.1f tears, rate %.2f, turn %.1f, hits every [%s]", label,
+                30 / (player.MaxFireDelay + 1), ctx.rate, want, table.concat(gaps, " "))
+            rig.hold, ctx.t = nil, 0
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            local st = state(player)
+            rig.hold = st ~= nil and st.phase == "planted" and ctx.t % 6 < 2 and RIGHT or nil
+            return st ~= nil and st.phase == "hand" and player:CanShoot() and ctx.t > 10
+        end, 300, label .. ": back in hand")
+    end
+    plan.check("the spin turns with the fire rate, an enemy beside hit once a turn", function(player, ctx)
+        local d = M.data
+        return ctx.bad == 0 and #ctx.rows == 3, table.concat(ctx.rows, " | ")
+            .. string.format(" (%.2fx from %.1f tears, by the square root below, at least %.2fx)", d.spinMax, d.spinTopTears, d.spinMin)
+    end)
+    plan.act(function(player) setFireDelay(player, nil) end)
 end)
 
 -- Flat Stone (user: "Flat Stone은 퉁퉁 튕기잖아. 튕길때마다 번개치고 마지막에 멈추는거"):
@@ -4359,39 +5188,56 @@ S.add("MJOLNIR", "flatstone", { core = true }, function(plan, id)
     setup(plan, id)
     plan.act(function(player) player:AddCollectible(CollectibleType.COLLECTIBLE_FLAT_STONE, 0, false); player.Luck = -10 end)
     plan.wait(8)
-    plan.act(function(_, ctx) ctx.t, ctx.phases, ctx.flew, ctx.high = 0, {}, 0, 0; rig.hold = RIGHT end)
+    -- The engine hops the thrown club (`cb test mjolnir clubshoot`); enemies
+    -- wait beside the throw's line every 40 px, so wherever a hop comes down
+    -- one is within the strike's reach.
+    local lanes = {}
+    for i = 1, 6 do lanes[i] = "lane" .. i end
+    plan.act(function(player, ctx)
+        for i, name in ipairs(lanes) do enemy(player, ctx, name, Vector(20 + 40 * i, 28)) end
+    end)
+    ready(plan, lanes)
+    plan.act(function(_, ctx)
+        ctx.t, ctx.phases, ctx.flew, ctx.high, ctx.touches, ctx.plantFrame = 0, {}, 0, 0, 0, nil
+        ctx.lastH, ctx.falling, ctx.from = nil, false, Game():GetFrameCount()
+        rig.hold = RIGHT
+    end)
     plan.waitUntil(function(player, ctx)
         ctx.t = ctx.t + 1
         player.Velocity = Vector.Zero
+        hold(player, ctx, lanes)
         if ctx.t == 70 then rig.hold = nil end
         local st = state(player)
         local phase = st and st.phase or "?"
         if ctx.phases[#ctx.phases] ~= phase then ctx.phases[#ctx.phases + 1] = phase end
         local main = clubs(player)
         if main[1] and main[1]:IsFlying() then ctx.flew = ctx.flew + 1 end
-        local f = st and st.flings and st.flings[1]
-        if f then
-            ctx.high = math.max(ctx.high, f.height or 0)
-            ctx.hops = #(f.hops or {})
-            -- an enemy waits beside where the first hop comes down
-            if not ctx.placed and f.hops then
-                ctx.placed = true
-                local touch = f.from + f.dir * f.hops[1].to
-                local npc = enemy(player, ctx, "touchdown", Vector(0, 0))
-                npc.Position = touch + Vector(0, 28)
-                ctx.enemies.touchdown.offset = npc.Position - player.Position
+        local h = hammersOf(st)[1]
+        local k = h and h.state == "out" and h.knife and h.knife.Ref
+        if k then
+            local height = (h.rest or 0) - k.PositionOffset.Y
+            ctx.high = math.max(ctx.high, height)
+            if ctx.lastH and ctx.falling and height > ctx.lastH + 0.5 and ctx.lastH < 6 then ctx.touches = ctx.touches + 1 end
+            ctx.falling = ctx.lastH ~= nil and height < ctx.lastH - 0.5
+            ctx.lastH = height
+        end
+        if phase == "planted" and not ctx.plantFrame then ctx.plantFrame = Game():GetFrameCount() end
+        return ctx.t > 70 and phase == "planted" or ctx.t > 150
+    end, 151, "charged, thrown, hopped and planted")
+    plan.check("the engine's club hopped, each touchdown struck an enemy beside it (3x), and it planted", function(player, ctx)
+        local bolts = 0
+        for _, name in ipairs(lanes) do
+            for _, hit in ipairs(hitsOn(name, ctx.from)) do
+                if hit.frame < (ctx.plantFrame or math.huge) and math.abs(hit.amount - bolt(player)) <= 0.02 * bolt(player) then
+                    bolts = bolts + 1
+                end
             end
         end
-        hold(player, ctx, ctx.placed and { "touchdown" } or {})
-        return ctx.t > 70 and phase == "planted" or ctx.t > 150
-    end, 151, "charged, thrown, skipped and planted")
-    plan.check("the throw skipped, a touchdown struck the enemy beside it (3x), and it planted", function(player, ctx)
-        local list = hitsOn("touchdown")
         local path = table.concat(ctx.phases, ">")
-        return path == "hand>out>planted" and ctx.flew == 0 and (ctx.hops or 0) >= 3 and ctx.high > 10
-            and count(list, bolt(player)) >= 1,
-            string.format("phases %s, club flying %d, hops %s, highest %.1f, hits %s", path, ctx.flew, tostring(ctx.hops),
-                ctx.high, describe(list))
+        local h = spotsOf(state(player))[1]
+        return path == "hand>out>planted" and ctx.flew == 0 and ctx.touches >= 1 and ctx.high > 10 and bolts >= ctx.touches,
+            string.format("phases %s, bone flying %d, touchdowns %d, highest %.1f, bolts before the plant %d, planted %.0f px out",
+                path, ctx.flew, ctx.touches, ctx.high, bolts, h and h.spot:Distance(player.Position) or -1)
     end)
     plan.act(function(_, ctx) ctx.t = 0 end)
     plan.waitUntil(function(player, ctx)
@@ -4424,8 +5270,8 @@ S.add("MJOLNIR", "field", { probe = true }, function(plan, id)
             plan.act(function(player, ctx)
                 for _, e in ipairs(Isaac.GetRoomEntities()) do if e:IsActiveEnemy(false) then e:Remove() end end
                 local st = state(player)
-                ctx.spot, ctx.radius = st.spot, st.radius
-                local at = way == "inside" and st.spot + Vector(0, st.radius * 0.5) or st.spot + Vector(0, st.radius + 70)
+                ctx.spot, ctx.radius = plantedSpot(st), fieldOf(player)
+                local at = way == "inside" and plantedSpot(st) + Vector(0, fieldOf(player) * 0.5) or plantedSpot(st) + Vector(0, fieldOf(player) + 70)
                 local npc = Isaac.Spawn(kind[2], kind[3], 0, at, Vector.Zero, nil):ToNPC()
                 npc:ClearEntityFlags(EntityFlag.FLAG_APPEAR)
                 rig.tracked = { [GetPtrHash(npc)] = kind[1] }
@@ -4549,5 +5395,10 @@ end)
 TestBench.register({ command = FORGOTTEN, tag = "ItemTest:MJOLNIR", duration = "a fresh run as the Forgotten",
     restartCommand = "restart 16", finalRestartCommand = "restart 0",
     resetReason = "the Forgotten needs his own fresh run", cleanup = H.cleanup, build = forgotten })
+
+-- The Thor set's benches (item_test_thor.lua) drive the same rig and helpers.
+ConchBlessing.mjolnirBench = { rig = rig, arm = arm, place = place, give = give, enemy = enemy, npcOf = npcOf,
+    hold = hold, ready = ready, swing = swing, setup = setup, requireApi = requireApi, clubs = clubs,
+    sheetOf = sheetOf, hitsOn = hitsOn, describe = describe, count = count, state = state, RIGHT = RIGHT, LEFT = LEFT }
 
 return C

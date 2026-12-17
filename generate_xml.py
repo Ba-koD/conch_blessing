@@ -956,27 +956,61 @@ def validate_costume_anm2(path):
                 raise ValueError(f"Empty costume frame: {path}")
 
 
-def create_costumes_xml(items, output_path):
-    """Bind costumes to the SAME local IDs/types as generated items.xml."""
+# Costumes no item carries (type "none", null costumes), put on by code: the
+# Thor set's look (eyes, beard, cape and armour) is ISP's set `Costume`
+# (scripts/items/sets/thor.lua, drawn by docs/previews/thor-set/costume.py). Their IDs are null-costume IDs, a namespace
+# apart from the items'; code finds them by path (Isaac.GetCostumeIdByPath).
+# Priority -1: a vanilla costume on the same layer still shows. `flying`: the
+# engine gives a flying player's body layers only to costumes marked
+# isFlying (`cb test mjolnir thor_set`: with Fate the look's body1 went to no
+# costume, without flight to it); the Thor set always flies.
+NULL_COSTUMES = [
+    ('characters/conch_thor.anm2', -1, {'flying': True}),
+]
+
+
+def checked_costume_path(key, path):
+    if (not isinstance(path, str) or not path.startswith('characters/')
+            or not path.endswith('.anm2') or '..' in path or '\\' in path):
+        raise ValueError(f"Invalid costume definition for {key}: {path}")
+    if not os.path.isfile(os.path.join('resources', 'gfx', path)):
+        raise ValueError(f"Missing costume ANM2 for {key}: {path}")
+    validate_costume_anm2(os.path.join('resources', 'gfx', path))
+    return path
+
+
+def create_costumes_xml(items, output_path, null_costumes=None):
+    """Bind costumes to the SAME local IDs/types as generated items.xml, then the
+    null costumes."""
     root = ET.Element("costumes", anm2root="gfx/")
+    rows = []
     for local_id, (key, info) in enumerate(items.items()):
         if 'costume' not in info:
             continue
-        path = info['costume']
         item_type = info.get('type') or ('active' if info.get('maxcharges') is not None else 'passive')
-        if (not isinstance(path, str) or not path.startswith('characters/')
-                or not path.endswith('.anm2') or '..' in path or '\\' in path
-                or item_type not in {'passive', 'active', 'familiar', 'trinket'}):
-            raise ValueError(f"Invalid costume definition for {key}: {path}")
-        if not os.path.isfile(os.path.join('resources', 'gfx', path)):
-            raise ValueError(f"Missing costume ANM2 for {key}: {path}")
-        validate_costume_anm2(os.path.join('resources', 'gfx', path))
+        if item_type not in {'passive', 'active', 'familiar', 'trinket'}:
+            raise ValueError(f"Invalid costume definition for {key}: {info['costume']}")
+        rows.append((key, info, local_id, item_type, checked_costume_path(key, info['costume'])))
+    nulls = []
+    for null_id, row in enumerate(NULL_COSTUMES if null_costumes is None else null_costumes, 1):
+        path, priority = row[0], row[1]
+        flags = row[2] if len(row) > 2 else {}
+        if set(flags) - {'flying'} or any(type(v) is not bool for v in flags.values()):
+            raise ValueError(f"Invalid costume flags for {path}: {flags}")
+        nulls.append((null_id, checked_costume_path(path, path), priority, flags))
+    for key, info, local_id, item_type, path in rows:
         costume = ET.SubElement(root, "costume", id=str(local_id), type=item_type, anm2path=path)
         if 'costume_priority' in info:
             priority = info['costume_priority']
             if type(priority) is not int or not -2147483648 <= priority <= 2147483647:
                 raise ValueError(f"Invalid costume priority for {key}: {priority}")
             costume.set('priority', str(priority))
+    for null_id, path, priority, flags in nulls:
+        if type(priority) is not int or not -2147483648 <= priority <= 2147483647:
+            raise ValueError(f"Invalid costume priority for {path}: {priority}")
+        costume = ET.SubElement(root, "costume", id=str(null_id), type="none", anm2path=path, priority=str(priority))
+        if flags.get('flying'):
+            costume.set('isFlying', 'true')
     xml_str = minidom.parseString(ET.tostring(root)).toprettyxml(indent="    ")
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
     with open(output_path, 'w', encoding='utf-8') as f:

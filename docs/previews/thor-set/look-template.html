@@ -1,0 +1,1072 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>토르 세트 생김새 후보</title>
+<style>
+  body { background: #16141a; color: #e8e6e3; font: 14px/1.55 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; margin: 18px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  h2 { font-size: 16px; margin: 26px 0 6px; }
+  .note { color: #a9a3b0; font-size: 12.5px; max-width: 1100px; }
+  .row { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
+  .card { background: #211e25; border: 2px solid #3a3540; border-radius: 6px; padding: 8px; cursor: pointer; }
+  .card.sel { border-color: #62b8ff; }
+  .card h3 { font-size: 13px; margin: 0 0 6px; font-weight: 600; }
+  .card .sub { font-size: 12px; color: #a9a3b0; margin-top: 4px; max-width: 440px; }
+  canvas, img.px { image-rendering: pixelated; image-rendering: crisp-edges; display: block; }
+  button { background: #2c2833; color: #e8e6e3; border: 1px solid #4a4452; border-radius: 4px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 13px; }
+  button.on { background: #1d4f7a; border-color: #62b8ff; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; margin: 4px 0; align-items: center; }
+  .btns span.lab { color: #a9a3b0; font-size: 12.5px; min-width: 64px; }
+  label.check { font-size: 13px; color: #cfcad4; margin-right: 12px; }
+  #status { font-size: 12.5px; color: #cfcad4; margin: 4px 0; min-height: 20px; }
+</style>
+</head>
+<body>
+<h1>토르 세트 생김새 후보</h1>
+<p class="note">묠니르, 메긴교르드, 야른그레이프르를 모두 모은 토르 세트의 모습입니다. 모두 구현 전 초안이고, 고르신 조합만 게임 스프라이트로 다듬어 넣습니다.
+카드를 누르면 그 후보가 골라지고(2번 신의 기운은 켜고 끄기), 맨 아래 게임 화면에 바로 반영됩니다. 확대 그림은 게임 픽셀 그대로를 정수배로 키운 것입니다.
+몸 전체를 전기로 감싸는 연출은 ISP 과충전 세트가 이미 쓰고 있어 뺐고, 눈과 "번개의 신" 연출로 갑니다.</p>
+<div class="btns">
+  <label class="check"><input type="checkbox" id="surgeView"> 확대 그림을 폭주 상태로 보기</label>
+  <label class="check"><input type="checkbox" id="shootView" checked> 가끔 쏘는 머리(눈 감음)도 보기</label>
+</div>
+
+<h2>1. 눈: 퍼런 전기로 빛나며 지직거림 (6배)</h2>
+<div class="row" id="eyeCards"></div>
+
+<h2>2. 신의 기운 (켜고 끄기, 4배)</h2>
+<p class="note">각각 따로 켜고 끌 수 있고, 켜진 것들이 함께 게임 화면에 들어갑니다. 카드에는 그 연출 하나만 켜서 보여 줍니다.</p>
+<div class="row" id="godCards"></div>
+
+<h2>3. 스톰브레이커 망치</h2>
+<p class="note">카드마다 왼쪽부터 휘두르기 시트의 기본 방향(머리 왼쪽, 자루 오른쪽) 6배, 같은 그림의 아이콘 방향 6배(S5는 그 오른쪽에 머리를 뒤집은 시트), 그리고 아이작이 들고 휘두르는 모습 4배입니다.
+게임의 휘두르기는 반시계(Swing, SwingDown2)와 시계(Swing2, SwingDown, 던질 때 Spin)가 번갈아 나옵니다. 시계 방향일 땐 머리를 뒤집은 시트로 바꿔 끼워, 어느 쪽으로 휘둘러도 날이 앞장섭니다. 휘두르는 모습도 번갈아 돕니다. 아래 작은 그림은 게임 크기(1배)입니다.
+S4, S5는 보내 주신 레퍼런스의 구성과 비율(머리 길이 기준 망치 0.37 : 나무 감은 가운데 0.25 : 날 0.4, 날 끝선이 머리에서 가장 긴 선)을 32x32 격자에 직접 짠 것입니다(따라 그리기 없음). 날은 등이 곧고, 자루 쪽 턱이 오목하게 휘어 뾰족하게 빠지며, 날끝에 밝은 연마선과 단 하나가 있습니다. 아이콘 방향에서 레퍼런스처럼 날이 왼쪽 아래, 망치면이 오른쪽 위에 옵니다. S5는 같은 모양에 날 안쪽 번개 상감과 망치 고리를 푸르게 빛나게 한 것이고, M0은 비교용 지금 묠니르입니다.</p>
+<div class="row" id="hamCards" style="margin-top:10px"></div>
+
+<h2>4. 폭주 게이지 (4배)</h2>
+<p class="note">번개 피해가 쌓이면 차오르고, 꽉 차면 폭주(모든 번개가 두 번씩 내리침)가 시작되며 줄어듭니다. 폭주 중 번개로 때리면 다시 차서 계속 유지됩니다. 아래는 차오름 → 폭주 → 번개로 다시 채움 → 끝 순서를 되풀이합니다.</p>
+<div class="row" id="gaugeCards"></div>
+
+<h2>5. 게임 화면</h2>
+<div class="btns" id="pickRow"></div>
+<div class="btns">
+  <span class="lab">배율</span><button id="z2" class="on">2배</button><button id="z3">3배</button>
+  <span class="lab" style="margin-left:14px">속도</span><button id="sp1" class="on">보통</button><button id="sp2">절반</button><button id="pause">멈춤</button>
+  <button id="fill" style="margin-left:14px">게이지 바로 채우기</button>
+  <label class="check" style="margin-left:14px"><input type="checkbox" id="reachView" checked> 연쇄 탐색 범위 보기</label>
+</div>
+<div id="status"></div>
+<canvas id="scene" width="468" height="312"></canvas>
+
+<h2>6. 연쇄 번개: 박힌 망치의 줄과 같은 줄 (2배)</h2>
+<p class="note">왼쪽은 지금 묠니르의 박힌 망치가 장판 안의 적을 잡아 두는 줄입니다. 오른쪽은 토르 세트의 연쇄입니다.
+휘둘러 맞힌 적에게 번개가 떨어지고, 그 적 둘레를 사거리에 비례한 범위(세트의 사거리 x1.5에서 278, 화면 180픽셀)로 뒤져 아직 안 맞은 가장 가까운 적을 찾습니다.
+3업데이트 뒤 맞은 적에서 그 적까지 왼쪽과 똑같은 줄이 이어지고 번개가 떨어지며, 거기서 다시 찾습니다. 게임에서도 두 줄은 같은 그리기 코드(묠니르의 drawCurrent)를 씁니다. 허공에 휘두르면 번개가 없습니다.</p>
+<canvas id="chainDemo" width="420" height="140"></canvas>
+
+<h2>7. 천둥의 신 차림: 망토, 갑옷, 수염 (항상, 4배)</h2>
+<p class="note">눈 빛은 그대로 항상 켜 두고, 세트를 맞추면 늘 입는 차림입니다. 게임에서는 눈과 같은 코스튬 한 장에 들어가 엔진이 몸과 머리에 맞춰 그립니다.
+망토 카드는 아래, 오른쪽, 위, 왼쪽을 보고 걷는 모습이고, 수염 카드는 정면과 양옆입니다. 망토와 수염은 서로 골라 둔 것과 함께 보여 줍니다.</p>
+<div class="row" id="capeCards"></div>
+<div class="row" id="beardCards" style="margin-top:10px"></div>
+
+<h2>8. 폭주 표시 (켜고 끄기, 4배): U3 발자국은 늘, U5 감는 번개는 폭주 때로 결정</h2>
+<p class="note">눈이 늘 빛나므로 폭주는 다른 것으로 보여 줍니다. 지금 들어간 것(게이지 깜빡임, 방이 어두워짐, 가끔 내리꽂는 번개)에 더해, 폭주 동안에만 켜지는 후보들입니다.
+카드마다 왼쪽은 평소, 오른쪽은 폭주 중에 걷는 모습입니다. U5는 몸을 감는 번개인데, ISP 과충전 세트도 몸에 번개를 두르므로 두 세트를 같이 맞췄을 때 구분되게 모양을 달리했습니다(카드 설명 참고).</p>
+<div class="row" id="fxCards"></div>
+
+<script>
+const DATA = /*DATA*/null;
+
+// ---------------------------------------------------------------- assets
+const IMG = DATA.sheets.map(uri => { const i = new Image(); i.src = uri; return i; });
+const ROOM = new Image(); ROOM.src = DATA.room;
+const HAM = {};
+for (const [k, h] of Object.entries(DATA.hammers)) { const i = new Image(); i.src = h.sheet; HAM[k] = Object.assign({ img: i }, h); }
+for (const h of Object.values(HAM)) { h.iconImg = new Image(); h.iconImg.src = h.icon; }
+
+const EYES = {
+  E1: ["E1 푸른 눈동자", "눈동자가 짙은 파랑으로 바뀌고 흰 반짝임은 그대로. 눈 둘레가 은은하게 빛나고 가끔 불꽃 한 점."],
+  E2: ["E2 빛나는 눈 + 전기 꼬리", "눈 전체가 밝은 하늘색으로 빛나고, 눈꼬리에서 짧은 번개 꼬리가 2프레임마다 새로 튐."],
+  E3: ["E3 섬광 눈 + 눈 사이 번개", "눈이 하얗게 타오르며 두 겹으로 번지고, 두 눈 사이와 머리 밖으로 번개가 오감."],
+  E4: ["E4 신의 눈: 가로 광채", "눈이 흰빛 그 자체가 되고, 눈마다 가로로 긴 빛줄기(렌즈 광채)와 짧은 세로 반짝임이 뻗음. 번개 대신 빛으로 신을 표현."],
+};
+const GOD = {
+  halo: ["번개 후광", "머리 뒤에 번개로 된 둥근 후광(신상의 광배). 천천히 돌며 지직거리고, 폭주 중엔 밝아지며 불꽃이 튐. 몸에는 붙지 않음."],
+  float: ["공중 부양 (뺌)", "몸이 4픽셀 떠서 오르내림. 게임에는 넣지 않고 세트의 비행 판정만 줍니다(\"공중은 따로 처리없이 공중 flag 주면 될텐데\"). 비교용으로만 남김."],
+  trail: ["눈빛 잔상", "움직이면 눈빛이 지나간 자리에 푸른 빛줄기가 잠깐 남음. 어떤 눈 후보와도 같이 씀."],
+  call: ["번개 강림", "폭주가 시작될 때 하늘에서 큰 번개가 아이작에게 내리꽂히고, 폭주 동안 방이 어두워지며 가끔 다시 내리침."],
+};
+const GAUGES = {
+  G1: ["G1 발밑 가로 막대", "발 아래 작은 막대. 묠니르 던지기 차징 막대와 겹치지 않는 자리."],
+  G2: ["G2 머리 옆 세로 막대", "머리 옆에 세운 막대. 게임의 차징 막대(묠니르 던지기, 혈사포 등)가 머리 오른쪽 위에 뜨므로 겹치지 않게 왼쪽에 둠."],
+  G3: ["G3 발밑 고리", "발 둘레 바닥에 그려지는 타원 고리가 시계 방향으로 참."],
+};
+const CAPES = {
+  C0: ["C0 없음", "지금처럼 눈만 빛남."],
+  C1: ["C1 빨간 망토", "어깨에서 발끝까지 늘어지는 붉은 망토. 앞에서는 몸 양옆과 발밑으로 보이고, 걸으면 끝자락이 흔들리며, 등을 보이면 등 전체를 덮음."],
+  C2: ["C2 망토 + 갑옷", "C1에 은빛 어깨 갑옷과 가슴판(토르 갑옷의 둥근 원판 두 개)."],
+};
+const BEARDS = {
+  B0: ["B0 없음", "수염 없음."],
+  B1: ["B1 금빛 짧은 수염", "턱을 덮는 숱 많은 금빛 수염과 입가로 처진 콧수염. 머리결이 턱 끝으로 모임."],
+  B2: ["B2 붉은 땋은 수염", "북유럽 신화의 붉은 수염 토르. 가슴까지 내려오고 끝을 한 가닥으로 땋아 은고리로 묶음."],
+};
+const FX = {
+  cloud: ["U1 머리 위 먹구름", "폭주 동안 머리 위에 작은 먹구름이 떠 안에서 번개가 번쩍이고, 가끔 아이작 머리로 번개가 꽂힘."],
+  ghost: ["U2 푸른 잔상", "폭주 동안 움직이면 몸 전체의 푸른 잔상이 두 겹 따라옴. 눈빛 잔상보다 크게, 몸이 빨라진 느낌."],
+  steps: ["U3 번개 발자국", "걸음마다 바닥에 지직거리는 번개 발자국이 찍혔다가 그을음으로 사라짐. 골라서 폭주와 상관없이 늘 켜짐(카드 왼쪽은 멈춰 있어 안 찍힘)."],
+  wrap: ["U5 몸을 휘감는 번개", "폭주 동안 번개 줄기 네 가닥이 몸과 머리를 제각각의 높이, 크기, 기울기로 어지럽게 감고, 잠깐 기어가다 사라져 다른 데서 다시 감김. 가끔 곁가지가 튐. 앞으로 지나는 부분은 몸 위에, 뒤로 도는 부분은 몸 뒤에 흐리게 그려져 감긴 느낌. ISP 과충전(몸 테두리의 흐린 푸른 빛, 바깥으로 튀는 짧은 번개, 몸 색 맥동)과 겹치지 않게 테두리 빛과 몸 색은 쓰지 않음."],
+  cape: ["U4 폭풍에 휘날리는 망토", "폭주 동안 망토가 폭풍에 휩쓸린 듯 크게 부풀어 펄럭이고 끝자락을 따라 번개가 흐름(망토 C1/C2를 고른 경우)."],
+};
+// The user's picks: "S5 ... 폭주게이지는 G2에 공중부양 눈빛잔상 번개강림E3로".
+// Levitation was dropped later: flight is the engine's flag alone.
+// The eyes went from E3 to E2 later: "E2로 해줄수있나 빛나는 눈?".
+// Dress and beard: "망토갑옷에 붉은 땋은수염으로"; footprints always, the coils in the surge:
+// "기본은 번개발자국에 눈에서 번개, 수염 망토갑옷이고 폭주시 온몸을 휘감으면서".
+const SEL = { eye: "E2", ham: "S5", gauge: "G2", god: { halo: false, float: false, trail: true, call: true },
+  cape: "C2", beard: "B2", fx: { cloud: false, ghost: false, steps: true, cape: false, wrap: true } };
+
+// ---------------------------------------------------------------- colour and pixels
+const CORE = [236, 250, 255], LIGHT = [150, 224, 255], MID = [98, 196, 255], DEEP = [40, 112, 222], NAVY = [18, 34, 86], INK = [8, 0, 0];
+function hash(n) { const x = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); }
+function put(c, x, y, col, a = 1) {
+  if (a <= 0) return;
+  c.globalAlpha = Math.min(1, a); c.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
+  c.fillRect(Math.round(x), Math.round(y), 1, 1); c.globalAlpha = 1;
+}
+function linePts(x0, y0, x1, y1) {
+  x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+  const out = [], dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+  let err = dx + dy;
+  for (let i = 0; i < 2000; i++) {
+    out.push([x0, y0]);
+    if (x0 === x1 && y0 === y1) break;
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+  return out;
+}
+function zig(x0, y0, x1, y1, seed, rough, step = 5) {
+  const len = Math.hypot(x1 - x0, y1 - y0), n = Math.max(2, Math.round(len / step));
+  const nx = -(y1 - y0) / (len || 1), ny = (x1 - x0) / (len || 1), pts = [[x0, y0]];
+  for (let i = 1; i < n; i++) {
+    const t = i / n, j = (hash(seed + i * 7.3) - 0.5) * 2 * rough;
+    pts.push([x0 + (x1 - x0) * t + nx * j, y0 + (y1 - y0) * t + ny * j]);
+  }
+  pts.push([x1, y1]); return pts;
+}
+// A pixel bolt: a one-pixel core with a glow on each side, crisp at any scale.
+function boltPts(c, pts, a = 1, glow = 0.5, core = CORE, halo = MID) {
+  const seen = new Set(), cells = [];
+  for (let i = 1; i < pts.length; i++)
+    for (const p of linePts(pts[i - 1][0], pts[i - 1][1], pts[i][0], pts[i][1])) {
+      const k = p[0] + "," + p[1]; if (!seen.has(k)) { seen.add(k); cells.push(p); }
+    }
+  if (glow > 0) {
+    const gl = new Set();
+    for (const [x, y] of cells) for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const k = (x + ox) + "," + (y + oy); if (!seen.has(k) && !gl.has(k)) { gl.add(k); put(c, x + ox, y + oy, halo, a * glow); }
+    }
+  }
+  for (const [x, y] of cells) put(c, x, y, core, a);
+}
+
+// Mjolnir's current (mjolnir.lua M.drawCurrent): the line a planted hammer
+// holds an enemy by, and the Thor set's chain hop. Five pieces, the four
+// joints pushed sideways up to 6 px and re-rolled every 3 updates; a wide
+// faint body under a thin bright core.
+function mjJitter(seed) { const x = Math.sin(seed * 12.9898) * 43758.5453; return (x - Math.floor(x)) * 2 - 1; }
+function drawCurrent(c, x0, y0, x1, y1, seed, tick, a = 1) {
+  const ax = x1 - x0, ay = y1 - y0, len = Math.hypot(ax, ay);
+  if (len < 0.5) return;
+  const sx = -ay / len, sy = ax / len, pts = [[x0, y0]];
+  for (let s = 1; s <= 5; s++) {
+    let px = x0 + ax * s / 5, py = y0 + ay * s / 5;
+    if (s < 5) { const j = mjJitter(seed + s * 7 + tick) * 6; px += sx * j; py += sy * j; }
+    pts.push([px, py]);
+  }
+  c.save(); c.lineCap = "butt";
+  for (const [w, col, al] of [[3, "184,224,255", 0.4], [1, "237,250,255", 0.95]]) {
+    c.strokeStyle = `rgba(${col},${al * a})`; c.lineWidth = w; c.beginPath();
+    pts.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.stroke();
+  }
+  c.restore();
+}
+
+// ---------------------------------------------------------------- anm2 drawing
+function frameAt(layer, t, anim) {
+  const total = anim.frames, tt = anim.loop ? t % total : Math.min(t, total - 1);
+  let acc = 0;
+  for (const f of layer.frames) { if (tt < acc + f[11]) return f; acc += f[11]; }
+  return anim.loop ? layer.frames[0] : layer.frames[layer.frames.length - 1];
+}
+function drawAnim(c, key, name, t, x, y, o = {}) {
+  const anim = DATA.anims[key][name];
+  if (!anim) return;
+  for (const L of anim.layers) {
+    const f = frameAt(L, t, anim);
+    if (!f || !f[12]) continue;
+    c.save();
+    c.translate(Math.round(x), Math.round(y));
+    const sc = o.scale || 1;
+    c.scale(sc * (o.flip ? -1 : 1), sc);
+    c.translate(f[6], f[7]);
+    if (f[10]) c.rotate(f[10] * Math.PI / 180);
+    c.scale(f[8], f[9]);
+    c.translate(-f[4], -f[5]);
+    c.globalAlpha = (o.alpha ?? 1) * f[13];
+    if (!o.overlayOnly) c.drawImage(IMG[L.sheet], f[0], f[1], f[2], f[3], 0, 0, f[2], f[3]);
+    c.globalAlpha = 1;
+    if (o.onLayer) o.onLayer(c, f);
+    c.restore();
+  }
+}
+function animLength(key, name) { return DATA.anims[key][name].frames; }
+
+// ---------------------------------------------------------------- eyes (drawn in the head cell's own pixels)
+const EYE_SETS = {};
+for (const [k, eyes] of Object.entries(DATA.eyes)) {
+  EYE_SETS[k] = eyes.map(e => {
+    const all = new Set([...e.dark, ...e.glint].map(p => p[0] + "," + p[1]));
+    const edge = e.dark.filter(([x, y]) => [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => !all.has((x + a) + "," + (y + b))));
+    const edgeSet = new Set(edge.map(p => p[0] + "," + p[1]));
+    const ring = [], ring2 = [], seen = new Set(all);
+    for (const k2 of all) { const [x, y] = k2.split(",").map(Number);
+      for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const q = (x + a) + "," + (y + b); if (!seen.has(q)) { seen.add(q); ring.push([x + a, y + b]); } } }
+    for (const [x, y] of ring) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const q = (x + a) + "," + (y + b); if (!seen.has(q)) { seen.add(q); ring2.push([x + a, y + b]); } }
+    const xs = [...e.dark, ...e.glint].map(p => p[0]), ys = [...e.dark, ...e.glint].map(p => p[1]);
+    return { dark: e.dark, glint: e.glint, edgeSet, ring, ring2, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  });
+}
+function drawEyes(c, f, style, t, level, surge) {
+  const sets = EYE_SETS[f[0] + "," + f[1]];
+  if (!sets) return;
+  const pulse = 0.5 + 0.5 * Math.sin(t * 0.45), boost = surge ? 1 : 0.55 + 0.45 * level;
+  const step = Math.floor(t / 2);
+  sets.forEach((e, i) => {
+    const outer = sets.length === 2 ? (i === 0 ? -1 : 1) : 1;   // the side away from the face's middle
+    const cx = (e.x0 + e.x1) / 2, cy = (e.y0 + e.y1) / 2;
+    if (style === "E1") {
+      for (const [x, y] of e.ring) put(c, x, y, MID, (0.18 + 0.22 * pulse) * boost);
+      for (const [x, y] of e.dark) put(c, x, y, e.edgeSet.has(x + "," + y) ? NAVY : (pulse > 0.5 ? DEEP : [52, 128, 236]));
+      for (const [x, y] of e.glint) put(c, x, y, CORE);
+      if (hash(step * 3.1 + i) > (surge ? 0.55 : 0.8)) put(c, outer > 0 ? e.x1 + 2 : e.x0 - 2, e.y0 - 1, CORE, 0.9);
+    } else if (style === "E2") {
+      for (const [x, y] of e.ring) put(c, x, y, MID, (0.35 + 0.25 * pulse) * boost);
+      for (const [x, y] of e.dark) put(c, x, y, e.edgeSet.has(x + "," + y) ? MID : LIGHT);
+      for (const [x, y] of e.glint) put(c, x, y, CORE);
+      if (e.glint.length) for (const [x, y] of e.glint) put(c, x + 1, y + 1, CORE, 0.8);
+      if (hash(step * 1.7 + i * 5) > (surge ? 0.1 : 0.33)) {   // a short tail off the eye's outer top corner
+        const sx = outer > 0 ? e.x1 + 1 : e.x0 - 1, sy = e.y0 + 1;
+        const len = 4 + Math.floor(hash(step + i) * (surge ? 5 : 3));
+        const ex = sx + outer * len, ey = sy - 1 - Math.floor(hash(step * 2.3 + i) * 3);
+        boltPts(c, zig(sx, sy, ex, ey, step * 9.7 + i, 1.2, 2), 0.95, 0.45, CORE, MID);
+      }
+    } else if (style === "E4") {
+      for (const [x, y] of e.ring2) put(c, x, y, MID, (0.18 + 0.14 * pulse) * boost);
+      for (const [x, y] of e.ring) put(c, x, y, LIGHT, (0.55 + 0.3 * pulse) * boost);
+      for (const [x, y] of e.dark) put(c, x, y, e.edgeSet.has(x + "," + y) ? [214, 244, 255] : CORE);
+      for (const [x, y] of e.glint) put(c, x, y, CORE);
+    } else {
+      for (const [x, y] of e.ring2) put(c, x, y, DEEP, (0.22 + 0.18 * pulse) * boost);
+      for (const [x, y] of e.ring) put(c, x, y, MID, (0.5 + 0.3 * pulse) * boost);
+      for (const [x, y] of e.dark) put(c, x, y, e.edgeSet.has(x + "," + y) ? LIGHT : CORE);
+      for (const [x, y] of e.glint) put(c, x, y, CORE);
+      if (hash(step * 2.9 + i * 3) > (surge ? 0.3 : 0.6)) {
+        const ang = -Math.PI / 2 + outer * (0.4 + hash(step + i * 11) * 0.9), len = 5 + hash(step * 4.1 + i) * 6;
+        const sx = cx + Math.cos(ang) * 3, sy = cy + Math.sin(ang) * 3;
+        boltPts(c, zig(sx, sy, sx + Math.cos(ang) * len, sy + Math.sin(ang) * len, step * 5.5 + i, 1.5, 2), 1, 0.5);
+      }
+    }
+  });
+  if (style === "E4") {
+    sets.forEach((e, i) => {
+      const cx = Math.round((e.x0 + e.x1) / 2), cy = Math.round((e.y0 + e.y1) / 2);
+      const len = (surge ? 15 : 11) + Math.floor(hash(step * 1.3 + i) * 3);
+      for (let d = 2; d <= len; d++) {
+        const a = Math.min(1, 1.25 * (1 - d / (len + 1))) * (0.8 + 0.2 * pulse) * boost;
+        put(c, cx - d, cy, d < 6 ? CORE : LIGHT, a); put(c, cx + d, cy, d < 6 ? CORE : LIGHT, a);
+        if (d < 5) { put(c, cx - d, cy - 1, LIGHT, a * 0.5); put(c, cx + d, cy - 1, LIGHT, a * 0.5); }
+      }
+      const v = surge ? 3 : 2;
+      for (let d = 1; d <= v; d++) { put(c, cx, cy - d, CORE, 0.8 - d * 0.2); put(c, cx, cy + d, CORE, 0.8 - d * 0.2); }
+    });
+  }
+  if (style === "E3" && sets.length === 2 && hash(step * 6.3) > (surge ? 0.25 : 0.55)) {
+    const a = sets[0], b = sets[1], y = Math.min(a.y0, b.y0) - 1;
+    boltPts(c, zig(a.x1, y + 2, b.x0, y + 2, step * 3.3, 1.4, 2), 0.95, 0.45);
+  }
+}
+
+function drawEyeTrail(c, f, a) {
+  const sets = EYE_SETS[f[0] + "," + f[1]];
+  if (!sets) return;
+  for (const e of sets) {
+    for (const [x, y] of e.dark) put(c, x, y, e.edgeSet.has(x + "," + y) ? MID : LIGHT, a);
+    for (const [x, y] of e.glint) put(c, x, y, CORE, a);
+  }
+}
+
+// ---------------------------------------------------------------- Isaac with the set's look
+const OFF = document.createElement("canvas"); OFF.width = 64; OFF.height = 72;
+const OCX = OFF.getContext("2d");
+// The head's middle relative to the feet, from the head layer's first frame.
+const HEADC = (() => { const f = DATA.anims.isaac.HeadDown.layers[0].frames[0]; return [f[6] - f[4] + 16, f[7] - f[5] + 15]; })();
+const godOn = (o, k) => (o.god || SEL.god)[k];
+function liftOf(o) { return godOn(o, "float") ? 4 + Math.round(Math.sin(o.t / 9) * 1.2) : 0; }
+function drawHalo(c, x, y, t, level, surge) {
+  // A ring well clear of the head, standing behind it and a little above,
+  // with short rays like a saint's radiance: a nimbus, not an outline.
+  const cx = x + HEADC[0], cy = y + HEADC[1] - 5, r = 19, n = 40, step = Math.floor(t / 2), spin = t * 0.015;
+  const a0 = (surge ? 1 : 0.5 + 0.4 * level);
+  const pts = [];
+  for (let i = 0; i <= n; i++) {
+    const a = spin + i / n * Math.PI * 2, j = (hash(step * 7.1 + (i % n) * 3.3) - 0.5) * (surge ? 1.6 : 0.9);
+    pts.push([cx + Math.cos(a) * (r + j), cy + Math.sin(a) * (r + j)]);
+  }
+  boltPts(c, pts, a0, 0.3, LIGHT, DEEP);
+  for (let k = 0; k < 12; k++) {
+    const a = spin * 2 + k * Math.PI / 6, long = k % 2 === 0, l0 = r + 2, l1 = r + (long ? 5 : 3) + (surge ? 2 : 0);
+    const flick = hash(step * 1.9 + k) > (surge ? 0.15 : 0.35) ? 1 : 0.35;
+    boltPts(c, [[cx + Math.cos(a) * l0, cy + Math.sin(a) * l0], [cx + Math.cos(a) * l1, cy + Math.sin(a) * l1]], a0 * flick * (long ? 0.9 : 0.6), 0, long ? LIGHT : MID);
+  }
+  for (let k = 0; k < 3; k++) {
+    const a = -spin * 4 + k * Math.PI * 2 / 3;
+    put(c, cx + Math.cos(a) * r, cy + Math.sin(a) * r, CORE, a0);
+  }
+  if (surge && hash(step * 2.7) > 0.4) {
+    const k = Math.floor(hash(step * 5.3) * n), a = spin + k / n * Math.PI * 2, len = 4 + hash(step) * 6;
+    const sx = cx + Math.cos(a) * r, sy = cy + Math.sin(a) * r;
+    boltPts(c, zig(sx, sy, sx + Math.cos(a) * len, sy + Math.sin(a) * len, step * 3.1, 1.2, 2), 1, 0.4);
+  }
+}
+function drawFloatShadow(c, x, y, t, lift) {
+  for (let j = -2; j <= 2; j++) for (let i = -8; i <= 8; i++) {
+    if ((i / 8.5) ** 2 + (j / 2.6) ** 2 < 1) { c.globalAlpha = 0.3; c.fillStyle = "#000"; c.fillRect(Math.round(x) + i, Math.round(y) + j, 1, 1); }
+  }
+  c.globalAlpha = 1;
+  const step = Math.floor(t / 2);
+  if (hash(step * 4.9) > 0.55) {
+    const sx = Math.round(x) + Math.round((hash(step * 1.7) - 0.5) * 10);
+    boltPts(c, zig(sx, y - lift + 1, sx + (hash(step) > 0.5 ? 1 : -1), y, step, 0.8, 2), 0.9, 0.4);
+  }
+}
+function drawThor(c, o) {
+  const { x, y, walk = "Down", walkT = 0, head = "Down", headF = 0, t, level = 0.5, surge = false } = o;
+  const lift = liftOf(o), yy = y - lift;
+  const cape = o.cape || SEL.cape, beard = o.beard || SEL.beard, fx = o.fx || SEL.fx;
+  const billow = surge && fx.cape;
+  if (lift) drawFloatShadow(c, x, y, t, lift);
+  if (godOn(o, "halo")) drawHalo(c, x, yy, t, level, surge);
+  if (surge && fx.ghost && o.trail) drawGhosts(c, o.trail, t);
+  if (surge && fx.wrap) drawWrap(c, x, yy, t, false);
+  if (cape !== "C0" && walk !== "Up") drawCape(c, x, yy, walk, walkT, t, billow);
+  drawAnim(c, "isaac", "Walk" + walk, walkT, x, yy);
+  if (cape !== "C0" && walk === "Up") drawCape(c, x, yy, walk, walkT, t, billow);
+  if (cape === "C2") drawArmour(c, x, yy, walk);
+  drawAnim(c, "isaac", "Head" + head, headF, x, yy, { onLayer: (cc, f) => drawEyes(cc, f, o.eye || SEL.eye, t, level, surge) });
+  if (beard !== "B0") drawBeard(c, x, yy, head, beard);
+  if (surge && fx.wrap) drawWrap(c, x, yy, t, true);
+  if (surge && fx.cloud) drawCloud(c, x, yy, t);
+  if (godOn(o, "trail") && o.trail) drawEyeStreaks(c, o.trail);
+}
+// Where each eye's middle is on screen for a head frame drawn at (x, y).
+function eyeCenters(head, headF, x, y) {
+  const anim = DATA.anims.isaac["Head" + head];
+  for (const L of anim.layers) {
+    const f = frameAt(L, headF, anim), sets = f && EYE_SETS[f[0] + "," + f[1]];
+    if (!sets) continue;
+    return sets.map(e => [x + f[6] + f[8] * ((e.x0 + e.x1) / 2 + 0.5 - f[4]), y + f[7] + f[9] * ((e.y0 + e.y1) / 2 + 0.5 - f[5])]);
+  }
+  return [];
+}
+// The light the eyes leave in the air: a line through where each eye has been,
+// fading toward its oldest end, over everything (it is light).
+function drawEyeStreaks(c, trail) {
+  const cs = trail.map(h => eyeCenters(h.head, h.headF, h.x, h.y));
+  for (let i = 1; i < trail.length; i++) {
+    const a = cs[i - 1], b = cs[i];
+    if (trail[i].head !== trail[i - 1].head || a.length !== b.length) continue;
+    const al = 0.12 + 0.75 * i / trail.length;
+    for (let k = 0; k < a.length; k++) {
+      if (Math.hypot(b[k][0] - a[k][0], b[k][1] - a[k][1]) < 0.5) continue;
+      boltPts(c, [a[k], b[k]], al, 0.35, i > trail.length - 3 ? CORE : LIGHT, MID);
+    }
+  }
+}
+// The eye trail: where the head was over the last updates, kept by whoever draws.
+function pushTrail(list, x, y, head, headF, t) {
+  if (list.length && list[list.length - 1].t === t) return;
+  list.push({ x, y, head, headF, t });
+  while (list.length > 9) list.shift();
+}
+// A bolt from the sky onto a spot: the scene's strike sprite and a flash.
+function drawCall(c, x, y, age) {
+  if (age < 0 || age >= animLength("bolt", "Strike")) return;
+  drawAnim(c, "bolt", "Strike", age, x, y);
+  if (age < 3) { c.save(); c.globalAlpha = 0.4 * (1 - age / 3); c.fillStyle = "rgb(214,242,255)"; c.fillRect(0, 0, c.canvas.width, c.canvas.height); c.restore(); }
+}
+
+// ---------------------------------------------------------------- the god's dress: cape, armour, beard
+const CAPE_TONES = [[52, 8, 12], [98, 18, 24], [146, 30, 34], [190, 52, 46], [224, 92, 74]];
+const STEEL_TONES = [[46, 49, 60], [92, 98, 114], [146, 152, 168], [196, 202, 216], [236, 240, 248]];
+// Pixels from a cell map {"x,y": tone}, with an ink line round them, at feet (x, y).
+function drawCells(c, x, y, cells, tones, mirror = false) {
+  const X = px => Math.round(x) + (mirror ? -1 - px : px);
+  for (const k of cells.keys()) {
+    const [px, py] = k.split(",").map(Number);
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+      if (!cells.has((px + a) + "," + (py + b))) put(c, X(px + a), Math.round(y) + py + b, INK);
+  }
+  for (const [k, tone] of cells) {
+    const [px, py] = k.split(",").map(Number);
+    put(c, X(px), Math.round(y) + py, tones[tone - 1]);
+  }
+}
+// The cape, by the way Isaac walks. Down: behind him, its sides and hem
+// showing past the body; Up: over his back; Right/Left: streaming behind.
+// `billow` (U4): blown wide and lifted by a storm wind.
+function capeCells(walk, walkT, t, billow) {
+  const cells = new Map(), side = walk === "Right" || walk === "Left";
+  if (side && billow) {
+    // blown out behind him like a flag from the shoulders: rising, thinning and rippling more toward its end
+    for (let px = 1; px >= -22; px--) {
+      const back = 1 - px, wave = Math.sin(t * 0.5 + px * 0.5) * Math.min(2.2, back * 0.15);
+      const mid = -7 - back * 0.25 + wave, half = 3.2 - back * 0.06;
+      const y0 = Math.round(mid - half), y1 = Math.round(mid + half);
+      for (let py = y0; py <= y1; py++) {
+        if (px <= -20 && (py - y0) % 2 === 1) continue;   // the ragged end
+        const tone = py === y0 ? 4 : py === y1 ? 2 : ((px + Math.floor(t / 2)) % 4 === 0 ? 2 : 3);
+        cells.set(px + "," + py, tone);
+      }
+    }
+    return cells;
+  }
+  const sway = Math.floor((billow ? t * 2 : walkT) / 4);
+  const top = -9, bottom = billow ? 0 : 2;
+  for (let py = top; py <= bottom + 1; py++) {
+    const f = (py - top) / (bottom - top);
+    let x0, x1;
+    if (side) {
+      x1 = Math.round(1 - f * 3);
+      x0 = Math.round(-4 - f * (billow ? 16 : 10) + Math.sin(sway * 0.9 + py * 0.7) * (billow ? 1.6 : 0.8));
+    } else {
+      const hw = (walk === "Up" ? 7 : 9) + f * 3 + (billow ? f * 6 + Math.sin(t * 0.6 + py) * f * 1.5 : 0);
+      x0 = Math.ceil(-0.5 - hw); x1 = Math.floor(-0.5 + hw);
+    }
+    for (let px = x0; px <= x1; px++) {
+      // the hem: ragged, its folds moving as he walks
+      const hem = py > bottom || (py === bottom && (px + sway) % 3 === 0);
+      if (py > bottom && (px + sway) % 3 !== 0) continue;
+      let tone = 3;
+      if (py === top) tone = 4;
+      else if (px === x0 || px === x1) tone = 2;
+      else if ((px - sway) % 4 === 0) tone = 2;
+      else if ((px - sway) % 4 === 1 && !side) tone = 4;
+      if (hem || py === bottom) tone = Math.min(tone, 2);
+      cells.set(px + "," + py, tone);
+    }
+  }
+  return cells;
+}
+function drawCape(c, x, y, walk, walkT, t, billow) {
+  const cells = capeCells(walk === "Left" ? "Right" : walk, walkT, t, billow);
+  drawCells(c, x, y, cells, CAPE_TONES, walk === "Left");
+  if (!billow) return;
+  // the storm's current running along the hem
+  const step = Math.floor(t / 2), hem = [];
+  for (const k of cells.keys()) { const [px, py] = k.split(",").map(Number); if (!cells.has(px + "," + (py + 1))) hem.push([px, py]); }
+  hem.sort((a, b) => a[0] - b[0]);
+  const X = px => Math.round(x) + (walk === "Left" ? -1 - px : px);
+  if (hem.length > 2 && hash(step * 2.3) > 0.35) {
+    const i0 = Math.floor(hash(step * 1.1) * hem.length / 2), i1 = Math.min(hem.length - 1, i0 + 4 + Math.floor(hash(step * 4.7) * 6));
+    boltPts(c, hem.slice(i0, i1 + 1).map(([px, py]) => [X(px), Math.round(y) + py + 1 + (hash(step + px) > 0.6 ? 1 : 0)]), 1, 0.45);
+  }
+  for (let k = 0; k < 2; k++) if (hash(step * 3.3 + k) > 0.5) { const [px, py] = hem[Math.floor(hash(step * 5.9 + k) * hem.length)] || [0, 0]; put(c, X(px), Math.round(y) + py + 2, CORE); }
+}
+// Silver pauldrons and a breastplate with two round discs (C2).
+function drawArmour(c, x, y, walk) {
+  const cells = new Map();
+  const add = (px, py, tone) => cells.set(px + "," + py, tone);
+  const pauldron = (cx, oy = 0) => { for (const [dx, dy, tone] of [[-1, -8, 4], [0, -8, 4], [1, -8, 3], [-2, -7, 4], [-1, -7, 3], [0, -7, 3], [1, -7, 3], [2, -7, 2], [-2, -6, 3], [-1, -6, 2], [0, -6, 2], [1, -6, 2], [2, -6, 1]]) add(cx + dx, dy + oy, tone); };
+  const side = walk === "Right" || walk === "Left";
+  if (side) {
+    pauldron(-1);
+    for (let py = -6; py <= -3; py++) for (let px = 3; px <= 5; px++) add(px, py, py === -6 ? 4 : px === 5 ? 2 : 3);
+    add(4, -5, 5);
+  } else {
+    // from the front the pauldrons sit low on the arms, out past the beard (B2 covers the chest)
+    if (walk === "Down") { pauldron(-9, 2); pauldron(8, 2); } else { pauldron(-7); pauldron(6); }
+    if (walk === "Down") {
+      for (let py = -6; py <= -3; py++) for (let px = -4; px <= 3; px++) add(px, py, py === -6 ? 4 : py === -3 ? 2 : 3);
+      for (const px of [-3, -2, 1, 2]) add(px, -5, 5);
+      add(-3, -4, 4); add(-2, -4, 4); add(1, -4, 4); add(2, -4, 4);
+    }
+  }
+  drawCells(c, x, y, cells, STEEL_TONES, walk === "Left");
+}
+// The beard (docs/previews/thor-set/beard.py): none when he looks away.
+function drawBeard(c, x, y, head, key) {
+  const style = key === "B1" ? "short" : "long", pal = DATA.beardPal[key === "B1" ? "blond" : "red"];
+  const grid = head === "Down" ? DATA.beards[style].Down : (head === "Right" || head === "Left") ? DATA.beards[style].Right : null;
+  if (!grid) return;
+  const [top, rows] = grid, mirror = head === "Left";
+  rows.forEach((row, j) => [...row].forEach((ch, i) => {
+    if (ch === ".") return;
+    const px = mirror ? -1 - (i - 14) : i - 14;
+    const col = ch === "k" ? INK : DATA.beardSilver[ch] || pal[Number(ch) - 1];
+    put(c, Math.round(x) + px, Math.round(y) + top + j, col);
+  }));
+}
+
+// ---------------------------------------------------------------- surge marks (U1-U4)
+// U1: a small storm cloud over the head, lit from inside, now and then a bolt onto him.
+function drawCloud(c, x, y, t) {
+  const cx = Math.round(x), cy = Math.round(y) - 40 + Math.round(Math.sin(t / 12)), step = Math.floor(t / 2);
+  // puffs: four small along a flat underside, three bigger on top, so the top billows
+  const blobs = [[-9, 0.5, 3.2], [-3, 0.5, 3.4], [3, 0.5, 3.4], [9, 0.5, 3.2], [-6, -2.5, 3.7], [0, -4, 4.3], [6, -2.5, 3.7]];
+  const inside = (px, py) => py <= 3 && blobs.some(([bx, by, r]) => (px + 0.5 - bx) ** 2 + (py + 0.5 - by) ** 2 < r * r);
+  const cells = [];
+  for (let py = -10; py <= 3; py++) for (let px = -15; px <= 14; px++) if (inside(px, py)) cells.push([px, py]);
+  for (const [px, py] of cells) for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (!inside(px + a, py + b)) put(c, cx + px + a, cy + py + b, INK, 0.9);
+  // the light inside: now and then one spot of the cloud glows round a short bolt
+  const burst = Math.floor(t / 10), age = t % 10, glow = hash(burst * 3.7) > 0.35 && age < 5;
+  const gx = Math.round((hash(burst * 1.9) - 0.5) * 14), gy = -2 + Math.round(hash(burst * 2.3) * 3);
+  for (const [px, py] of cells) {
+    const rim = !inside(px, py - 1), under = !inside(px, py + 1) || !inside(px, py + 2);
+    let col = rim ? [98, 104, 132] : under ? [30, 32, 46] : [56, 60, 84];
+    if (rim && !inside(px - 1, py - 1)) col = [124, 130, 158];      // lit from the upper left
+    if (glow) {
+      const d = Math.hypot(px - gx, (py - gy) * 1.4), k = Math.max(0, 1 - d / 6) * (1 - age / 5);
+      if (k > 0) col = col.map((v, i) => Math.round(v + (LIGHT[i] - v) * k));
+    }
+    put(c, cx + px, cy + py, col);
+  }
+  if (glow && age < 3) boltPts(c, zig(cx + gx - 2, cy + gy - 1, cx + gx + 2, cy + gy + 2, burst * 4.1, 1, 2), 1, 0, CORE);
+  // a bolt from the cloud onto his head
+  const fall = t % 36;
+  if (fall < 4) {
+    const n = Math.floor(t / 36), sx = cx + Math.round((hash(n * 2.1) - 0.5) * 10), ex = Math.round(x) + Math.round((hash(n * 4.3) - 0.5) * 8);
+    boltPts(c, zig(sx, cy + 4, ex, Math.round(y) - 30, n * 5.1 + fall, 2, 3), 1 - fall / 5, 0.5);
+  }
+}
+// U5: bolts tangled round the body (user: "좀 더 무질서하게 감싼모양으로").
+// Several strands, each a piece of a coil round the body or the head at its
+// own height, size and tilt, crawling a little while it lives, then gone and
+// born again elsewhere; strands outlive each other at different rates so
+// they never line up. The near side of a coil (sin > 0 before the tilt) is
+// drawn over Isaac, the far side behind him and dimmer; now and then a
+// strand forks off a short branch.
+const WRAP_STRANDS = 4;   // seven was too many (user: "너무 많다 좀 줄여도될듯")
+function wrapStrand(n, t) {
+  const life = 7 + (n * 5) % 9, off = n * 13, e = Math.floor((t + off) / life), age = (t + off) % life;
+  const r = k => hash(n * 101.3 + e * 7.31 + k * 3.7);
+  const head = r(1) < 0.4;                                   // round the head or round the body
+  return {
+    age, life, seed: n * 101.3 + e * 7.31,
+    cx: (r(2) - 0.5) * 6,
+    cy: head ? -24 + r(3) * 10 : -11 + r(3) * 10,
+    rx: head ? 11 + r(4) * 5 : 7 + r(4) * 5,
+    ry: 2 + r(5) * 5,
+    tilt: (r(6) - 0.5) * 1.6,                                // up to about 45 degrees either way
+    th0: r(7) * Math.PI * 2, span: (0.25 + r(8) * 0.45) * Math.PI * 2,
+    crawl: (r(9) < 0.5 ? -1 : 1) * (0.08 + r(10) * 0.12),
+    rough: 1.2 + r(11) * 1.6,
+    fork: r(12) < 0.3 ? r(13) : -1,
+  };
+}
+function drawWrap(c, x, y, t, front) {
+  const step = Math.floor(t / 2);
+  for (let n = 0; n < WRAP_STRANDS; n++) {
+    const w = wrapStrand(n, t);
+    // in and out over its life: one dim update at each end
+    const a = w.age === 0 || w.age === w.life - 1 ? 0.5 : 1;
+    const N = Math.max(4, Math.round(w.span / (Math.PI * 2) * 16));
+    const ct = Math.cos(w.tilt), st = Math.sin(w.tilt), pts = [];
+    for (let i = 0; i <= N; i++) {
+      const th = w.th0 + w.age * w.crawl + (i / N) * w.span;
+      const j = (hash(w.seed + step * 1.7 + i * 3.1) - 0.5) * 2 * w.rough;   // the crackle, re-rolled every 2 updates
+      const ex = Math.cos(th) * (w.rx + j * 0.5), ey = Math.sin(th) * w.ry + j * 0.8;
+      pts.push([Math.round(x + w.cx + ex * ct - ey * st), Math.round(y + w.cy + ex * st + ey * ct), Math.sin(th) > 0]);
+    }
+    let run = [];
+    const flush = () => { if (run.length > 1) boltPts(c, run, front ? a : a * 0.45, front ? 0.5 : 0.25, front ? CORE : LIGHT, front ? MID : DEEP); run = []; };
+    for (const [px, py, near] of pts) {
+      if (near === front) run.push([px, py]); else { if (run.length) run.push([px, py]); flush(); }
+    }
+    flush();
+    // a short branch off the strand, out and away from the body
+    if (w.fork >= 0) {
+      const [fx, fy, near] = pts[Math.floor(w.fork * pts.length)];
+      if (near === front) {
+        const ang = Math.atan2(fy - (y + w.cy), fx - (x + w.cx)) + (hash(w.seed + step) - 0.5) * 1.2, len = 3 + Math.floor(hash(w.seed + step * 2.3) * 4);
+        boltPts(c, zig(fx, fy, fx + Math.cos(ang) * len, fy + Math.sin(ang) * len, w.seed + step, 1, 2), (front ? a : a * 0.45) * 0.8, front ? 0.4 : 0.2, front ? CORE : LIGHT, front ? MID : DEEP);
+      }
+    }
+    // a spark off the near side
+    if (front && hash(w.seed + step * 2.9) > 0.6) {
+      const [sx, sy, near] = pts[Math.floor(hash(w.seed + step * 4.1) * pts.length)];
+      if (near) put(c, sx + (hash(w.seed + step) > 0.5 ? 1 : -1), sy - 1 - Math.floor(hash(w.seed + step * 6.3) * 2), CORE, a);
+    }
+  }
+}
+// U2: the body's blue afterimages, from the trail of where he has been.
+function drawGhosts(c, trail, t) {
+  for (const [back, a] of [[6, 0.22], [3, 0.38]]) {
+    const h = trail[trail.length - 1 - back], now = trail[trail.length - 1];
+    if (!h || !now || Math.hypot(h.x - now.x, h.y - now.y) < 2) continue;
+    OCX.clearRect(0, 0, 64, 72);
+    drawAnim(OCX, "isaac", "Walk" + h.head, h.t, 32, 60);
+    drawAnim(OCX, "isaac", "Head" + h.head, 0, 32, 60);
+    OCX.globalCompositeOperation = "source-in"; OCX.fillStyle = "rgb(120,200,255)"; OCX.fillRect(0, 0, 64, 72);
+    OCX.globalCompositeOperation = "source-over";
+    c.globalAlpha = a; c.drawImage(OFF, Math.round(h.x) - 32, Math.round(h.y) - 60); c.globalAlpha = 1;
+  }
+}
+// U3: a crackling footprint every few updates, fading to a scorch.
+function pushStep(list, x, y, t, moving) {
+  if (moving && t % 7 === 0) list.push({ x: Math.round(x) + ((t / 7) % 2 ? 3 : -4), y: Math.round(y) + 1, t });
+  while (list.length && t - list[0].t > 45) list.shift();
+}
+function drawSteps(c, list, t) {
+  for (const s of list) {
+    const age = t - s.t;
+    if (age < 0 || age > 45) continue;
+    const a = 1 - age / 45;
+    // the scorched print: a small dark oval
+    for (const [i, j] of [[-1, -1], [0, -1], [1, -1], [-2, 0], [-1, 0], [0, 0], [1, 0], [2, 0], [-1, 1], [0, 1], [1, 1]]) put(c, s.x + i, s.y + j, [22, 16, 20], 0.7 * a);
+    if (age < 16) {
+      // the crackle: two short arcs out of the print, re-rolled every 2 updates, and a spark
+      const step = Math.floor(t / 2), k = 1 - age / 16;
+      for (const side of [-1, 1]) boltPts(c, zig(s.x, s.y, s.x + side * (4 + Math.floor(hash(step + s.t + side) * 3)), s.y - 1 - Math.floor(hash(step * 1.7 + s.t) * 3), s.t * 3.7 + step + side, 1.3, 2), k, 0.5);
+      if (hash(step + s.t) > 0.4) put(c, s.x + Math.round((hash(step * 1.3 + s.t) - 0.5) * 8), s.y - 2 - Math.floor(hash(step + s.t * 2) * 4), CORE, k);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- hammer
+function turnPt(px, py, k) {
+  const a = k * Math.PI / 4, dx = px - 16, dy = py - 16;
+  return [16 + dx * Math.cos(a) + dy * Math.sin(a), 16 - dx * Math.sin(a) + dy * Math.cos(a)];
+}
+// The sheet's turn k points the head 180 - 45k degrees (screen angle, y down) from the hand.
+function kFor(angle) { return (((Math.round((180 - angle * 180 / Math.PI) / 45) % 8) + 8) % 8); }
+// A clockwise sweep (the screen angle growing) uses the sheet with the head
+// turned over, so the blade leads both ways (the game's Swing2, SwingDown, Spin).
+function drawHammer(c, key, angle, hx, hy, clockwise) {
+  const h = (clockwise && HAM[key + "b"]) || HAM[key], k = kFor(angle);
+  let cell = h.cells.find(e => e[2] === k) || h.cells[0];
+  const [ax, ay] = turnPt(h.hand[0], h.hand[1], cell[2]);
+  c.drawImage(h.img, cell[0], cell[1], 32, 32, Math.round(hx - ax - cell[3]), Math.round(hy - ay - cell[4]), 32, 32);
+}
+
+// ---------------------------------------------------------------- gauge
+function drawGauge(c, style, x, y, g, surge, t) {
+  x = Math.round(x); y = Math.round(y);
+  const flick = surge && (t % 4 < 2);
+  const fillCol = surge ? (flick ? CORE : LIGHT) : MID, topCol = surge ? CORE : LIGHT, empty = [26, 32, 50];
+  if (style === "G1") {
+    const w = 18, bx = x - 10, by = y + 3;
+    for (let i = -1; i <= w; i++) { put(c, bx + i, by - 1, INK); put(c, bx + i, by + 3, INK); }
+    for (let j = 0; j < 3; j++) { put(c, bx - 1, by + j, INK); put(c, bx + w, by + j, INK); }
+    const n = Math.round(w * Math.max(0, Math.min(1, g)));
+    for (let i = 0; i < w; i++) for (let j = 0; j < 3; j++) put(c, bx + i, by + j, i < n ? (j === 0 ? topCol : fillCol) : empty);
+    if (surge) for (let k = 0; k < 2; k++) { const i = Math.floor(hash(Math.floor(t / 2) * 3 + k) * n); put(c, bx + i, by - 2 - (k % 2), CORE, 0.9); }
+  } else if (style === "G2") {
+    const h = 16, bx = x - 15, by = y - 33;
+    for (let j = -1; j <= h; j++) { put(c, bx - 1, by + j, INK); put(c, bx + 3, by + j, INK); }
+    for (let i = 0; i < 3; i++) { put(c, bx + i, by - 1, INK); put(c, bx + i, by + h, INK); }
+    const n = Math.round(h * Math.max(0, Math.min(1, g)));
+    for (let j = 0; j < h; j++) for (let i = 0; i < 3; i++) put(c, bx + i, by + j, (h - 1 - j) < n ? (i === 0 ? topCol : fillCol) : empty);
+    if (surge) { const j = Math.floor(hash(Math.floor(t / 2)) * h); put(c, bx + 4, by + j, CORE); }
+  } else {
+    const N = 56, rx = 13, ry = 5, cy = y + 1;
+    for (let k = 0; k < N; k++) {
+      const a = -Math.PI / 2 + k / N * Math.PI * 2, px = x + Math.cos(a) * rx, py = cy + Math.sin(a) * ry;
+      const lit = k / N < g;
+      put(c, px, py, lit ? fillCol : empty, lit ? 1 : 0.7);
+      if (lit && surge && hash(k + Math.floor(t / 2) * 1.3) > 0.85) put(c, px, py - 1, CORE);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the small previews (8x eyes, 4x body, hammers, gauges)
+function makeCard(parent, title, sub, w, h, scale, onPick, key, group) {
+  const card = document.createElement("div"); card.className = "card"; card.dataset.key = key; card.dataset.group = group;
+  card.innerHTML = `<h3>${title}</h3>`;
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
+  cv.style.width = w * scale + "px"; cv.style.height = h * scale + "px";
+  card.appendChild(cv);
+  if (sub) { const s = document.createElement("div"); s.className = "sub"; s.textContent = sub; card.appendChild(s); }
+  card.addEventListener("click", onPick);
+  parent.appendChild(card);
+  return cv.getContext("2d");
+}
+function picked(group, key) { return group === "god" || group === "fx" ? !!SEL[group][key] : SEL[group] === key; }
+function markSelected() {
+  document.querySelectorAll(".card").forEach(el => el.classList.toggle("sel", picked(el.dataset.group, el.dataset.key)));
+  document.querySelectorAll("#pickRow button").forEach(b => b.classList.toggle("on", picked(b.dataset.group, b.dataset.key)));
+}
+const smalls = [];
+for (const [k, [title, sub]] of Object.entries(EYES)) {
+  const c = makeCard(document.getElementById("eyeCards"), title, sub, 72, 38, 6, () => { SEL.eye = k; markSelected(); }, k, "eye");
+  smalls.push(t => {
+    c.clearRect(0, 0, 72, 38); c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 72, 38);
+    const surge = document.getElementById("surgeView").checked, shoot = document.getElementById("shootView").checked && (t % 45) > 36;
+    drawAnim(c, "isaac", "HeadDown", shoot ? 2 : 0, 18, 34, { onLayer: (cc, f) => drawEyes(cc, f, k, t, 1, surge) });
+    drawAnim(c, "isaac", "HeadRight", shoot ? 2 : 0, 54, 34, { onLayer: (cc, f) => drawEyes(cc, f, k, t, 1, surge) });
+  });
+}
+for (const [k, [title, sub]] of Object.entries(GOD)) {
+  const only = { halo: false, float: false, trail: false, call: false, [k]: true };
+  const c = makeCard(document.getElementById("godCards"), title, sub, 104, 64, 4, () => { SEL.god[k] = !SEL.god[k]; markSelected(); }, k, "god");
+  const trail = [];
+  smalls.push(t => {
+    c.clearRect(0, 0, 104, 64); c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 104, 64);
+    const surge = document.getElementById("surgeView").checked || (k === "call" && t % 90 < 40);
+    if (k === "call" && surge) { c.fillStyle = "rgba(10,14,30,0.45)"; c.fillRect(0, 0, 104, 64); }
+    // the right one walks to and fro so the trail shows
+    const ph = (t % 70) / 70, mx = 70 + Math.sin(ph * Math.PI * 2) * 22, dir = Math.cos(ph * Math.PI * 2) > 0 ? "Right" : "Left";
+    const o2 = { x: mx, y: 58, walk: dir, walkT: t, head: dir, headF: 0, t, level: 1, surge, god: only, trail };
+    pushTrail(trail, mx, 58 - liftOf(o2), dir, 0, t);
+    drawThor(c, { x: 24, y: 58, walk: "Down", walkT: 0, head: "Down", headF: 0, t, level: 1, surge, god: only });
+    drawThor(c, o2);
+    if (k === "call") drawCall(c, 24, 58, t % 90);
+  });
+}
+for (const [k, h] of Object.entries(HAM)) {
+  if (k.endsWith("b")) continue;   // a flipped sheet, shown in its draft's card
+  const flip = HAM[k + "b"];
+  const card = document.createElement("div"); card.className = "card"; card.dataset.key = k; card.dataset.group = "ham";
+  card.innerHTML = `<h3>${h.label}${k === "M0" ? " (비교용)" : ""}</h3>`;
+  const wrap = document.createElement("div"); wrap.style.display = "flex"; wrap.style.gap = "8px"; wrap.style.alignItems = "flex-end";
+  const sw = flip ? 96 : 64;
+  const still = document.createElement("canvas"); still.width = sw; still.height = 32; still.style.width = sw * 6 + "px"; still.style.height = "192px";
+  const live = document.createElement("canvas"); live.width = 56; live.height = 48; live.style.width = "224px"; live.style.height = "192px";
+  wrap.append(still, live); card.appendChild(wrap);
+  const one = document.createElement("canvas"); one.width = 96; one.height = 32; one.style.marginTop = "6px"; card.appendChild(one);
+  card.addEventListener("click", () => { if (k !== "M0") { SEL.ham = k; markSelected(); } });
+  document.getElementById("hamCards").appendChild(card);
+  const sc = still.getContext("2d"), oc = one.getContext("2d"), c = live.getContext("2d");
+  const paintStill = () => {
+    for (const [cx, img, sx, sy] of [[sc, h.img, 32, 0], [oc, h.img, 32, 0]]) { cx.fillStyle = "#3b2f28"; cx.fillRect(0, 0, cx.canvas.width, cx.canvas.height); }
+    sc.drawImage(h.img, 32, 0, 32, 32, 0, 0, 32, 32); sc.drawImage(h.iconImg, 32, 0);
+    if (flip) sc.drawImage(flip.img, 32, 0, 32, 32, 64, 0, 32, 32);
+    oc.drawImage(h.img, 32, 0, 32, 32, 0, 0, 32, 32); oc.drawImage(h.iconImg, 32, 0);
+  };
+  h.paintStill = paintStill;
+  smalls.push(t => {
+    if (t === 1) paintStill();
+    c.clearRect(0, 0, 56, 48); c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 56, 48);
+    const ph = t % 40, swing = ph < 8, cw = Math.floor(t / 40) % 2 === 1, q = Math.min(1, ph / 7);
+    const ang = swing ? (cw ? -Math.PI + q * Math.PI : -q * Math.PI) : (cw ? -Math.PI / 4 : -Math.PI * 3 / 4);
+    const hx = 26 + Math.cos(ang) * 4, hy = 30 + Math.sin(ang) * 3 - 6;
+    const back = Math.sin(ang) < -0.2;
+    if (back) drawHammer(c, k, ang, hx, hy, cw);
+    drawThor(c, { x: 26, y: 42, walk: "Right", walkT: 0, head: "Right", headF: swing ? 2 : 0, t, level: 0.7, surge: false, god: {} });
+    if (!back) drawHammer(c, k, ang, hx, hy, cw);
+  });
+}
+for (const [k, [title, sub]] of Object.entries(GAUGES)) {
+  const c = makeCard(document.getElementById("gaugeCards"), title, sub, 60, 60, 4, () => { SEL.gauge = k; markSelected(); }, k, "gauge");
+  smalls.push(t => {
+    c.clearRect(0, 0, 60, 60); c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 60, 60);
+    // fill 0-90, surge 90-240 (drains, refilled at 130 and 170), then empty
+    const p = t % 260; let g, surge = false;
+    if (p < 90) g = p / 90;
+    else if (p < 240) { surge = true; g = 1 - (p - 90) / 150 * 1.6 + (p > 130 ? 0.35 : 0) + (p > 170 ? 0.3 : 0); g = Math.max(0, Math.min(1, g)); if (g <= 0) surge = false; }
+    else g = 0;
+    if (k === "G3") drawGauge(c, k, 30, 46, g, surge, t);
+    drawThor(c, { x: 30, y: 46, walk: "Down", walkT: 0, head: "Down", headF: 0, t, level: g, surge, god: { float: SEL.god.float } });
+    if (k !== "G3") drawGauge(c, k, 30, k === "G2" ? 46 - liftOf({ t, god: { float: SEL.god.float } }) : 46, g, surge, t);
+  });
+}
+
+// ---------------------------------------------------------------- dress cards (cape and armour, beard)
+for (const [k, [title, sub]] of Object.entries(CAPES)) {
+  const c = makeCard(document.getElementById("capeCards"), title, sub, 140, 48, 4, () => { SEL.cape = k; markSelected(); }, k, "cape");
+  smalls.push(t => {
+    c.clearRect(0, 0, 140, 48); c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 140, 48);
+    ["Down", "Right", "Up", "Left"].forEach((d, i) => drawThor(c, { x: 19 + i * 34, y: 42, walk: d, walkT: t, head: d, headF: 0, t, level: 1, surge: false, cape: k, god: {} }));
+  });
+}
+for (const [k, [title, sub]] of Object.entries(BEARDS)) {
+  const c = makeCard(document.getElementById("beardCards"), title, sub, 108, 48, 4, () => { SEL.beard = k; markSelected(); }, k, "beard");
+  smalls.push(t => {
+    c.clearRect(0, 0, 108, 48); c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 108, 48);
+    ["Down", "Right", "Left"].forEach((d, i) => drawThor(c, { x: 19 + i * 35, y: 42, walk: d, walkT: 0, head: d, headF: 0, t, level: 1, surge: false, beard: k, god: {} }));
+  });
+}
+// ---------------------------------------------------------------- surge mark cards: at rest on the left, in the surge on the right
+for (const [k, [title, sub]] of Object.entries(FX)) {
+  const c = makeCard(document.getElementById("fxCards"), title, sub, 128, 72, 4, () => { SEL.fx[k] = !SEL.fx[k]; markSelected(); }, k, "fx");
+  const only = { cloud: false, ghost: false, steps: false, cape: false, wrap: false, [k]: true };
+  const trail = [], steps = [];
+  smalls.push(t => {
+    c.clearRect(0, 0, 128, 72); c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 128, 72);
+    c.fillStyle = "rgba(8,12,30,0.35)"; c.fillRect(46, 0, 82, 72);
+    const cape = k === "cape" && SEL.cape === "C0" ? "C1" : undefined;
+    const ph = (t % 80) / 80, mx = 88 + Math.sin(ph * Math.PI * 2) * 24, dir = Math.cos(ph * Math.PI * 2) > 0 ? "Right" : "Left";
+    pushTrail(trail, mx, 64, dir, 0, t);
+    pushStep(steps, mx, 64, t, true);
+    if (k === "steps") drawSteps(c, steps, t);
+    drawThor(c, { x: 22, y: 64, walk: "Down", walkT: 0, head: "Down", headF: 0, t, level: 1, surge: false, fx: only, cape, god: {} });
+    drawThor(c, { x: mx, y: 64, walk: dir, walkT: t, head: dir, headF: 0, t, level: 1, surge: true, fx: only, cape, trail, god: {} });
+  });
+}
+
+// ---------------------------------------------------------------- the chain beside the planted hammer
+{
+  const cv = document.getElementById("chainDemo"), c = cv.getContext("2d");
+  cv.style.width = 420 * 2 + "px"; cv.style.height = 140 * 2 + "px";
+  const FIELD = Math.round(390 * 0.15);   // the field at TearRange 390, in px
+  const held = [[40, 95], [104, 58]], foes = [[236, 100], [292, 62], [346, 106], [394, 46]];
+  smalls.push(t => {
+    c.imageSmoothingEnabled = false;
+    c.fillStyle = "#3b2f28"; c.fillRect(0, 0, 420, 140);
+    c.fillStyle = "#2a211c"; c.fillRect(150, 0, 2, 140);
+    // the planted hammer and its field
+    c.save(); c.strokeStyle = "rgba(150,224,255,0.35)"; c.beginPath(); c.ellipse(72, 80, FIELD, FIELD, 0, 0, Math.PI * 2); c.stroke(); c.restore();
+    for (const [x, y] of held) drawAnim(c, "gaper", "WalkVert", 0, x, y), drawAnim(c, "gaper", "Head", 0, x, y);
+    for (const [i, [x, y]] of held.entries()) drawCurrent(c, 72, 80, x, y, 31 * (i + 1), Math.floor(t / 3));
+    drawHammer(c, SEL.ham, Math.PI / 2, 72, 66, false);
+    // the swing, its bolt and the hops
+    const ph = t % 70, hopAt = [4, 7, 10, 13];
+    const swing = ph < 9, k = Math.min(1, ph / 6), ang = -Math.PI * 0.55 + k * Math.PI * 1.1;
+    for (const [i, [x, y]] of foes.entries()) {
+      drawAnim(c, "gaper", "WalkHori", 0, x, y, { flip: true }); drawAnim(c, "gaper", "Head", 0, x, y, { flip: true });
+    }
+    const back = Math.sin(ang) < -0.25;
+    const hx = 196 + Math.cos(ang) * 6, hy = 92 + Math.sin(ang) * 5;
+    if (back) drawHammer(c, SEL.ham, ang, hx, hy, true);
+    drawThor(c, { x: 196, y: 100, walk: "Right", walkT: 0, head: "Right", headF: swing ? 2 : 0, t, level: 0.6, surge: false, god: { trail: false } });
+    if (!back) drawHammer(c, SEL.ham, ang, hx, hy, true);
+    for (const [i, at] of hopAt.entries()) {
+      const age = ph - at, [x, y] = foes[i];
+      if (age < 0) continue;
+      if (i > 0 && age < HOP_SHOWS) drawCurrent(c, foes[i - 1][0], foes[i - 1][1], x, y, 17 * i, Math.floor(t / 3));
+      if (age < 6 && document.getElementById("reachView").checked) {
+        c.save(); c.strokeStyle = `rgba(150,224,255,${0.45 * (1 - age / 6)})`; c.beginPath(); c.ellipse(x, y, CHAIN, CHAIN, 0, 0, Math.PI * 2); c.stroke(); c.restore();
+      }
+      if (age < animLength("bolt", "Strike")) drawAnim(c, "bolt", "Strike", age, x, y);
+    }
+  });
+}
+
+// ---------------------------------------------------------------- the room
+const scene = document.getElementById("scene"), S = scene.getContext("2d");
+let zoom = 2, speed = 1, paused = false;
+function setZoom(z) { zoom = z; scene.style.width = 468 * z + "px"; scene.style.height = 312 * z + "px";
+  document.getElementById("z2").classList.toggle("on", z === 2); document.getElementById("z3").classList.toggle("on", z === 3); }
+setZoom(2);
+document.getElementById("z2").onclick = () => setZoom(2);
+document.getElementById("z3").onclick = () => setZoom(3);
+document.getElementById("sp1").onclick = () => { speed = 1; document.getElementById("sp1").classList.add("on"); document.getElementById("sp2").classList.remove("on"); };
+document.getElementById("sp2").onclick = () => { speed = 0.5; document.getElementById("sp2").classList.add("on"); document.getElementById("sp1").classList.remove("on"); };
+document.getElementById("pause").onclick = ev => { paused = !paused; ev.target.classList.toggle("on", paused); };
+document.getElementById("fill").onclick = () => { W.gauge = 1; };
+const pick = document.getElementById("pickRow");
+for (const [group, table, lab] of [["eye", EYES, "눈"], ["god", GOD, "신의 기운"], ["ham", HAM, "망치"], ["gauge", GAUGES, "게이지"],
+                                   ["cape", CAPES, "차림"], ["beard", BEARDS, "수염"], ["fx", FX, "폭주 표시"]]) {
+  const span = document.createElement("span"); span.className = "lab"; span.textContent = lab; pick.appendChild(span);
+  for (const k of Object.keys(table)) {
+    if (group === "ham" && (k === "M0" || k.endsWith("b"))) continue;
+    const b = document.createElement("button"); b.textContent = group === "god" || group === "fx" ? table[k][0] : k; b.dataset.group = group; b.dataset.key = k;
+    b.title = group === "ham" ? table[k].label : table[k][0];
+    b.onclick = () => { if (group === "god" || group === "fx") SEL[group][k] = !SEL[group][k]; else SEL[group] = k; markSelected(); };
+    pick.appendChild(b);
+  }
+}
+markSelected();
+
+const DMG = 3.5 * 1.5;            // Isaac's damage with Megingjörd
+const BOLT = DMG * 5;             // the set's bolt
+const FULL = 120 + 40 * 1;        // gauge size on the first floor (Berserk!'s charge)
+// The chain's reach: 185 world units (120 px) at TearRange 260, in proportion
+// to range; the set's range x1.5 makes it 278 units, 180 px here.
+const CHAIN = Math.round(185 * 1.5 * 0.65), HOP_EVERY = 3, HOP_SHOWS = 8;
+// The surge drains in 3 s instead of 5 (user: "폭주 감소수치를 빠르게 떨구게"), and
+// while it lasts a bolt falls on every enemy in the room 3 times a second,
+// filling no gauge (user: "방 전체에 폭주시간동안 번개를 무자비하게", "폭주게이지
+// 충전하는데 쓰지말고").
+const SWING_EVERY = 22, SURGE_DRAIN = 90, SECOND_STRIKE = 5, VOLLEY_EVERY = 10;
+const W = { t: 0, gauge: 0, surge: false, enemies: [], strikes: [], currents: [], searches: [], fx: [], swing: null, pending: [], nextId: 1, trail: [], calls: [], steps: [],
+  player: { x: 234, y: 170, walk: "Down", walkT: 0, head: "Down", aim: 0 } };
+function spawnEnemy() {
+  const side = Math.floor(Math.random() * 4);
+  const x = side === 0 ? 70 : side === 1 ? 398 : 90 + Math.random() * 288, y = side === 2 ? 70 : side === 3 ? 250 : 80 + Math.random() * 160;
+  W.enemies.push({ id: W.nextId++, x, y, hp: 70, hit: 0, t: Math.floor(Math.random() * 20) });
+}
+for (let i = 0; i < 5; i++) spawnEnemy();
+function alive(e) { return e.hp > 0; }
+function hurt(e, amount, bolt) {
+  if (!alive(e)) return;
+  e.hp -= amount; e.hit = 3;
+  if (bolt) { W.gauge = Math.min(1, W.gauge + amount / FULL); }
+  if (e.hp <= 0) { W.fx.push({ kind: "blood", x: e.x, y: e.y - 6, t: 0 }); e.dead = W.t; }
+}
+// A bolt on an enemy the swing hit (thor.lua T.struck): it looks round the
+// struck enemy within the chain's reach for the nearest enemy this chain has
+// not struck, and 3 updates later a current runs from the struck spot to it
+// (Mjolnir's current, as a planted hammer holds an enemy) and a bolt falls on
+// it, which looks on again. In a surge every bolt strikes again 5 updates later.
+function strike(target, chain, second) {
+  if (!alive(target)) return;
+  const x = target.x, y = target.y;
+  W.strikes.push({ x, y, t: 0, v: Math.floor(Math.random() * 4) });
+  hurt(target, BOLT, true);
+  if (W.surge && !second) W.pending.push({ at: W.t + SECOND_STRIKE, fn: () => strike(target, null, true) });
+  if (second) return;
+  const struck = chain || new Set(); struck.add(target.id);
+  W.searches.push({ x, y, t: 0 });
+  let best = null, bd = CHAIN;
+  for (const e of W.enemies) if (alive(e) && !struck.has(e.id)) { const d = Math.hypot(e.x - x, e.y - y); if (d < bd) { bd = d; best = e; } }
+  if (!best) return;
+  struck.add(best.id);
+  W.pending.push({ at: W.t + HOP_EVERY, fn: () => {
+    if (!alive(best)) return;
+    W.currents.push({ x0: x, y0: y, to: best, t: 0, seed: Math.floor(Math.random() * 997) });
+    strike(best, struck, false);
+  } });
+}
+function nearestEnemy(p) {
+  let best = null, bd = 1e9;
+  for (const e of W.enemies) if (alive(e)) { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < bd) { bd = d; best = e; } }
+  return [best, bd];
+}
+const DIR = a => { const d = a * 180 / Math.PI; return d > -45 && d <= 45 ? "Right" : d > 45 && d <= 135 ? "Down" : d > -135 && d <= -45 ? "Up" : "Left"; };
+function update() {
+  W.t++;
+  const p = W.player, t = W.t;
+  // walk a slow loop round the room's middle
+  const tx = 234 + Math.cos(t / 90) * 90, ty = 162 + Math.sin(t / 60) * 45;
+  const vx = (tx - p.x) * 0.05, vy = (ty - p.y) * 0.05;
+  p.x += vx; p.y += vy; p.walkT++;
+  if (Math.hypot(vx, vy) > 0.2) p.walk = DIR(Math.atan2(vy, vx));
+  const [ne, nd] = nearestEnemy(p);
+  if (ne) p.aim = Math.atan2(ne.y - p.y, ne.x - p.x);
+  p.head = W.swing ? DIR(W.swing.aim) : (ne && nd < 140 ? DIR(p.aim) : p.walk);
+  // swing
+  if (!W.swing && t % SWING_EVERY === 0) { W.dir = -(W.dir || 1); W.swing = { t: 0, aim: p.aim, hit: new Set(), any: false, dir: W.dir }; }
+  if (W.swing) {
+    const s = W.swing; s.t++;
+    if (s.t === 4) {
+      for (const e of W.enemies) {
+        if (!alive(e)) continue;
+        const d = Math.hypot(e.x - p.x, e.y - p.y), a = Math.atan2(e.y - p.y, e.x - p.x);
+        let da = Math.abs(a - s.aim); if (da > Math.PI) da = 2 * Math.PI - da;
+        if (d < 46 && da < Math.PI * 0.6) { hurt(e, DMG * 3, false); s.any = true; strike(e, null, false); }
+      }
+      // a swing that hits nothing calls no lightning ("무조건 도끼에 맞아야됨")
+    }
+    if (s.t >= 9) W.swing = null;
+  }
+  // enemies
+  for (const e of W.enemies) {
+    if (!alive(e)) continue;
+    e.t++; if (e.hit > 0) e.hit--;
+    const d = Math.hypot(p.x - e.x, p.y - e.y);
+    if (d > 26) { e.x += (p.x - e.x) / d * 0.55; e.y += (p.y - e.y) / d * 0.55; }
+  }
+  W.enemies = W.enemies.filter(e => alive(e) || t - e.dead < 1);
+  while (W.enemies.filter(alive).length < 5 && Math.random() < 0.04) spawnEnemy();
+  // surge
+  if (!W.surge && W.gauge >= 1) { W.surge = true; W.surgeAt = t; W.fx.push({ kind: "flash", t: 0 }); if (SEL.god.call) W.calls.push({ t: 0 }); }
+  if (W.surge && (t - W.surgeAt) % VOLLEY_EVERY === 0)
+    for (const e of W.enemies) if (alive(e)) { W.strikes.push({ x: e.x, y: e.y, t: 0, v: Math.floor(Math.random() * 4) }); hurt(e, BOLT, false); }
+  if (W.surge && SEL.god.call && t % 75 === 0) W.calls.push({ t: 0 });
+  for (const q of W.calls) q.t++;
+  W.calls = W.calls.filter(q => q.t < animLength("bolt", "Strike"));
+  pushTrail(W.trail, p.x, p.y - liftOf({ t }), p.head, 0, t);
+  pushStep(W.steps, p.x, p.y, t, SEL.fx.steps && Math.hypot(vx, vy) > 0.2);
+  if (W.surge) { W.gauge -= 1 / SURGE_DRAIN; if (W.gauge <= 0) { W.gauge = 0; W.surge = false; } }
+  // timers
+  for (const q of W.pending.filter(q => q.at <= t)) q.fn();
+  W.pending = W.pending.filter(q => q.at > t);
+  for (const s of W.strikes) s.t++;
+  W.strikes = W.strikes.filter(s => s.t < animLength("bolt", "Strike"));
+  for (const c of W.currents) c.t++;
+  W.currents = W.currents.filter(c => c.t < HOP_SHOWS && alive(c.to));
+  for (const q of W.searches) q.t++;
+  W.searches = W.searches.filter(q => q.t < 6);
+  for (const f of W.fx) f.t++;
+  W.fx = W.fx.filter(f => f.t < (f.kind === "flash" ? 6 : animLength("blood", "Poof")));
+}
+function drawEnemy(e) {
+  const p = W.player, flip = p.x < e.x;
+  const dx = p.x - e.x, dy = p.y - e.y, hori = Math.abs(dx) > Math.abs(dy);
+  drawAnim(S, "gaper", hori ? "WalkHori" : "WalkVert", e.t, e.x, e.y, { flip: hori && dx < 0 });
+  drawAnim(S, "gaper", "Head", 0, e.x, e.y, { flip: dx < 0 });
+  if (e.hit > 0) { S.save(); S.globalAlpha = 0.5; S.fillStyle = "#fff"; S.fillRect(Math.round(e.x) - 6, Math.round(e.y) - 22, 12, 22); S.restore(); }
+  const w = 14, f = Math.max(0, e.hp / 70);
+  S.fillStyle = "#000"; S.fillRect(Math.round(e.x) - 7, Math.round(e.y) - 30, w, 2);
+  S.fillStyle = "#d33"; S.fillRect(Math.round(e.x) - 7, Math.round(e.y) - 30, Math.round(w * f), 2);
+}
+function render() {
+  S.imageSmoothingEnabled = false;
+  S.clearRect(0, 0, 468, 312);
+  S.drawImage(ROOM, 0, 0);
+  const p = W.player, t = W.t;
+  if (W.surge && SEL.god.call) { S.fillStyle = "rgba(8,12,30,0.42)"; S.fillRect(0, 0, 468, 312); }
+  else if (W.surge) { S.save(); S.globalAlpha = 0.06 + 0.04 * Math.sin(t * 0.5); S.fillStyle = "rgb(60,120,220)"; S.fillRect(0, 0, 468, 312); S.restore(); }
+  for (const s of W.strikes) if (s.t < 2) { S.save(); S.globalAlpha = 0.35; S.fillStyle = "rgb(150,224,255)"; S.beginPath(); S.ellipse(s.x, s.y, 10, 4, 0, 0, Math.PI * 2); S.fill(); S.restore(); }
+  drawSteps(S, W.steps, t);
+  const ents = [...W.enemies.filter(alive).map(e => ({ y: e.y, draw: () => drawEnemy(e) })), { y: p.y, draw: drawPlayer }];
+  ents.sort((a, b) => a.y - b.y).forEach(e => e.draw());
+  if (document.getElementById("reachView").checked)
+    for (const q of W.searches) { S.save(); S.strokeStyle = `rgba(150,224,255,${0.5 * (1 - q.t / 6)})`; S.lineWidth = 1; S.beginPath(); S.ellipse(q.x, q.y, CHAIN, CHAIN, 0, 0, Math.PI * 2); S.stroke(); S.restore(); }
+  for (const c of W.currents) drawCurrent(S, c.x0, c.y0, c.to.x, c.to.y, c.seed, Math.floor(W.t / 3));
+  for (const s of W.strikes) drawAnim(S, "bolt", s.v ? "Strike" + (s.v + 1) : "Strike", s.t, s.x, s.y);
+  for (const f of W.fx) {
+    if (f.kind === "blood") drawAnim(S, "blood", "Poof", f.t, f.x, f.y);
+    else { S.save(); S.globalAlpha = 0.25 * (1 - f.t / 6); S.fillStyle = "rgb(190,235,255)"; S.fillRect(0, 0, 468, 312); S.restore(); }
+  }
+  for (const q of W.calls) drawCall(S, p.x, p.y, q.t);
+  document.getElementById("status").textContent =
+    `게이지 ${Math.round(W.gauge * 100)}%${W.surge ? "  ·  폭주 중: 번개가 두 번씩 내리침, 번개로 맞히면 게이지가 다시 참" : ""}  ·  번개 피해 ${BOLT.toFixed(1)} (데미지 ${DMG.toFixed(2)} ×5), 게이지 한 칸 ${FULL}`;
+}
+function drawPlayer() {
+  const p = W.player, t = W.t, s = W.swing;
+  const level = W.surge ? 1 : W.gauge;
+  if (SEL.gauge === "G3") drawGauge(S, "G3", p.x, p.y, W.gauge, W.surge, t);
+  let ang, hx, hy;
+  if (s) {
+    const k = Math.min(1, s.t / 6); ang = s.aim - s.dir * Math.PI * 0.55 + s.dir * k * Math.PI * 1.1;
+    hx = p.x + Math.cos(ang) * 6; hy = p.y - 8 + Math.sin(ang) * 5;
+  } else { ang = -Math.PI / 2 + 0.6; hx = p.x + 7; hy = p.y - 6; }
+  const lift = liftOf({ t }); hy -= lift;
+  const back = Math.sin(ang) < -0.25;
+  const cw = (s ? s.dir : W.dir || -1) > 0;
+  if (back) drawHammer(S, SEL.ham, ang, hx, hy, cw);
+  drawThor(S, { x: p.x, y: p.y, walk: p.walk, walkT: p.walkT, head: p.head, headF: s && s.t < 5 ? 2 : 0, t, level, surge: W.surge, trail: W.trail });
+  if (!back) drawHammer(S, SEL.ham, ang, hx, hy, cw);
+  if (s && s.t <= 7) {   // the lightning whoosh left along the hammer's path
+    const a0 = s.aim - s.dir * Math.PI * 0.55, a1 = ang, n = 6, pts = [];
+    for (let i = 0; i <= n; i++) { const a = a0 + (a1 - a0) * i / n; pts.push([p.x + Math.cos(a) * 26, p.y - 8 - lift + Math.sin(a) * 20]); }
+    boltPts(S, pts.map((q, i) => [q[0] + (hash(i + s.t * 3) - 0.5) * 3, q[1] + (hash(i * 2 + s.t) - 0.5) * 3]), 1 - s.t / 9, 0.5);
+  }
+  if (SEL.gauge !== "G3") drawGauge(S, SEL.gauge, p.x, SEL.gauge === "G2" ? p.y - lift : p.y, W.gauge, W.surge, t);
+}
+
+// ---------------------------------------------------------------- loop: the game's 30 updates a second
+let last = performance.now(), acc = 0, smallT = 0;
+function loop(now) {
+  const dt = Math.min(200, now - last); last = now;
+  acc += dt * speed;
+  while (acc >= 1000 / 30) {
+    acc -= 1000 / 30; smallT++;
+    if (!paused) update();
+  }
+  for (const f of smalls) f(smallT);
+  render();
+  requestAnimationFrame(loop);
+}
+Promise.all([...IMG, ROOM, ...Object.values(HAM).map(h => h.img)].map(i => i.complete ? Promise.resolve() : new Promise(r => { i.onload = r; i.onerror = r; })))
+  .then(() => requestAnimationFrame(loop));
+</script>
+</body>
+</html>

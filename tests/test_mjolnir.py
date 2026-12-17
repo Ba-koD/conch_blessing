@@ -107,8 +107,11 @@ Isaac={
     GetFrameCount=function() return frame end,
     FindByType=function(kind,variant,sub)
         local out={}
+        -- a knife removed this update is still listed until it ends, its data
+        -- gone (`cb test mjolnir shots`: a spin's clubs let go were taken for a
+        -- familiar's own, and it threw twice)
         if kind==8 then for _,k in ipairs(knives) do
-            if not k.removed and (variant==nil or k.Variant==variant) and (sub==nil or k.SubType==sub) then out[#out+1]=k end
+            if (not k.removed or k.removedAt==frame) and (variant==nil or k.Variant==variant) and (sub==nil or k.SubType==sub) then out[#out+1]=k end
         end end
         return out end,
     FindInRadius=function(pos,r) local out={}
@@ -142,6 +145,9 @@ function player(copies)
     function p:GetShootingInput() return self.aim end
     function p:SetCanShoot(v) self.canShoot=v end
     function p:CanShoot() return self.canShoot~=false end
+    -- the engine's FireKnife: a bone club of `parent`'s (see `club` and `engine`)
+    function p:FireKnife(parent, offset, cant, sub, variant)
+        local k=club(parent); k.Variant=variant or 1; k.made=true; return k end
     function p:GetCollectibleRNG() local me=self return {RandomFloat=function() return table.remove(me.rolls,1) or 0.99 end,
         RandomInt=function(_,n) return math.min(n-1, math.floor((table.remove(me.rolls,1) or 0.99)*n)) end} end
     players[#players+1]=p
@@ -167,10 +173,51 @@ function club(owner)
     function k:SetKnifeVelocity(v) self.velocity=v end
     function k:GetKnifeDistance() return self.distance end
     function k:SetKnifeDistance(d) self.distance=d end
-    function k:Reset() self.flying=false; self.velocity=0; self.distance=0 end
-    function k:Shoot(charge,range) self.flying=true; self.velocity=10; self.shot=range end
+    function k:Reset() self.flying=false; self.velocity=0; self.distance=0; self.Position=self.Parent.Position end
+    function k:Remove() if not self.removed then self.removed=true; self.removedAt=frame; self.data={} end end
+    function k:RemoveFromHitList(e) if self.hitList then self.hitList[e]=nil end end
+    -- as measured (`cb test mjolnir clubshoot`): out to 1.035 x charge x range + 8.4,
+    -- slowing 1.5 an update, then home
+    function k:Shoot(charge,range) self.flying=true; self.shot=range; self.distance=0
+        self.target=1.035*charge*range+8.4; self.velocity=math.sqrt(2*1.5*self.target) end
     knives[#knives+1]=k
     return k
+end
+-- The engine's update of every flying club, before the mod's. As measured
+-- (`cb test mjolnir turnknife`) the velocity drops 1.5 an update, is still a
+-- little over 0 the update it gets out, and turns the next; with Brimstone the
+-- engine fires Mom's Knives off it from that turn on (`turnKnives`).
+turnKnives=0
+function engine()
+    for _,k in ipairs(knives) do
+        if k.flying and not k.removed and k.SubType~=4 then
+            k.distance=k.distance+k.velocity
+            k.velocity=k.velocity-1.5
+            if k.target and k.distance>=k.target then k.distance=k.target; k.velocity=0.3; k.target=nil end
+            if k.velocity<=0 then turnKnives=turnKnives+2 end
+            if k.distance<=0 and k.velocity<0 then k.flying=false; k.distance=0; k.velocity=0 end
+            local a=math.rad(k.Rotation)
+            k.Position=k.Parent.Position+Vector(math.cos(a),math.sin(a))*k.distance
+            contact(k)
+        end
+    end
+end
+-- The engine's contact hit of a flying club, as measured for the spin's clubs
+-- (`cb test mjolnir spinclub`): an enemy it touches takes its CollisionDamage
+-- through the damage callbacks, once, until the club takes it off its hit list.
+-- (The thrown club's hits are given by hand in the tests that need them.)
+function contact(k)
+    if not k:GetData().cbMjolnirSpin then return end
+    k.hitList=k.hitList or {}
+    for _,e in ipairs(enemies) do
+        if not e.removed and not k.hitList[e] and e.Position:Distance(k.Position)<=14+e.Size then
+            k.hitList[e]=true
+            local out=M.onEntityTakeDamage(nil,e,k.CollisionDamage or 0,0,EntityRef(k),0,nil)
+            local amount=out and out.Damage or k.CollisionDamage
+            e:TakeDamage(amount)
+            M.onPostEntityTakeDamage(nil,e,amount,0,EntityRef(k),0,nil)
+        end
+    end
 end
 function hitbox(parent)
     local k=entity({Type=8,Variant=1,SubType=4,Scale=1,SpriteScale=Vector(1,1),spr=sprite()})
@@ -197,7 +244,34 @@ function enemy(x,y)
 end
 M=ConchBlessingRequire('scripts.items.collectibles.mjolnir')
 T=M._test
-function tick() frame=frame+1; M.onUpdate() end
+function tick() frame=frame+1; engine(); M.onUpdate() end
+-- every hammer of `p`'s in `state`
+function hammers(p, state)
+    local out={}
+    for _,h in ipairs((T.state(p) or {}).hammers or {}) do if state==nil or h.state==state then out[#out+1]=h end end
+    return out
+end
+-- A held throw: `held` updates of the press along `aim` (MaxFireDelay 21: 75 is
+-- the farthest, 238 px), then let go.
+function throw(p, held, aim)
+    p.aim=aim or Vector(1,0)
+    for i=1,held or 40 do tick() end
+    p.aim=Vector(0,0); tick()
+end
+-- Updates until `p`'s throw is planted (at most n); how many it took.
+function land(p, n)
+    for i=1,n or 60 do
+        if T.state(p).phase=='planted' then return i-1 end
+        tick()
+    end
+end
+-- Updates until every hammer is home.
+function home(p, n)
+    for i=1,n or 60 do
+        if T.state(p).phase=='hand' then return i-1 end
+        tick()
+    end
+end
 '''
 
 
@@ -256,51 +330,44 @@ class MjolnirTests(unittest.TestCase):
 
     def test_every_hammer_multishot_throws_plants_with_its_own_field_and_rings(self):
         # User: "전부 박히고 각자 장판인데 wave가 파동하는것도 전부 동일하게. 그냥
-        # 동일하게 작동하는 망치박히는거야". The extra clubs hang off the first
-        # (their Parent) and stayed out spinning where it planted.
+        # 동일하게 작동하는 망치박히는거야", "멀티샷 쏜거 왜 내가 움직일때마다 위치가
+        # 움직이는거지": one engine club along each shot, each pinned where it stopped.
         got = self.run_lua('''
             local rings={}
             ConchBlessing.wave={fireRing=function(player,at) rings[#rings+1]=at.X..','..at.Y end, fireFrom=function() end}
-            local p=player(1); local k=club(p)
-            local function extra(y) local e=club(p); e.Parent=k; e.SpawnerEntity=p; e.Position=Vector(100,y); return e end
-            local up, down = extra(270), extra(330)
+            local p=player(1); p.shots=3; local k=club(p)
             tick()
-            local mainFound = T.state(p).club and T.state(p).club.Ref==k
-            k.flying, k.velocity = true, 12; up.flying, down.flying = true, true; tick()
-            k.velocity=3; k.Position=Vector(334,300); up.Position=Vector(330,230); down.Position=Vector(330,370); tick()
-            k.velocity=-1; tick()
+            throw(p, 75); land(p)
             local st=T.state(p)
-            local spots=#st.spots
-            local hidden = k.Visible==false and up.Visible==false and down.Visible==false
+            local planted=hammers(p,'planted')
+            local hidden = k.Visible==false
+            for _,h in ipairs(planted) do hidden = hidden and h.knife==nil end
+            for _,x in ipairs(knives) do if not x.removed and x:GetData().cbMjolnirHammer then hidden=false end end
             local craters=0 for _,e in ipairs(spawned) do if e.Variant==18 and not e.removed then craters=craters+1 end end
             local landing=#rings
-            up.Position=Vector(334,226)
-            local nearUp, nearDown, nearMain, both = enemy(334,196), enemy(330,400), enemy(370,300), enemy(334,263)
-            for i=1,30 do k.velocity=-1; tick() end
-            local moved = st.spots[2].spot.Y==226
-            local snap={nearUp.frozen, nearDown.frozen, nearMain.frozen, #nearUp.taken, #nearDown.taken, #nearMain.taken,
-                both.frozen, #both.taken}
-            up.Position=Vector(300,150); k.velocity=-1; tick()   -- the holder moves: the hidden club swings round with it
-            local stays = st.spots[2].spot.Y==226 and up.EntityCollisionClass==0
+            local a, mid = planted[1].spot, planted[2].spot           -- 41 px apart: the fields overlap
+            local nearA, all = enemy(a.X, a.Y-50), enemy(mid.X, mid.Y)
+            for i=1,30 do tick() end
+            local snap={nearA.frozen, #nearA.taken, all.frozen, #all.taken}
+            p.Position=Vector(60,200); tick()                        -- the holder moves: every spot stays
+            local stays = planted[1].spot.X==a.X and planted[1].spot.Y==a.Y
             local pulses=#rings-landing
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)
-            local shown = k.Visible==true and up.Visible==true and down.Visible==true
+            local back=#hammers(p,'back')
+            home(p)
+            local shown = k.Visible==true and #hammers(p)==0
             local left=0 for _,e in ipairs(spawned) do if e.Variant==18 and not e.removed then left=left+1 end end
             ConchBlessing.wave=nil
-            return mainFound, spots, hidden, craters, landing, pulses, snap[1], snap[2], snap[3],
-                snap[4], snap[5], snap[6], moved, shown, left, snap[7], snap[8], stays''')
-        self.assertTrue(got[0])                       # the first club is the hammer the state follows
-        self.assertEqual(tuple(got[1:3]), (3, True))  # three hammers planted, the spinning clubs hidden
-        self.assertEqual(got[3], 3)                   # a crater under each
-        self.assertEqual(tuple(got[4:6]), (3, 3))     # a ring from each as they land and each second
-        self.assertEqual(tuple(got[6:9]), (1, 1, 1))      # each field paralyses its own enemy for a second
-        self.assertEqual(tuple(got[9:12]), (1, 1, 1))     # and hits it once in those 30 updates
-        self.assertTrue(got[12])                      # a spot follows its club as it settles
-        self.assertTrue(got[13])                      # called back: all shown again
-        self.assertEqual(got[14], 0)                  # and the craters gone
-        self.assertEqual(tuple(got[15:17]), (2, 2))   # in two fields: paralysed and hit by both
-        self.assertTrue(got[17])                      # once settled its spot stays, the hidden club hitting nothing
-        # (user: "멀티샷 쏜거 왜 내가 움직일때마다 위치가 움직이는거지")
+            return #planted, hidden, craters, landing, pulses, snap[1], snap[2], snap[3], snap[4], stays, back, shown, left''')
+        self.assertEqual(tuple(got[0:2]), (3, True))  # three hammers planted, drawn, no club of the engine's left
+        self.assertEqual(got[2], 3)                   # a crater under each
+        self.assertEqual(tuple(got[3:5]), (3, 3))     # a ring from each as they land and each second
+        self.assertEqual(tuple(got[5:7]), (1, 1))     # one field: paralysed and hit once in those 30 updates
+        self.assertEqual(tuple(got[7:9]), (3, 3))     # in all three: by each
+        self.assertTrue(got[9])                       # the holder moving moves no spot
+        self.assertEqual(got[10], 3)                  # called back: all three fly home
+        self.assertTrue(got[11])                      # the bone shown again
+        self.assertEqual(got[12], 0)                  # and the craters gone
 
     def test_an_extra_clubs_hits_follow_the_hammer_rules(self):
         got = self.run_lua('''
@@ -440,41 +507,50 @@ class MjolnirTests(unittest.TestCase):
     def test_throw_plants_burns_and_comes_back_on_a_press_with_marks_and_ring(self):
         got = self.run_lua('''
             local p=player(1); local k=club(p)
-            local path=enemy(220,300)
+            local path=enemy(220,300)                                  -- past the spin's reach and the field's
             tick()
             local skinned=k.spr.sheet
-            k.flying, k.velocity = true, 12; tick()
-            local out=T.state(p).phase
-            M.onPostEntityTakeDamage(nil,path,4,0,EntityRef(k),0,nil)   -- passes through: marked
-            k.velocity=3; k.Position=Vector(334,300); tick()
-            k.velocity=-1; tick()
+            throw(p, 75)
             local st=T.state(p)
-            local planted, spot, struck = st.phase, st.spot.X, path.taken[1]
-            local crater=spawned[1]
-            local still = k.Visible==false and crater.Variant==18 and crater.SpriteScale.X==0.45 and shakes==1
-            local near, far = enemy(334,335), enemy(334,400)
-            for i=1,12 do k.velocity=-1; tick() end
-            local pinned = k.velocity==0 and math.abs(k.distance-234)<0.01
+            local h=hammers(p)[1]; local hk=h.knife.Ref
+            local out = st.phase=='out' and hk.made==true and hk.flying and hk.Parent==p
+                and hk.spr.sheet=='gfx/effects/conch_mjolnir_club.png' and k.Visible==false and not k.flying
+            -- the engine's club passes through: the holder's damage, and marked
+            local dealt=M.onEntityTakeDamage(nil,path,3.5,0,EntityRef(hk),0,nil).Damage
+            M.onPostEntityTakeDamage(nil,path,4,0,EntityRef(hk),0,nil)
+            land(p)
+            local planted, spot, struck = st.phase, h.spot.X, path.taken[1]
+            local crater; for _,e in ipairs(spawned) do if e.Variant==18 then crater=e end end
+            local still = hk.removed==true and h.knife==nil and crater.SpriteScale.X==0.45 and shakes==1
+            local near, far = enemy(h.spot.X,335), enemy(h.spot.X,400)
+            for i=1,12 do tick() end
+            local stays = h.state=='planted' and h.spot.X==spot
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)
-            local back, speed = T.state(p).phase, k.velocity
-            local shown = k.Visible==true and crater.removed==true
-            M.onPostEntityTakeDamage(nil,path,4,0,EntityRef(k),0,nil)
+            local back, moved = st.phase, spot - h.at.X                 -- drawn flying home
+            local gone = crater.removed==true
             local side=enemy(100,200)
-            k.flying=false; tick()
-            return skinned, out, planted, spot, struck, #near.taken, near.frozen, #far.taken, pinned, back, speed,
-                T.state(p).phase, path.taken[2], path.taken[3], side.taken[1], side.Velocity.Y < 0, still, shown''')
+            home(p)
+            return skinned, out, dealt, planted, spot, struck, #near.taken, near.frozen, #far.taken, stays, back, moved,
+                st.phase, path.taken[2], path.taken[3], side.taken[1], side.Velocity.Y < 0, still, gone,
+                path.taken[4], k.Visible==true and p:CanShoot()''')
         self.assertEqual(got[0], 'gfx/effects/conch_mjolnir_club.png')
-        self.assertEqual(tuple(got[1:5]), ('out', 'planted', 334, 12))
-        self.assertEqual(got[5], 1)          # hit as it is reached, again only after a second
-        self.assertEqual(got[6], 1)          # paralysed for that second
-        self.assertEqual(got[7], 0)          # outside the field
-        self.assertTrue(got[8])
-        self.assertEqual(tuple(got[9:12]), ('back', -20, 'hand'))
-        self.assertEqual(sorted([got[12], got[13]]), [4, 12])  # ring 1x and the mark's bolt 3x
-        self.assertEqual(got[14], 4)
-        self.assertTrue(got[15])
-        self.assertTrue(got[16])   # planted: the spinning club hidden over a small crater, one shake
-        self.assertTrue(got[17])   # called back: the club shown again, the crater gone
+        self.assertTrue(got[1])              # the engine's own club flies from the holder, dressed; the bone stays hidden in hand
+        self.assertAlmostEqual(got[2], 4)    # what it hits takes the holder's damage
+        self.assertEqual(got[3], 'planted')
+        self.assertAlmostEqual(got[4], 100 + 3.78 * 63, places=3)   # the farthest throw
+        self.assertEqual(got[5], 12)         # the mark struck (3x) as it lands
+        self.assertEqual(got[6], 1)          # hit as it is reached, again only after a second
+        self.assertEqual(got[7], 1)          # paralysed for that second
+        self.assertEqual(got[8], 0)          # outside the field
+        self.assertTrue(got[9])              # it stays where it stopped
+        self.assertEqual(tuple(got[10:13]), ('back', 20, 'hand'))   # called back: home at 20 an update
+        self.assertEqual(got[13], 4)         # hit as it passes on its way home, the holder's damage
+        self.assertEqual(sorted([got[14], got[19]]), [4, 12])  # caught: the mark's bolt 3x and the ring 1x
+        self.assertEqual(got[15], 4)
+        self.assertTrue(got[16])
+        self.assertTrue(got[17])   # planted: the engine's club gone, a small crater, one shake
+        self.assertTrue(got[18])   # called back: the crater gone
+        self.assertTrue(got[20])   # home: the bone in hand again
 
     def test_with_epic_fetus_the_drawn_hammer_is_lobbed_and_planted_where_the_rocket_explodes(self):
         # User: "에픽도 망치던지는걸로 안되나? 곡사포로 날아가는데 곡사포로 망치던지게?",
@@ -517,17 +593,18 @@ class MjolnirTests(unittest.TestCase):
             local boom=entity({Type=1000,Variant=1,Position=Vector(330,300)}); M.onEffectInit(nil,boom)
             local boom2=entity({Type=1000,Variant=1,Position=Vector(300,350)}); M.onEffectInit(nil,boom2)
             rocket.removed=true; tick()
-            local firstDown = st.phase=='lob' and #st.spots==1 and st.spots[1].spot.X==330
+            local firstDown = st.phase=='lob' and #hammers(p,'planted')==1 and hammers(p,'planted')[1].spot.X==330
             second.removed=true; tick()
             local craters=0 for _,x in ipairs(spawned) do if x.Variant==18 and not x.removed then craters=craters+1 end end
-            local planted = st.phase=='planted' and #st.spots==2 and st.spots[2].spot.X==300 and st.spots[2].spot.Y==350
-                and k.Visible==false and not k.flying and not p:CanShoot()
+            local down=hammers(p,'planted')
+            local planted = st.phase=='planted' and #down==2 and down[2].spot.X==300 and down[2].spot.Y==350
+                and k.Visible==false and not k.flying and not p:CanShoot() and down[1].knife==nil
             local e=enemy(220,300) -- on the first hammer's way home
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)
-            local back = st.phase=='back' and #st.returns==2
+            local back = st.phase=='back' and #hammers(p,'back')==2
             local left=0 for _,x in ipairs(spawned) do if x.Variant==18 and not x.removed then left=left+1 end end
             for i=1,20 do tick() end
-            local caught = st.phase=='hand' and k.Visible==true and p:CanShoot() and st.returns==nil
+            local caught = st.phase=='hand' and k.Visible==true and p:CanShoot() and #hammers(p)==0
             return hiddenAtOnce, held, lobbed, hidden, theirsShown, drawn, firstDown, planted, craters, shakes,
                 back, left, e.taken[1], #e.taken, caught''')
         self.assertTrue(got[0])                 # the rocket is hidden from the start
@@ -537,15 +614,15 @@ class MjolnirTests(unittest.TestCase):
         self.assertTrue(got[4])                 # a rocket of someone without the hammer is left alone
         self.assertEqual(got[5], 2)             # a hammer drawn on each rocket's arc
         self.assertTrue(got[6])                 # the first lands where its explosion went off
-        self.assertTrue(got[7])                 # both planted where their rockets exploded, the bone still in hand
+        self.assertTrue(got[7])                 # both planted where their rockets exploded (no club at all), the bone still in hand
         self.assertEqual(tuple(got[8:10]), (2, 2))   # a crater and a shake for each
         self.assertTrue(got[10])                # a press calls both back
         self.assertEqual(got[11], 0)            # the craters go
         self.assertAlmostEqual(got[12], 4)      # the hammer flying home hits what it passes for the holder's 4...
-        self.assertEqual(got[13], 3)            # ...and marks it: struck (2x) at the catch, then the catch's ring
+        self.assertEqual(got[13], 3)            # ...and marks it: struck at the catch, then the catch's ring
         self.assertTrue(got[14])                # caught: the bone shown again and the attack back
 
-    def test_an_item_that_charges_the_bone_still_throws_a_drawn_hammer_on_a_held_attack(self):
+    def test_an_item_that_charges_the_bone_still_throws_its_hammer_on_a_held_attack(self):
         # User: "공통 규칙이야. 망치는 무조건 휘두르기, 차징은 던지기", "몬폐눈물 아예
         # 망치던지는걸로", "차징하면 무조건 망치가 박히고 거기서 wave가 나오게". With
         # Brimstone, Lung, Cursed Eye, Chocolate Milk or C Section the bone's charge
@@ -554,32 +631,32 @@ class MjolnirTests(unittest.TestCase):
             local p=player(1); local k=club(p); tick()
             p.aim=Vector(1,0)
             for i=1,40 do p.charge=i+1; tick() end
-            local e=enemy(150,300) -- on the throw's path, outside the field (put there after the spin)
+            local e=enemy(150,300) -- on the throw's path (put there after the spin)
             local st=T.state(p)
             -- charging: the bone in the hand is hidden, its hammer drawn swinging round
             local locked = st.phase=='hand' and not p:CanShoot() and k.Visible==false and st.spinAt~=nil
             p.aim=Vector(0,0); p.charge=0; tick()
-            local out = st.phase=='out' and st.drawn==true and k.Visible==false and not k.flying
-            renders={}; M.onRoomRender(); local drawnOut=#renders>0
-            for i=1,15 do tick() end
-            local spot=st.spots and st.spots[1] and st.spots[1].spot
-            local planted = st.phase=='planted' and #st.spots==1
-            local hits={table.unpack(e.taken)}
+            local h=hammers(p)[1]
+            local out = st.phase=='out' and #hammers(p)==1 and h.knife.Ref.made==true and k.Visible==false and not k.flying
+            local dealt=M.onEntityTakeDamage(nil,e,3.5,0,EntityRef(h.knife.Ref),0,nil).Damage
+            M.onPostEntityTakeDamage(nil,e,4,0,EntityRef(h.knife.Ref),0,nil)
+            land(p)
+            local planted = st.phase=='planted' and #hammers(p,'planted')==1
+            local struck=e.taken[1]
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)
             local back=st.phase=='back'
-            for i=1,20 do tick() end
+            home(p)
             local caught = st.phase=='hand' and k.Visible==true and p:CanShoot()
-            return locked, out, drawnOut, planted, spot and spot.X, spot and spot.Y, hits[1], hits[2], back, caught''')
+            return locked, out, dealt, planted, h.spot.X, h.spot.Y, struck, back, caught''')
         self.assertTrue(got[0])                       # held past the bone's own throw time: the attack is locked, the hammer swinging round
-        self.assertTrue(got[1])                       # let go: a drawn hammer is out, the bone hidden in the hand
-        self.assertTrue(got[2])
+        self.assertTrue(got[1])                       # let go: an engine club is out, the bone hidden in the hand
+        self.assertAlmostEqual(got[2], 4)             # what it passes takes the holder's damage...
         self.assertTrue(got[3])                       # it plants
         self.assertAlmostEqual(got[4], 100 + 3.78 * 28, places=3)   # the plain throw's distance for a 40-update hold
         self.assertEqual(got[5], 300)
-        self.assertAlmostEqual(got[6], 4)             # what it passes takes the holder's damage...
-        self.assertAlmostEqual(got[7], 12)            # ...and is struck (3x) when it plants
-        self.assertTrue(got[8])                       # a press calls it back
-        self.assertTrue(got[9])                       # caught: the attack back
+        self.assertAlmostEqual(got[6], 12)            # ...and is struck (3x) when it plants
+        self.assertTrue(got[7])                       # a press calls it back
+        self.assertTrue(got[8])                       # caught: the attack back
 
     def test_a_press_held_from_the_recall_into_the_hand_charges_from_the_catch(self):
         # User: "날아가는 중에 캔슬하고 다시 던지는키 누르면 차징이 안되고 던진다" (the
@@ -587,18 +664,17 @@ class MjolnirTests(unittest.TestCase):
         # 차징안되는것도 좀 부자연스러워서 근본적인 원인을 해결해줘".
         got = self.run_lua('''
             local p=player(1); local k=club(p); tick()
-            k.flying, k.velocity = true, 12; tick()               -- the engine threw it
+            throw(p, 40); tick()
             p.aim=Vector(1,0); tick()                              -- a press calls it back...
             local st=T.state(p)
             local back = st.phase=='back' and st.carried==true
-            for i=1,3 do tick() end                                 -- ...held on its way home
-            p.charge=40                                             -- the engine's charge ran on
-            k.flying=false; tick()                                  -- caught, still held
+            p.charge=40                                             -- ...held on its way home, the engine's charge running on
+            home(p)                                                 -- caught, still held
             local caught = st.phase=='hand' and p:CanShoot()
             tick()
             local fresh = p.charge==0 and st.hold==1 and st.carried==nil
             for i=1,13 do tick() end
-            local charging = st.hold==14 and st.spinAt~=nil and p:CanShoot()
+            local charging = st.hold==14 and st.spinAt~=nil and not p:CanShoot()
             return back, caught, fresh, charging''')
         self.assertEqual(tuple(got), (True, True, True, True))
 
@@ -615,7 +691,7 @@ class MjolnirTests(unittest.TestCase):
             for i=1,4 do p.charge=p.charge+1; tick() end              -- rising on (Soy Milk's charge fills in 9)
             local held = p.charge==2 and p:CanShoot()
             p.aim=Vector(0,0); tick()                                -- a tap: a swing, nothing fired
-            local tapped = st.flings==nil and st.phase=='hand'
+            local tapped = #hammers(p)==0 and st.phase=='hand'
             p.aim=Vector(1,0)
             p.charge=0; tick()
             for i=1,12 do p.charge=p.charge+1; tick() end             -- a hold past the lock
@@ -624,7 +700,7 @@ class MjolnirTests(unittest.TestCase):
             return first, held, tapped, locked''')
         self.assertEqual(tuple(got), (True, True, True, True))
 
-    def test_soy_milks_bone_swings_on_taps_and_throws_drawn_only_from_a_charge(self):
+    def test_soy_milks_bone_swings_on_taps_and_throws_only_from_a_charge(self):
         # User: "지금 소이밀크 먹으면 연사가 7.5인데 너무느려 버근가?". Measured
         # (`cb test mjolnir chargetrace`): Soy Milk's press swings and reads 2 at
         # once, swings again every 4 updates while held, 1 more each; the engine
@@ -645,20 +721,21 @@ class MjolnirTests(unittest.TestCase):
             p.aim=Vector(1,0); soy(3)
             local tapCharge, tapMode = p.charge, st.chargeMode
             p.aim=Vector(0,0); tick()
-            local tapped = st.phase=='hand' and st.flings==nil and p:CanShoot()
+            local tapped = st.phase=='hand' and #hammers(p)==0 and p:CanShoot()
             p.aim=Vector(1,0); soy(11)
             local before = st.chargeMode==nil and p.charge<=1 and p:CanShoot()
             soy(2)
-            local locked = st.chargeMode==true and st.locked~=nil and not p:CanShoot()
+            local locked = st.locked~=nil and not p:CanShoot()
             for i=1,9 do tick() end
             p.aim=Vector(0,0); tick()
-            local thrown = st.flings~=nil and #st.flings==1 and st.flings[1].reach
+            local h=hammers(p)[1]
+            local thrown = #hammers(p)==1 and h.knife.Ref.shot*1.035+8.4
             return tapCharge, tapMode==nil, tapped, before, locked, thrown''')
         self.assertLessEqual(got[0], 1)    # a tap's charge held under the engine's throw
         self.assertTrue(got[1])            # not taken for an item's charge
         self.assertTrue(got[2])            # a swing, nothing thrown
         self.assertTrue(got[3])            # swinging on, held, up to the lock
-        self.assertTrue(got[4])            # swung again while held: its throw is drawn
+        self.assertTrue(got[4])            # held on past it: locked, a throw
         self.assertAlmostEqual(got[5], 3.78 * 63, places=3)   # full 9 updates past (3 x MaxFireDelay 3)
 
     def test_c_sections_charge_after_its_swing_is_still_an_items_charge(self):
@@ -675,14 +752,15 @@ class MjolnirTests(unittest.TestCase):
             for i=5,13 do p.charge=p.charge+1; tick() end
             local locked = st.locked~=nil and not p:CanShoot()
             p.aim=Vector(0,0); tick()
-            return taken, locked, st.flings~=nil''')
+            return taken, locked, #hammers(p)>0''')
         self.assertEqual(tuple(got), (True, True, True))
 
     def test_charging_swings_the_hammer_round_as_far_as_a_swing_reaches_with_lightning(self):
         # User: "차징중에는 망치를 빙빙 돌리는거 가능한가? 이거는 번개안되는 내데미지 피해로",
         # then "돌리는것도 번개 터지게 해주고, 실제 공격범위만큼 돌리는걸로해줘".
+        # At 3.3 tears (MaxFireDelay 8), the old speed: a turn is 24 here.
         got = self.run_lua('''
-            local p=player(1); local k=club(p); p.Luck=50; tick()
+            local p=player(1); local k=club(p); p.Luck=50; p.MaxFireDelay=8; tick()
             local near=enemy(100,330)                               -- beside the holder
             local far=enemy(100+60,300)                             -- 60 out: inside a swing's 64 (+ size)
             local out=enemy(100,300-90)                             -- 90 out: past it
@@ -696,9 +774,13 @@ class MjolnirTests(unittest.TestCase):
             for _,r in ipairs(plain) do if r.cb==ModCallbacks.MC_PRE_BACKDROP_RENDER_WALLS then floor=r.fn end end
             renders={}; floor(); M.onRoomRender(); local drawn=#renders>0
             local hidden = k.Visible==false
+            local outHits, farHit = #out.taken, #far.taken>0     -- before the catch's ring
             p.aim=Vector(0,0); tick()
-            local shown = k.Visible==true and T.state(p).spinAt==nil
-            return before, spins, bolts, #far.taken>0, #out.taken, drawn, hidden, shown''')
+            local st=T.state(p)
+            local thrown = st.spinAt==nil and st.phase=='out' and #hammers(p)==1 and k.Visible==false
+            p.aim=Vector(1,0); tick(); p.aim=Vector(0,0); home(p)
+            local shown = thrown and k.Visible==true
+            return before, spins, bolts, farHit, outHits, drawn, hidden, shown''')
         self.assertTrue(got[0])                 # not before the hold is a charge
         self.assertTrue(2 <= got[1] <= 3)       # the holder's damage once a turn as the head passes
         self.assertEqual(got[2], got[1])        # luck 50: every hit rolls lightning (3x)
@@ -706,28 +788,86 @@ class MjolnirTests(unittest.TestCase):
         self.assertEqual(got[4], 0)             # ...and no farther
         self.assertTrue(got[5])
         self.assertTrue(got[6])                 # the bone in the hand hidden while the hammer swings round
-        self.assertTrue(got[7])                 # let go: the bone shown again
+        self.assertTrue(got[7])                 # let go: thrown, the bone shown again once it is home
 
-    def test_a_spin_ends_when_the_engine_throws_the_bone_and_is_not_drawn_while_planted(self):
-        # The plain bone is thrown by the engine on release; the spin left on was
-        # drawn beside the holder while the hammer stood planted (user: "멀티샷이나
-        # 인큐, 페어 없는데도 여러개로 보이는 현상", "지금이 딱 이상태야").
+    def test_each_spinning_hammer_is_the_engines_club_held_out_flying_and_gone_with_the_spin(self):
+        # User: "엔진 클럽으로 회전하고": each hammer of the spin is a club FireKnife made
+        # and shot, held flying at the head's centre (a swing's 64 less the head's 16),
+        # at the spin's angle, never turning, seen through (a hidden club hits nothing;
+        # the hammer is drawn); its hit is the
+        # spin's (the holder's damage), not a throw's mark; gone when the spin ends.
+        got = self.run_lua('''
+            local p=player(1); p.shots=3; local k=club(p); p.MaxFireDelay=8; tick()
+            p.aim=Vector(1,0)
+            for i=1,16 do tick() end
+            local st=T.state(p)
+            local mine={}
+            for _,x in ipairs(knives) do if not x.removed and x:GetData().cbMjolnirSpin then mine[#mine+1]=x end end
+            local held=#mine==3
+            for _,x in ipairs(mine) do
+                held = held and x.made and x.flying and x.Visible==true and x.Color[4]==0 and x.Parent==p and x.velocity==M.data.spinPush
+                    and math.abs(x.distance-48)<0.01
+            end
+            local apart=(mine[2].Rotation-mine[1].Rotation)%360
+            local e=enemy(mine[1].Position.X, mine[1].Position.Y); tick()
+            local marked=next(st.marks)~=nil
+            local hit=e.taken[1]
+            p.aim=Vector(0,0); tick()
+            local gone=true
+            for _,x in ipairs(mine) do gone=gone and x.removed end
+            return held, apart, hit, marked, gone, st.spinClubs==nil''')
+        self.assertTrue(got[0])
+        self.assertAlmostEqual(got[1], 120)   # three shots, spaced evenly
+        self.assertEqual(got[2], 4)           # the holder's damage (spinDamage 1)
+        self.assertFalse(got[3])              # a spin hit is no throw mark
+        self.assertTrue(got[4])
+        self.assertTrue(got[5])
+
+    def test_a_spins_clubs_go_the_update_the_spin_stops_while_the_hold_goes_on(self):
+        # With Epic Fetus and Brimstone the engine fired 5 Mom's Knives (`cb test
+        # mjolnir epicbrim`): the rocket took the hold over, the spin stopped being
+        # held out but its clubs were left flying, and turned. Gone that update.
+        got = self.run_lua('''
+            local p=player(1); local k=club(p); p.MaxFireDelay=8; tick()
+            p.aim=Vector(1,0)
+            for i=1,16 do tick() end
+            local function spinning()
+                local n=0
+                for _,x in ipairs(knives) do if not x.removed and x:GetData().cbMjolnirSpin then n=n+1 end end
+                return n end
+            local before=spinning()
+            local r={Type=1000,Variant=118,SubType=0,SpawnerEntity=p,Position=Vector(110,300),
+                PositionOffset=Vector(-8,-4),Visible=true,hash=40001,data={}}
+            function r:GetData() return self.data end
+            function r:Exists() return not self.removed end
+            M.onEffectInit(nil,r)                                    -- the rocket in the hand: a lob takes the hold
+            tick()
+            return before, spinning(), #T.state(p).lobs''')
+        self.assertEqual(tuple(got), (1, 0, 1))
+
+    def test_a_spin_ends_when_the_hammer_leaves_and_is_not_drawn_while_planted(self):
+        # The spin left on was drawn beside the holder while the hammer stood
+        # planted (user: "멀티샷이나 인큐, 페어 없는데도 여러개로 보이는 현상", "지금이
+        # 딱 이상태야"). Every throw is a hammer of ours: should the engine throw
+        # the bone anyway, it is back in the hand at once (user: "가끔 멀티샷 없는데도
+        # 두개씩 나가는버그").
         got = self.run_lua('''
             local p=player(1); local k=club(p); tick()
             p.aim=Vector(1,0)
-            for i=1,20 do tick() end
+            for i=1,70 do tick() end
             local st=T.state(p)
             local spinning = st.spinAt~=nil and k.Visible==false
-            k.flying, k.velocity, k.Position = true, 12, Vector(300,300); tick()                  -- held on: the engine throws it
-            local thrown = st.phase=='out' and st.spinAt==nil and k.Visible==true
+            k.flying, k.velocity = true, 12; tick()               -- the engine throws the bone anyway
+            local kept = not k.flying and st.phase=='hand' and st.spinAt~=nil and #hammers(p)==0
             p.aim=Vector(0,0); tick()
-            k.velocity=0; tick()                                     -- it stops and plants
+            local thrown = st.phase=='out' and st.spinAt==nil and #hammers(p)==1
+            land(p)
             local planted = st.phase=='planted'
             renders={}; M.onRoomRender()
             local near=0
             for _,r in ipairs(renders) do if math.abs(r.x-100)<70 and math.abs(r.y-300)<70 then near=near+1 end end
-            return spinning, thrown, planted, near''')
-        self.assertEqual(tuple(got), (True, True, True, 0))
+            return spinning, kept, thrown, planted, near''')
+        self.assertEqual(tuple(got), (True, True, True, True, 0))
 
     def test_the_field_ring_is_drawn_as_far_as_the_field_reaches(self):
         # 100 world units are 65 screen px; the ring was drawn TearRange x 0.15 px
@@ -755,7 +895,8 @@ class MjolnirTests(unittest.TestCase):
             local floor
             for _,r in ipairs(plain) do if r.cb==ModCallbacks.MC_PRE_BACKDROP_RENDER_WALLS then floor=r.fn end end
             local function straps()
-                renders={}; floor(); M.onRoomRender(); M.onKnifeRender(nil, k, Vector(0,0))
+                renders={}; floor(); M.onRoomRender()
+                for _,knife in ipairs(knives) do if not knife.removed then M.onKnifeRender(nil, knife, Vector(0,0)) end end
                 local out={}
                 for _,r in ipairs(renders) do
                     if r.path=='gfx/effects/conch_mjolnir_strap.anm2' then out[#out+1]=r end
@@ -775,7 +916,7 @@ class MjolnirTests(unittest.TestCase):
             for i=1,30 do p.charge=i+10; tick() end
             p.aim=Vector(0,0); p.charge=0; tick(); tick()
             local st=T.state(p)
-            local fly = st.phase=='out' and straps() or {}            -- trailing behind
+            local fly = st.phase=='out' and straps() or {}            -- the engine's club, trailing behind
             for i=1,40 do tick() end
             local plant = st.phase=='planted' and straps() or {}      -- down the handle
             local function names(list) local t={} for _,r in ipairs(list) do t[#t+1]=r.anim end return table.concat(t,',') end
@@ -820,7 +961,9 @@ class MjolnirTests(unittest.TestCase):
             floor()
             local drawn=0 for _,r in ipairs(renders) do if r.anim=='Spin' then drawn=drawn+1 end end
             p.aim=Vector(0,0); tick()
-            local shown = mine.Visible==true and theirs.Visible==true
+            local away = st.spinHammers==nil and mine.Visible==false and theirs.Visible==false and #hammers(p)==6
+            p.aim=Vector(1,0); tick(); p.aim=Vector(0,0); home(p)
+            local shown = away and mine.Visible==true and theirs.Visible==true
             return mineN, theirN, offsets[1], offsets[2], offsets[3], shares[1], hidden, hits>0, drawn, shown''')
         self.assertEqual(tuple(got[0:2]), (3, 3))             # three round the holder, three round Incubus
         self.assertEqual(tuple(got[2:5]), (0, 120, 240))      # evenly spaced
@@ -828,7 +971,7 @@ class MjolnirTests(unittest.TestCase):
         self.assertTrue(got[6])                               # both clubs hidden while their hammers swing round
         self.assertTrue(got[7])                               # Incubus's hammers hit round Incubus at 0.75 of 1x
         self.assertEqual(got[8], 6)                           # all six drawn
-        self.assertTrue(got[9])                               # let go: both clubs back
+        self.assertTrue(got[9])                               # let go: six hammers thrown, both clubs back once they are home
 
     def test_a_familiars_hammers_go_with_the_throw_plant_with_fields_and_fly_back(self):
         # User: "펫이 던진건 안박히는중인거같은데", "고정도 손본거맞지?".
@@ -842,17 +985,20 @@ class MjolnirTests(unittest.TestCase):
             local mine=club(p); local theirs=club(inc); theirs.CollisionDamage=3
             tick()
             p.aim=Vector(1,0)
-            for i=1,40 do p.charge=i+1; tick() end                 -- a drawn throw (the bone's own charge counts at once)
+            for i=1,40 do p.charge=i+1; tick() end                 -- the bone's own charge counts at once
             p.aim=Vector(0,0); p.charge=0
             theirs.flying=true                                      -- the engine throws the familiar's club too
             tick()
             local st=T.state(p)
-            local pets = st.pets and #st.pets or 0
+            local fromInc={}
+            for _,h in ipairs(hammers(p)) do if h.home.Ref==inc then fromInc[#fromInc+1]=h end end
             local takenBack = theirs.flying==false and theirs.Visible==false
-            for i=1,20 do tick() end
-            local pet=st.pets and st.pets[1]
-            local planted = pet and pet.state=='planted'
-            local spot = pet and pet.spot
+            local pet=fromInc[1]
+            local made = pet.knife.Ref.made==true and pet.knife.Ref.Parent==inc
+            local dealt=M.onEntityTakeDamage(nil,enemy(-900,-900),3.5,0,EntityRef(pet.knife.Ref),0,nil).Damage
+            land(p)
+            local planted = pet.state=='planted'
+            local spot = pet.spot
             local craters=0 for _,e in ipairs(spawned) do if e.Variant==18 and not e.removed then craters=craters+1 end end
             local inField=enemy(spot.X+10, spot.Y)
             for i=1,31 do tick() end
@@ -864,24 +1010,26 @@ class MjolnirTests(unittest.TestCase):
                 if math.abs(r.x-spot.X)<1 and math.abs(r.y-spot.Y)<30 and r.anim=='Spin' then drawnAtSpot=drawnAtSpot+1 end
             end
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)           -- the holder calls its hammer back
-            local back = st.pets and st.pets[1] and st.pets[1].state=='back'
-            for i=1,40 do tick() end
+            local back = pet.state=='back'
+            home(p)
             local left=0 for _,e in ipairs(spawned) do if e.Variant==18 and not e.removed then left=left+1 end end
-            return pets, takenBack, planted, spot.X, spot.Y, craters, bolts, frozen, drawnAtSpot, back, st.pets==nil,
-                theirs.Visible, left''')
+            return #fromInc, takenBack, made, dealt, planted, spot.X, spot.Y, craters, bolts, frozen, drawnAtSpot, back,
+                #hammers(p)==0, theirs.Visible, left''')
         self.assertEqual(got[0], 1)                       # one hammer from Incubus along the holder's throw
         self.assertTrue(got[1])                           # the engine's own throw of its club taken back, the club hidden
-        self.assertTrue(got[2])                           # it plants
-        self.assertAlmostEqual(got[3], 100 + 3.78 * 28, places=3)   # the throw's distance, from where Incubus stands
-        self.assertEqual(got[4], 200)
-        self.assertEqual(got[5], 2)                       # a crater under each hammer
-        self.assertEqual(got[6], 2)                       # its field: lightning at 0.75 of 3x as it is entered and a second later
-        self.assertEqual(got[7], 2)                       # paralysed each time
-        self.assertEqual(got[8], 1)                       # drawn planted
-        self.assertTrue(got[9])                           # called back with the holder's
-        self.assertTrue(got[10])                          # home
-        self.assertTrue(got[11])                          # the club in Incubus's hand again
-        self.assertEqual(got[12], 0)                      # no crater left
+        self.assertTrue(got[2])                           # an engine club flown from Incubus
+        self.assertAlmostEqual(got[3], 3)                 # at Incubus's share (0.75) of the holder's 4
+        self.assertTrue(got[4])                           # it plants
+        self.assertAlmostEqual(got[5], 100 + 3.78 * 28, places=3)   # the throw's distance, from where Incubus stands
+        self.assertEqual(got[6], 200)
+        self.assertEqual(got[7], 2)                       # a crater under each hammer
+        self.assertEqual(got[8], 2)                       # its field: lightning at 0.75 of 3x as it is entered and a second later
+        self.assertEqual(got[9], 2)                       # paralysed each time
+        self.assertEqual(got[10], 1)                      # drawn planted
+        self.assertTrue(got[11])                          # called back with the holder's
+        self.assertTrue(got[12])                          # home
+        self.assertTrue(got[13])                          # the club in Incubus's hand again
+        self.assertEqual(got[14], 0)                      # no crater left
 
     def test_monstros_lung_throws_its_burst_as_hammers(self):
         # User: "몬스트로 폐가 원래 눈물을 샷건처럼 쏘잖아 그 눈물들이 전부 망치가 되어서
@@ -893,19 +1041,148 @@ class MjolnirTests(unittest.TestCase):
             for i=1,40 do p.charge=i+1; tick() end
             p.aim=Vector(0,0); p.charge=0; tick()
             local st=T.state(p)
-            local n, widest, nearest, farthest = #st.flings, 0, math.huge, 0
-            for _,f in ipairs(st.flings) do
-                widest=math.max(widest, math.abs(f.dir:GetAngleDegrees()))
-                nearest=math.min(nearest, f.reach); farthest=math.max(farthest, f.reach)
+            local list=hammers(p)
+            local widest, nearest, farthest, made = 0, math.huge, 0, true
+            for _,h in ipairs(list) do
+                local hk=h.knife.Ref
+                made = made and hk.made==true and hk.flying
+                local reach=hk.shot*1.035+8.4
+                widest=math.max(widest, math.abs((hk.Rotation+180)%360-180))
+                nearest=math.min(nearest, reach); farthest=math.max(farthest, reach)
             end
-            for i=1,30 do tick() end
-            return n, widest, nearest, farthest, st.phase, #st.spots''')
+            land(p)
+            return #list, widest, nearest, farthest, st.phase, #hammers(p,'planted'), made''')
         self.assertEqual(got[0], 14)                      # fourteen hammers, one a tear
         self.assertTrue(5 < got[1] <= 20)                 # scattered up to 20 degrees either side
         full = 3.78 * 28
         self.assertTrue(full * 0.6 - 1e-6 <= got[2] < got[3] <= full + 1e-6)   # short of the throw's distance at random
         self.assertEqual(got[4], 'planted')
         self.assertEqual(got[5], 14)                      # every one plants
+        self.assertTrue(got[6])                           # each an engine club
+
+    def test_every_throw_is_the_engines_club_flown_from_its_thrower(self):
+        # User: "테크 시너지로 테크가 연결될 때, 몬스트로폐는 안되던데 망치는 공통코드아님?",
+        # then "코드 재사용하면 이럴일 없잖아. 일관되게 망치 던지고 망치가 남아있으면
+        # 이럴일도없는데". Lung's burst and a familiar's share are FireKnife clubs
+        # of their thrower's, so whatever the engine gives its thrown club
+        # (Technology's beam, Tech X's ring, `cb test mjolnir techlink`) each gets;
+        # the mod fires no laser of its own.
+        got = self.run_lua('''
+            CollectibleType={COLLECTIBLE_TECHNOLOGY=68, COLLECTIBLE_TECH_X=395}
+            local p=player(1); local k=club(p); p.modifiers=8
+            function p:HasCollectible(id) return id==68 or id==395 end
+            local lasers=0
+            function p:FireTechLaser() lasers=lasers+1 end
+            function p:FireTechXLaser() lasers=lasers+1 end
+            local inc={Type=3,Variant=80,SubType=0,Position=Vector(100,200),Player=p,hash=9001,data={}}
+            function inc:GetData() return self.data end
+            function inc:Exists() return true end
+            function inc:ToFamiliar() return self end
+            function inc:ToPlayer() return nil end
+            local theirs=club(inc); theirs.CollisionDamage=3
+            tick()
+            for i=1,60 do p.rolls[#p.rolls+1]=(i%7)/7 end
+            throw(p, 40)
+            local st=T.state(p)
+            local list=hammers(p)
+            local engine=0
+            for _,h in ipairs(list) do
+                local hk=h.knife.Ref
+                if hk.made and hk.flying and hk.Parent==h.home.Ref and hk:GetData().cbMjolnirHammer==h then engine=engine+1 end
+            end
+            local bone = st.club.Ref==k and not k.flying
+            land(p)
+            return #list, engine, bone, lasers, st.phase''')
+        self.assertEqual(got[0], 28)          # fourteen from the holder, fourteen from Incubus
+        self.assertEqual(got[1], got[0])      # every one an engine club of its thrower's
+        self.assertTrue(got[2])               # the bone stays the hammer in hand
+        self.assertEqual(got[3], 0)           # no laser of the mod's own
+        self.assertEqual(got[4], 'planted')
+
+    def test_the_engines_lasers_on_a_thrown_club_stay_on_the_hammer_planted_and_flying_home(self):
+        # User: "테크 X시너지로 망치 박혔을때도 그대로 테크 레이저가 감긴다던가 테크가 나와
+        # 망치사이에 연결된다던가 해야하는데". The engine rides a ring on the club and
+        # joins a beam to it while it flies out (`cb test mjolnir techlink`); planted
+        # and flying home the hammer keeps both, made again with the engine's
+        # laser at the same radius and damage and held on it, gone once it is home.
+        got = self.run_lua('''
+            local p=player(1); local k=club(p); tick()
+            local made={}
+            local function laser(t)
+                t.hash=5000+#made; t.data={}
+                function t:GetData() return self.data end
+                function t:Exists() return not self.removed end
+                function t:Remove() self.removed=true end
+                function t:ToLaser() return self end
+                function t:SetInitSound(s) self.sound=s end
+                function t:SetMaxDistance(d) self.MaxDistance=d end
+                return t
+            end
+            local ring=laser({Radius=33, CollisionDamage=1.75, Position=Vector(0,0)})
+            function ring:IsCircleLaser() return true end
+            local beam=laser({CollisionDamage=3.5, Position=Vector(0,0)})
+            function beam:IsCircleLaser() return false end
+            function beam:GetEndPoint() return self.tip end
+            local engineOn=false
+            local find=Isaac.FindByType
+            Isaac.FindByType=function(kind,...)
+                if kind~=7 then return find(kind,...) end
+                local out={}
+                if engineOn then out[1]=ring; out[2]=beam end
+                for _,l in ipairs(made) do if not l.removed then out[#out+1]=l end end
+                return out
+            end
+            function p:FireTechXLaser(at,v,r) local l=laser({Position=at,Radius=r,Timeout=5,kind='ring'})
+                function l:IsCircleLaser() return true end; made[#made+1]=l; return l end
+            -- the engine's beam ends 16 past its MaxDistance (techlink: 36 ended 52 out)
+            function p:FireTechLaser(at) local l=laser({Position=at,Timeout=5,kind='beam'})
+                function l:IsCircleLaser() return false end
+                function l:GetEndPoint()
+                    if not self.MaxDistance then return nil end
+                    local a=math.rad(self.AngleDegrees or 0)
+                    return self.Position+Vector(math.cos(a),math.sin(a))*(self.MaxDistance+16)
+                end
+                made[#made+1]=l; return l end
+            local base=engine
+            engine=function()
+                base()
+                local h=hammers(p)[1]
+                local hk=h and h.knife and h.knife.Ref
+                engineOn = hk~=nil and not hk.removed and hk.flying==true
+                if engineOn then ring.Position=hk.Position; ring.Parent=hk; beam.Position=p.Position; beam.tip=hk.Position end
+            end
+            p.aim=Vector(1,0); for i=1,40 do tick() end; p.aim=Vector(0,0); tick()
+            local flying = #made                                      -- flying, the engine's own: none of ours
+            land(p); tick()
+            local h=hammers(p)[1]
+            local spot=h.spot
+            local r,b
+            for _,l in ipairs(made) do if l.kind=='ring' then r=l elseif l.kind=='beam' then b=l end end
+            local planted = #made==2 and r~=nil and b~=nil
+                and r.Position:Distance(spot)<1e-6 and r.Radius==33 and r.CollisionDamage==1.75 and r.data.cbMjolnirKept==true
+                and math.abs(b.MaxDistance-(spot-p.Position):Length())<1e-6 and b.CollisionDamage==3.5 and r.sound~=nil
+            for i=1,30 do tick() end
+            local held = #made==2 and not r.removed and r.Timeout==10 and b.Timeout==10
+                and b:GetEndPoint():Distance(spot)<1e-6                -- set short by what it went past: on the hammer
+            p.aim=Vector(1,0); tick(); p.aim=Vector(0,0); tick()      -- called back
+            local back = h.state=='back' and r.Position:Distance(h.at)<1e-6 and b:GetEndPoint():Distance(h.at)<1e-6
+            home(p); tick()
+            local gone = r.removed==true and b.removed==true and #made==2
+            return flying, planted, held, back, gone''')
+        self.assertEqual(got[0], 0)    # flying out the engine's lasers ride on the club, none of ours
+        self.assertTrue(got[1])        # planted: the same ring on it, the same beam to it, no new sound
+        self.assertTrue(got[2])        # kept alive while it stays, not made again, the beam ending on it
+        self.assertTrue(got[3])        # flying home they go with it
+        self.assertTrue(got[4])        # and go when it is home
+
+    def test_the_auto_throw_is_an_engine_club_too(self):
+        got = self.run_lua('''
+            local p=player(1); local k=club(p); p.MaxFireDelay=-0.25; tick()
+            p.aim=Vector(1,0); for i=1,13 do tick() end
+            local auto=hammers(p)[1]
+            return auto~=nil and auto.auto==true and auto.knife.Ref.made==true and auto.knife.Ref.flying==true
+                and not k.flying''')
+        self.assertTrue(got)
 
     def test_with_epic_fetus_monstros_lung_lobs_its_rockets_as_hammers_round_the_first(self):
         # User: "에픽 + 폐면 미사일이 더미로 떨어지는걸로아닌데 아닌가? 그럼 여기서도 동작을
@@ -932,12 +1209,12 @@ class MjolnirTests(unittest.TestCase):
             rocket.Position=Vector(400,300); rocket.PositionOffset=Vector(0,-300); tick()
             local boom=entity({Type=1000,Variant=1,Position=Vector(420,300)}); M.onEffectInit(nil,boom)
             rocket.removed=true; tick()
-            local afterLead=#st.spots
+            local afterLead=#hammers(p,'planted')
             tick()
             local far=0
-            for _,planted in ipairs(st.spots) do far=math.max(far, planted.spot:Distance(Vector(420,300))) end
+            for _,planted in ipairs(hammers(p,'planted')) do far=math.max(far, planted.spot:Distance(Vector(420,300))) end
             local damage=exploded[1] and exploded[1].damage
-            return queued, drawn, afterLead, #st.spots, #exploded, damage, far, st.phase''')
+            return queued, drawn, afterLead, #hammers(p,'planted'), #exploded, damage, far, st.phase''')
         self.assertEqual(got[0], 4)          # the bone's rocket and three more
         self.assertEqual(got[1], 4)          # each drawn as a hammer in the air
         self.assertEqual(got[2], 4)          # all land with the first, where its rocket exploded
@@ -963,8 +1240,8 @@ class MjolnirTests(unittest.TestCase):
             for i=1,10 do tick() end
             pressed[5]=nil; p.aim=Vector(0,0); tick()
             for i=1,30 do tick() end
-            local spot=st.spots and st.spots[1] and st.spots[1].spot
-            return kept, st.phase, spot and spot.X - 100''')
+            local h=hammers(p,'planted')[1]
+            return kept, st.phase, h and h.spot.X - 100''')
         self.assertTrue(got[0])                           # both held: still charging, aimed right
         self.assertEqual(got[1], 'planted')
         self.assertGreater(got[2], 0)                     # thrown right
@@ -1021,45 +1298,85 @@ class MjolnirTests(unittest.TestCase):
         self.assertAlmostEqual(got[2], 3.78 * 63, places=3)            # full past 33
         self.assertEqual(got[3], 50)                                   # never under the least
 
+    def test_the_spin_turns_with_the_fire_rate_hitting_once_a_turn(self):
+        # User: "돌리는 속도 스탯 비례해서 빠르게 해도되나?", "연사 비례하고 연사가
+        # 높아야 지금수준으로 되게 해줘", "좀 더 빠르게 할 수는 있는데 적당히
+        # 조절하라는거였어", "기본연사때 너무 느린데 저점 보완에 고점 고정하는법없나";
+        # hits as often more (user: "같이 빨라짐").
+        rates = list(self.run_lua('''
+            local rates = {}
+            for _, delay in ipairs({21, 9, 8, 5, 3, 1, -0.25, 200}) do rates[#rates+1] = M.spinRate({MaxFireDelay=delay}) end
+            return rates''').values())
+
+        def hits_at(delay):
+            self.setUp()   # a fresh game each: the last one's players and enemies stay otherwise
+            return self.run_lua('''
+                local p=player(1); local k=club(p); p.Luck=-50; p.MaxFireDelay=%s; tick()
+                local near=enemy(100,330)
+                p.aim=Vector(1,0)
+                for i=1,11 do tick() end                              -- the hold becomes a spin
+                for i=1,96 do tick() end                              -- four turns at the old speed
+                return #near.taken''' % delay)
+        import math
+        top = lambda tears: 1.5 * math.sqrt(tears / 7.5)
+        self.assertAlmostEqual(rates[0], top(30 / 22))  # Mjolnir's own rate, 1.36 tears: 0.64x
+        self.assertAlmostEqual(rates[1], top(3))        # 3 tears: 0.95x
+        self.assertAlmostEqual(rates[2], 1)             # 3.3 tears: the old speed
+        self.assertAlmostEqual(rates[3], top(5))        # 5 tears: 1.22x
+        self.assertAlmostEqual(rates[4], 1.5)           # 7.5 tears: the fastest
+        self.assertEqual(rates[5], 1.5)                 # 15 tears: no faster
+        self.assertEqual(rates[6], 1.5)                 # 40 tears
+        self.assertEqual(rates[7], 0.25)                # 0.15 tears: still seen turning
+        slow, base, fast = hits_at(21), hits_at(8), hits_at(1)
+        self.assertTrue(2 <= slow <= 3, slow)           # 96 updates, a turn 37.5 at 0.64x
+        self.assertTrue(4 <= base <= 5, base)           # a turn 24
+        self.assertTrue(6 <= fast <= 7, fast)           # a turn 16
+
     def test_above_thirty_tears_a_press_spins_and_throws_each_turn_gone_three_seconds_after_landing(self):
         # User: "연사가 10을 넘어가면, 누르자마자 망치돌리고 망치를 자동으로 던지는데 해당
         # 망치는 기존 차징발사랑 동일하게 던지고 3초후에 사라지게해줘", then "연사 10으로한거
         # 30으로 올려주고 한바퀴 돌때마다 던지도록해주라". (The double counts a render
-        # frame an update: a turn is 24 here, 12 updates in the game.)
+        # frame an update: a turn is 24 here at the old speed, 12 updates in the
+        # game; above 30 tears the spin is at its fastest, `spinMax`.)
         got = self.run_lua('''
             local p=player(1); local k=club(p); p.MaxFireDelay=0.2; tick()   -- 25 tears: not yet
             p.aim=Vector(1,0); for i=1,30 do tick() end
             local st=T.state(p)
-            local below = st.pets==nil and st.autoOn==nil
-            p.aim=Vector(0,0); tick()
+            local below = #hammers(p)==0 and st.autoOn==nil and not p:CanShoot()   -- a charge, locked
+            p.aim=Vector(0,0); tick()                                 -- thrown
+            land(p); p.aim=Vector(1,0); tick(); p.aim=Vector(0,0); home(p)
             p.MaxFireDelay=-0.25; for i=1,40 do tick() end              -- 40 tears
+            local half = 12 / M.data.spinMax                          -- the spin at its fastest: 8
+            assert(half == math.floor(half), half)
             local inPath=enemy(100+120, 300)
             p.aim=Vector(1,0); tick()
-            local spinning = st.spinAt~=nil and not p:CanShoot() and st.pets==nil   -- the head starts behind
-            for i=1,11 do tick() end
-            local beforeHalf = st.pets==nil                          -- 165 degrees round
+            local spinning = st.spinAt~=nil and not p:CanShoot() and #hammers(p)==0   -- the head starts behind
+            for i=1,half-1 do tick() end
+            local beforeHalf = #hammers(p)==0                         -- just short of half a turn
             tick()
-            local first = st.pets and #st.pets or 0                  -- half a turn: the head at the aim
-            for i=1,23 do tick() end
-            local second = #st.pets
+            local first = #hammers(p)                                 -- half a turn: the head at the aim
+            local pet=hammers(p)[1]
+            local made = pet.knife.Ref.made==true
+            M.onPostEntityTakeDamage(nil,inPath,4,0,EntityRef(pet.knife.Ref),0,nil)   -- the club passes through
+            for i=1,2*half-1 do tick() end
+            local second = #hammers(p)
             tick()
-            local third = #st.pets                                   -- a turn later
+            local third = #hammers(p)                                 -- a turn later
             p.aim=Vector(0,0); tick()
             local released = p:CanShoot() and st.spinAt==nil
-            local pet=st.pets[1]
             for i=1,60 do if pet.state=='planted' then break end tick() end
-            local planted = pet.state=='planted' and math.abs(pet.spot.X-(100+3.78*63))<1e-3
-            local hits=#inPath.taken                              -- passed, then struck as it lands
+            local planted = pet.state=='planted' and math.abs(pet.spot.X-(100+3.78*63))<1e-3 and made and pet.knife==nil
+            local hits=#inPath.taken                                  -- struck as it lands
             for i=1,5 do tick() end
             local craters=0 for _,e in ipairs(spawned) do if e.Variant==18 and not e.removed then craters=craters+1 end end
-            local plantedNow=0 for _,q in ipairs(st.pets) do if q.state=='planted' then plantedNow=plantedNow+1 end end
+            local plantedNow=#hammers(p,'planted')
             craters = craters==plantedNow and craters or -craters
-            local function has(x) for _,q in ipairs(st.pets or {}) do if q==x then return true end end return false end
+            local function has(x) for _,q in ipairs(hammers(p)) do if q==x then return true end end return false end
             for i=1,200 do if (pet.tick or 0) >= 85 then break end tick() end
-            local stillOne = has(pet)                                -- planted 85 updates
+            local stillOne = has(pet)                                 -- planted 85 updates
             for i=1,10 do tick() end
             local gone = not has(pet)
-            for i=1,200 do if st.pets==nil then break end tick() end  -- and the last
+            for i=1,200 do if #hammers(p)==0 then break end tick() end   -- and the last
             local left=0 for _,e in ipairs(spawned) do if e.Variant==18 and not e.removed then left=left+1 end end
             return first, spinning and beforeHalf, second, third, released, planted, hits, craters, gone, left, stillOne, below''')
         self.assertTrue(got[11])             # at 25 tears a hold charges as ever
@@ -1068,8 +1385,8 @@ class MjolnirTests(unittest.TestCase):
         self.assertEqual(got[2], 1)          # nothing more within the turn
         self.assertEqual(got[3], 2)          # the next a turn later
         self.assertTrue(got[4])              # let go: the attack back, the spin over
-        self.assertTrue(got[5])              # planted the farthest throw away
-        self.assertGreaterEqual(got[6], 2)   # hit on the way, and lightning on landing
+        self.assertTrue(got[5])              # planted the farthest throw away, an engine club
+        self.assertGreaterEqual(got[6], 1)   # marked on the way, struck on landing
         self.assertGreaterEqual(got[7], 1)   # a crater under each planted
         self.assertTrue(got[10])             # still there just short of 3 s planted
         self.assertTrue(got[8])              # gone 3 s after landing
@@ -1112,7 +1429,9 @@ class MjolnirTests(unittest.TestCase):
         self.assertEqual(got[7], 'gfx/effects/effect_boneclub.png')      # Mjolnir let go: a bone again
 
     def test_with_flat_stone_the_throw_skips_with_lightning_at_each_touchdown_then_plants(self):
-        # User: "Flat Stone은 퉁퉁 튕기잖아. 튕길때마다 번개치고 마지막에 멈추는거".
+        # User: "Flat Stone은 퉁퉁 튕기잖아. 튕길때마다 번개치고 마지막에 멈추는거". The
+        # engine hops the thrown club (`cb test mjolnir clubshoot`): its height over
+        # the floor falls to 3.5 between hops and to 0 at the last.
         got = self.run_lua('''
             CollectibleType={COLLECTIBLE_FLAT_STONE=540}
             local p=player(1); local k=club(p)
@@ -1120,45 +1439,49 @@ class MjolnirTests(unittest.TestCase):
             function p:HasCollectible(id) return id==540 or has(self,id) end
             tick()
             p.aim=Vector(1,0)
-            for i=1,40 do tick() end
+            for i=1,75 do tick() end
             local locked = not p:CanShoot()
-            local e=enemy(164,330)                                  -- beside the first touchdown, off the path
             p.aim=Vector(0,0); tick()
             local st=T.state(p)
-            local hops = st.flings and #st.flings[1].hops
-            local high, n = 0, 0
-            while st.phase=='out' and n<40 do
-                tick(); n=n+1
-                local f=st.flings and st.flings[1]
-                if f then high=math.max(high, f.height or 0) end
+            local hk=hammers(p)[1].knife.Ref
+            local ys={-10,-22,-32,-38,-32,-22,-10,-3.5, -14,-24,-30,-24,-14,-4,0, 0,0,0}
+            local e, struckAt, plantedAt
+            for i,y in ipairs(ys) do
+                hk.PositionOffset=Vector(0,y); tick()
+                if i==8 then e=enemy(hk.Position.X, hk.Position.Y+30) end   -- beside the first touchdown
+                if e and not struckAt and #e.taken>0 then struckAt=i end
+                if not plantedAt and st.phase=='planted' then plantedAt=i end
             end
             local bolts=0 for _,n in ipairs(e.taken) do if n==12 then bolts=bolts+1 end end
-            return locked, hops, high, st.phase, st.spots[1].spot.X, e.taken[1], bolts, n''')
-        self.assertTrue(got[0])                     # every throw drawn: the attack locked at the throw's hold
-        self.assertEqual(got[1], 2)                 # 106 px: two hops
-        self.assertGreater(got[2], 10)              # up off the floor between touchdowns
+            return locked, struckAt, bolts, st.phase, hammers(p)[1].spot.X, plantedAt''')
+        self.assertTrue(got[0])                     # the attack locked at the throw's hold
+        self.assertEqual(got[1], 9)                 # struck (3x) as the club rises off the first touchdown
+        self.assertEqual(got[2], 1)                 # once: the field does not reach it
         self.assertEqual(got[3], 'planted')         # the last touchdown plants it
-        self.assertAlmostEqual(got[4], 100 + 3.78 * 28, places=3)
-        self.assertEqual(got[5], 12)                # struck first by the first touchdown's lightning (3x)...
-        self.assertGreaterEqual(got[6], 1)          # ...and by the field's once it plants, if it reaches
-        self.assertEqual(got[7], 12)                # 7 + 5 updates in the air
+        self.assertAlmostEqual(got[4], 100 + 3.78 * 63, places=3)
+        self.assertEqual(got[5], 15)                # down where it stopped
 
-    def test_the_plain_bone_and_a_tap_are_left_to_the_engine(self):
+    def test_a_tap_is_left_to_the_engine_and_every_hold_past_the_lock_throws(self):
+        # User: "공통 규칙이야. 망치는 무조건 휘두르기, 차징은 던지기": the plain bone's
+        # hold throws a hammer of ours as an item's charge does; the engine never
+        # throws the bone.
         got = self.run_lua('''
             local p=player(1); local k=club(p); tick()
             local bone={GetWeaponType=function() return WeaponType.WEAPON_BONE end, GetCharge=function() return 0 end}
+            local st=T.state(p)
             -- the plain bone: its press swings, then its charge sits at 1 for 11 updates
             p.aim=Vector(1,0); p.charge=0; tick(); M.onWeaponFired(nil,Vector(1,0),nil,p,bone)
             for i=2,30 do p.charge=(i<13) and 1 or (i-11); tick() end
-            local plain = p:CanShoot() and T.state(p).chargeMode==nil
+            local plain = not p:CanShoot() and st.chargeMode==nil and p.charge==0
             p.aim=Vector(0,0); p.charge=0; tick()
-            local plainLeft = T.state(p).phase=='hand' and T.state(p).drawn==nil
+            local plainThrown = st.phase=='out' and #hammers(p)==1 and not k.flying
+            land(p); p.aim=Vector(1,0); tick(); p.aim=Vector(0,0); home(p); tick()
             -- an item's charge, let go early: a swing, nothing locked or thrown
             p.aim=Vector(1,0)
             for i=1,6 do p.charge=i+1; tick() end
-            local tapping = p:CanShoot() and T.state(p).chargeMode==true
+            local tapping = p:CanShoot() and st.chargeMode==true
             p.aim=Vector(0,0); p.charge=0; tick()
-            local tapLeft = T.state(p).phase=='hand' and T.state(p).drawn==nil and p:CanShoot()
+            local tapLeft = st.phase=='hand' and #hammers(p)==0 and p:CanShoot()
             -- held through a door: the hold goes on, locked (user: "방넘어갈때 차징
             -- 초기화됨"); let go it throws; a room change with the hammer out gives
             -- the attack back
@@ -1166,21 +1489,20 @@ class MjolnirTests(unittest.TestCase):
             for i=1,20 do p.charge=i+1; tick() end
             local heldLocked = not p:CanShoot()
             M.onNewRoom()
-            local st=T.state(p)
             local kept = not p:CanShoot() and st.hold==20 and st.chargeMode==true
             p.charge=0; tick()
             kept = kept and st.hold==21 and not p:CanShoot()
             p.aim=Vector(0,0); tick()
-            kept = kept and st.flings~=nil and st.phase=='out'
+            kept = kept and #hammers(p)>0 and st.phase=='out'
             M.onNewRoom()
-            local backAfterRoom = kept and p:CanShoot() and st.phase=='hand'
+            local backAfterRoom = kept and p:CanShoot() and st.phase=='hand' and #hammers(p)==0
             -- with Epic Fetus the charge is its rocket's: nothing is locked
             p.charge=0; tick()
             CollectibleType={COLLECTIBLE_EPIC_FETUS=168}
             p.epic=true; p.aim=Vector(1,0)
             for i=1,30 do p.charge=i+1; tick() end
             local epicOpen = p:CanShoot()
-            return plain, plainLeft, tapping, tapLeft, heldLocked, backAfterRoom, epicOpen''')
+            return plain, plainThrown, tapping, tapLeft, heldLocked, backAfterRoom, epicOpen''')
         self.assertEqual(tuple(got), (True, True, True, True, True, True, True))
 
     def test_losing_the_hammer_mid_lob_shows_the_rocket_and_gives_the_attack_back(self):
@@ -1225,19 +1547,18 @@ class MjolnirTests(unittest.TestCase):
         got = self.run_lua('''
             local floor
             for _,r in ipairs(plain) do if r.cb==ModCallbacks.MC_PRE_BACKDROP_RENDER_WALLS then floor=r.fn end end
-            -- 100 world units are 65 px; the screen scaled about the field's spot
-            local w2s=Isaac.WorldToScreen
-            Isaac.WorldToScreen=function(v) return Vector(334+(v.X-334)*0.65, 300+(v.Y-300)*0.65) end
             local p=player(1); local k=club(p)
             tick()
             renders={}; floor(); local idle=#renders
-            k.flying, k.velocity = true, 12; tick()
-            k.velocity=3; k.Position=Vector(334,300); tick()
-            k.velocity=-1; tick()
+            throw(p, 75); land(p)
+            local s=hammers(p)[1].spot
+            -- 100 world units are 65 px; the screen scaled about the field's spot
+            local w2s=Isaac.WorldToScreen
+            Isaac.WorldToScreen=function(v) return Vector(s.X+(v.X-s.X)*0.65, s.Y+(v.Y-s.Y)*0.65) end
             local function reach()
                 local far, rim = 0, 0
                 for _,r in ipairs(renders) do
-                    local d=math.sqrt((r.x-334)^2+(r.y-300)^2)
+                    local d=math.sqrt((r.x-s.X)^2+(r.y-s.Y)^2)
                     far=math.max(far,d)
                     if d>=37 and d<=41 then rim=rim+1 end
                 end
@@ -1264,8 +1585,8 @@ class MjolnirTests(unittest.TestCase):
             tick()
             renders={}; M.onRoomRender(); local before=0
             for _,r in ipairs(renders) do if math.abs(r.x-220)<=5 and r.y<290 then before=before+1 end end
-            k.flying, k.velocity = true, 12; tick()
-            M.onPostEntityTakeDamage(nil,path,4,0,EntityRef(k),0,nil)
+            throw(p, 75)
+            M.onPostEntityTakeDamage(nil,path,4,0,EntityRef(hammers(p)[1].knife.Ref),0,nil)
             M.onRoomRender()                 -- it pops in from nothing...
             frame=frame+20
             renders={}; M.onRoomRender()     -- ...and is full size after
@@ -1273,8 +1594,7 @@ class MjolnirTests(unittest.TestCase):
             for _,r in ipairs(renders) do
                 if math.abs(r.x-220)<=5 and r.y<290 then over=over+1; top=math.min(top,r.y); bottom=math.max(bottom,r.y) end
             end
-            k.velocity=3; k.Position=Vector(334,300); tick()
-            k.velocity=-1; tick()
+            land(p)
             renders={}; M.onRoomRender()
             local after=0
             for _,r in ipairs(renders) do if math.abs(r.x-220)<=5 and r.y<290 then after=after+1 end end
@@ -1290,17 +1610,17 @@ class MjolnirTests(unittest.TestCase):
         got = self.run_lua('''
             local p=player(1); local k=club(p)
             tick()
-            k.flying, k.velocity = true, 12; tick()
-            k.velocity=3; k.Position=Vector(334,300); tick()
+            throw(p, 75)
             sounds={}
-            k.velocity=-1; tick()
+            land(p)
             local landed={}
             for _,s in ipairs(sounds) do landed[#landed+1]=s.id end
             sounds={}
-            for i=1,12 do k.velocity=-1; tick() end
+            for i=1,12 do tick() end
             local empty=#sounds
-            enemy(334,320)
-            for i=1,12 do k.velocity=-1; tick() end
+            local h=hammers(p)[1]
+            enemy(h.spot.X, h.spot.Y+20)
+            for i=1,12 do tick() end
             local bolts = 0
             for _,s in ipairs(sounds) do
                 if s.id==#"Conch Dragon Bolt" then bolts=bolts+1 end
@@ -1322,16 +1642,15 @@ class MjolnirTests(unittest.TestCase):
                 fireFrom=function() end}
             local p=player(2); local k=club(p)
             tick()
-            k.flying, k.velocity = true, 12; tick()
-            k.velocity=3; k.Position=Vector(334,300); tick()
+            throw(p, 75)
             local before=#rings
-            k.velocity=-1; tick()
+            land(p)
             local landed, at = #rings, frame
-            for i=1,29 do k.velocity=-1; tick() end
+            for i=1,29 do tick() end
             local early=#rings
-            k.velocity=-1; tick()
+            tick()
             local second=#rings
-            for i=1,60 do k.velocity=-1; tick() end
+            for i=1,60 do tick() end
             local held=#rings
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)
             for i=1,40 do tick() end
@@ -1343,7 +1662,8 @@ class MjolnirTests(unittest.TestCase):
                 r1.tint and r1.tint[1], r1.tint and r1.tint[3], r1.tint and r1.tint[7]''')
         self.assertEqual(tuple(got[0:6]), (0, 1, 1, 2, 4, 4))   # as it lands, then once a second until called back
         self.assertTrue(got[6])
-        self.assertEqual(tuple(got[7:9]), (334, 300))
+        self.assertAlmostEqual(got[7], 100 + 3.78 * 63, places=3)   # where it planted
+        self.assertEqual(got[8], 300)
         self.assertEqual(got[9], 30)
         self.assertTrue(got[10])                  # Technology's wave
         self.assertAlmostEqual(got[11], 4 * 0.5 * 1.25)   # half the damage, with the second copy's bonus
@@ -1596,12 +1916,74 @@ class MjolnirTests(unittest.TestCase):
     def test_a_press_while_it_flies_out_turns_it_home_without_planting(self):
         got = self.run_lua('''
             local p=player(1); local k=club(p)
-            tick(); k.flying, k.velocity = true, 12; tick()
+            tick(); throw(p, 75); tick()
+            local st=T.state(p); local h=hammers(p)[1]; local hk=h.knife.Ref
             p.aim=Vector(0,1); tick()
-            local phase, speed = T.state(p).phase, k.velocity
-            k.velocity=-20; tick()
-            return phase, speed, T.state(p).phase''')
-        self.assertEqual(tuple(got), ('back', -20, 'back'))
+            local phase, state = st.phase, h.state
+            local turned = hk.removed==true and h.at.X==hk.Position.X-20   -- the club gone, drawn home from where it was
+            home(p)
+            local craters=0 for _,e in ipairs(spawned) do if e.Variant==18 then craters=craters+1 end end
+            return phase, state, turned, st.phase, craters''')
+        self.assertEqual(tuple(got), ('back', 'back', True, 'hand', 0))
+
+    def test_range_grows_the_swing_where_it_is_and_does_not_push_it_out(self):
+        # User: "때리는 위치가아니라 그냥 때리는 범위가 전체적으로 커지는건데". The
+        # engine pushes the hitbox out with range (74 out at 700) and steers it
+        # by its Velocity; what a swing hits is the hitbox's SpriteScale
+        # (`cb test mjolnir swingarea`).
+        got = self.run_lua('''
+            local p=player(1); local k=club(p); tick()
+            local function swingAt(range, n)
+                p.TearRange=range; p.copies=n
+                local h=hitbox(k); h.Position=p.Position+Vector(74,0); h.Velocity=Vector(3,0)
+                M.onKnifeUpdate(nil, h)
+                return h
+            end
+            local far=swingAt(700, 1)
+            local farOut, farStill, farGrown = far.Position.X-p.Position.X, far.Velocity.X, far.SpriteScale.X
+            local base=swingAt(260, 1)
+            local two=swingAt(700, 2)
+            return farOut, farStill, farGrown, base.Position.X-p.Position.X, base.SpriteScale.X, two.SpriteScale.X,
+                T.swingReach(p, 1), M.data.swingGrow''')
+        self.assertAlmostEqual(got[0], (74 + 3) * 8 / 74, places=4)   # brought in to where it is at 260
+        self.assertEqual(got[1], 0)                                    # and held there
+        # grown instead, to reach as far as the engine's push (0.15 a unit) at every
+        # range: a swing grown s hits enemies 8 + 64 s out
+        self.assertAlmostEqual(got[7], 0.15 / 64)
+        self.assertAlmostEqual(got[2], 1 + 0.15 / 64 * 440, places=6)
+        self.assertAlmostEqual(got[3], 74)                             # at 260 the engine's own swing
+        self.assertAlmostEqual(got[4], 1)
+        self.assertAlmostEqual(got[5], 1.25 * (1 + 0.15 / 64 * 440), places=6)  # a second copy grows it too
+        self.assertAlmostEqual(got[6], 8 + 56 * (1 + 0.15 / 64 * 440), places=4)  # the spin reaches as far
+
+    def test_the_engines_club_is_only_ever_flying_out(self):
+        # With Brimstone the engine fires Mom's Knives off a thrown club from
+        # the update it turns until it is home (`cb test mjolnir turnknife`);
+        # user: "나가는 비행만 엔진으로". The club goes the update before it turns.
+        got = self.run_lua('''
+            local p=player(1); p.shots=3; local k=club(p); tick()
+            local seen, turned, away = 0, 0, 0
+            local function look()
+                for _,x in ipairs(knives) do
+                    if not x.removed and x:GetData().cbMjolnirHammer then
+                        seen=seen+1
+                        if x.velocity<=0 then turned=turned+1 end
+                        if T.state(p).phase~='out' then away=away+1 end
+                    end
+                end
+            end
+            p.aim=Vector(1,0); for i=1,75 do tick(); look() end
+            p.aim=Vector(0,0)
+            for i=1,40 do tick(); look() end
+            p.aim=Vector(1,0); tick(); look(); p.aim=Vector(0,0)
+            for i=1,40 do tick(); look() end
+            -- called back while still flying out
+            p.aim=Vector(1,0); for i=1,75 do tick(); look() end
+            p.aim=Vector(0,0); for i=1,6 do tick(); look() end
+            p.aim=Vector(1,0); tick(); look(); p.aim=Vector(0,0)
+            for i=1,40 do tick(); look() end
+            return seen>0, turned, away, turnKnives, T.state(p).phase''')
+        self.assertEqual(tuple(got), (True, 0, 0, 0, 'hand'))
 
     def test_losing_the_item_restores_the_club_and_a_new_room_resets(self):
         got = self.run_lua('''
@@ -1684,21 +2066,17 @@ class MjolnirTests(unittest.TestCase):
             self.assertNotIn('150', block, lang)
             self.assertNotIn('0.3', block, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
-        # Cut to one row a line (user: "기본 EID 설명 좀 많이 줄여주고 비교해줄수있나").
-        # The bone club's engine fire rate x0.5 is stated (user: "EID에 연사 ×0.5 적고").
-        # Lightning 3x (user: "번개 데미지는 일괄적으로 3배로 올려"); the field's
-        # lightning and paralysis every second ("장판에 있으면 1초마다 번개로 해주라. 마비는 추가된거고").
-        # Rechecked against the code, still a row a line (user: "코드기반으로 적고 시너지는 한줄로
-        # 설명이 끝나면 한줄로적어서 간략하게하고 본설명은 최대한 간략하게"): the swing's knockback,
-        # the copies' +25%. Dr. Fetus has no line: its bomb is taken away, an override.
-        # Above 30 tears the auto-throw each turn, planted 3 s (user: "연사가 10을 넘어가면, 누르자마자
-        # 망치돌리고 망치를 자동으로 던지는데 해당 망치는 기존 차징발사랑 동일하게 던지고 3초후에 사라지게해줘",
-        # then "연사 10으로한거 30으로 올려주고 한바퀴 돌때마다 던지도록해주라").
-        for line in ('"망치로 휘둘러 내 데미지 피해 + 밀침"', '"#{{Tears}} 연사 ×0.5"', '"#번개는 내 데미지의 3배"',
-                     '"#던진 망치에 맞으면 박힐/돌아올 때 번개"', '"#박힌 망치: 주변에 1초마다 번개 + 마비"', '"#휘두르거나 돌리면 20%(럭당 4%) 번개"',
-                     '"#중첩 시 개당 망치 크기·피해 +25%"', '"#연사 30 초과: 한 바퀴마다 자동 투척 (3초)"',
-                     'flat_stone = "던진 망치가 튈 때마다 번개, 끝에 박힘"'):
-            self.assertIn(line, kr)
+        # The core only, a row a line (user: "EID 설명 너무 길어서 싹 줄일꺼야 핵심로직만"):
+        # the swing and its lightning roll with the 3x, the bone club's engine fire rate
+        # x0.5 on the second line (user: "EID에 연사 ×0.5 적고"), the charge, the
+        # planted hammer's lightning every second. Dr. Fetus has no line: its bomb is
+        # taken away, an override.
+        block = re.search(r'\n        MJOLNIR = \{(.*?)\n        \},', kr, re.S)[1]
+        lines = re.findall(r'"([^"]*)"', block.split('eid = {', 1)[1].split('synergies = {', 1)[0])
+        self.assertEqual(lines, ['망치로 휘둘러 공격, 맞히면 20%(럭당 +4%) 확률로 3배 번개', '#{{Tears}} 연사 ×0.5',
+                                 '#차징: 돌리다 던져서 박고, 다시 누르면 회수', '#박힌 망치: 주변 적에게 1초마다 번개',
+                                 '%THOR_ISP%', '#{{Warning}} REPENTOGON이 필요합니다!'])
+        self.assertIn('flat_stone = "던진 망치가 튈 때마다 번개, 끝에 박힘"', kr)
         self.assertIn('name = "묠니르"', kr)
 
 

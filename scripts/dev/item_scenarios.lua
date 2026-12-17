@@ -3,12 +3,21 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 local Bench = require("scripts.dev.test_bench")
 local H = require("scripts.dev.item_test_support")
 local Isolation = require("scripts.dev.test_isolation")
-local S = { rows = {}, coverage = {} }
+-- `S.around[key](plan, id, build)`: an item's own frame round each of its
+-- cases (bundled ones too, the bundle itself not), for a check every case must
+-- pass, such as Mjolnir's "every full hold let go threw" (item_test_mjolnir.lua).
+local S = { rows = {}, coverage = {}, around = {} }
 
-function S.add(key, name, groups, build, synergyNames)
+function S.add(key, name, groups, own, synergyNames)
     local parameter = name:gsub("^synergy_", "")
     local command = "cb test " .. string.lower(key) .. " " .. parameter
-    local row = { key = key, name = parameter, command = command, groups = groups, build = build }
+    local row
+    local function build(plan, id)
+        local around = not row.isBundle and S.around[key]
+        if around then return around(plan, id, own) end
+        return own(plan, id)
+    end
+    row = { key = key, name = parameter, command = command, groups = groups, build = build }
     local reusable,resetReason = Isolation.scenario(key,parameter)
     S.rows[#S.rows + 1] = row
     for _, synergy in ipairs(synergyNames or {}) do
@@ -65,6 +74,7 @@ end
 -- remain directly callable for diagnosis but never repeat in the default suite.
 function S.bundle(key, name, groups, build, members)
     local command = S.add(key, name, groups, build)
+    S.rows[#S.rows].isBundle = true   -- its members are framed, each on its own
     Bench.get(command).retryMembers={}
     for _, member in ipairs(members) do
         local found

@@ -44,6 +44,14 @@ PENDING={
  'gfx/effects/conch_mjolnir_club.png':'3D model not built yet (Mjolnir hammer on the bone club, added 2026-12-16)',
  'gfx/effects/conch_mjolnir_orb_tears.png':'3D model not built yet (Mjolnir electric orb tears, added 2026-12-16)',
  'gfx/effects/conch_mjolnir_strap.png':'3D model not built yet (Mjolnir leather strap, added 2026-12-17)',
+ 'gfx/items/collectibles/megingjord.png':'3D model not built yet (Megingjord, added 2026-12-17)',
+ 'gfx/items/collectibles/jarngreipr.png':'3D model not built yet (Jarngreipr, added 2026-12-17)',
+ 'gfx/effects/conch_mjolnir_storm.png':'3D model not built yet (Stormbreaker on the bone club, added 2026-12-17)',
+ 'gfx/effects/conch_mjolnir_storm_cw.png':'3D model not built yet (Stormbreaker turned over for clockwise swings, added 2026-12-17)',
+ 'gfx/ui/conch_thor_set.png':'3D model not built yet (Thor set EID/Codex icon, added 2026-12-17)',
+ 'gfx/characters/conch_thor_head.png':'3D model not built yet (Thor set costume: eyes and beard, added 2026-12-17)',
+ 'gfx/characters/conch_thor_body.png':'3D model not built yet (Thor set costume: cape and armour, added 2026-12-17)',
+ 'gfx/effects/conch_mjolnir_storm_planted.png':'3D model not built yet (Stormbreaker planted by its blade, added 2026-12-17)',
 }
 
 

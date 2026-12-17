@@ -67,11 +67,22 @@ local function newPlan()
     return plan
 end
 
+-- A bench with no check only measures (DIAG notes, fixture requires): its
+-- PASS lines are its fixture, never a tested behaviour, so it says so under its
+-- END line and a suite counts it apart, its PASS out of the suite's total
+-- (user: "다 pass로 처리하는거야?").
+local MEASURED_LINE = "  MEASURED: no checks; this bench only records, its PASS lines are its fixture, not a test"
+
 local function summaryLines(run)
     local results = run.results
     local lines = { string.format("== %s END: %d PASS, %d FAIL, %d SKIP ==",
         run.def.command, results.pass, results.fail, results.skip) }
+    if run.checks == 0 and results.fail == 0 then lines[#lines + 1] = MEASURED_LINE end
     for _, line in ipairs(results.failures) do lines[#lines + 1] = "  FAIL " .. line end
+    if results.measured and #results.measured > 0 then
+        lines[#lines + 1] = string.format("  MEASURED %d benches without checks (not tests, their PASS not counted): %s",
+            #results.measured, table.concat(results.measured, ", "))
+    end
     return lines
 end
 
@@ -93,6 +104,8 @@ local function buildRun(run)
     local plan = newPlan()
     local ok, err = pcall(run.def.build, plan)
     run.ops = plan.ops
+    run.checks = 0
+    for _, op in ipairs(run.ops) do if op.kind == "check" then run.checks = run.checks + 1 end end
     announceStart(run)
     if not ok then
         record(run, false, "build plan", err)
@@ -373,9 +386,11 @@ end
 completeRun = function(run)
     active = nil
     if not suite then return end
+    local measured = run.checks == 0 and run.results.fail == 0
     for _, key in ipairs({ "pass", "fail", "skip" }) do
-        suite.results[key] = suite.results[key] + run.results[key]
+        if not (measured and key == "pass") then suite.results[key] = suite.results[key] + run.results[key] end
     end
+    if measured then suite.results.measured[#suite.results.measured + 1] = run.def.command end
     for _, failure in ipairs(run.results.failures) do
         suite.results.failures[#suite.results.failures + 1] = run.def.command .. ": " .. failure
     end
@@ -395,7 +410,7 @@ function TestBench.startSuite(command, commands)
         copy[#copy + 1] = name
     end
     assert(#copy > 0, "empty suite")
-    suite = { def = def, commands = copy, index = 1, results = { pass = 0, fail = 0, skip = 0, failures = {} } }
+    suite = { def = def, commands = copy, index = 1, results = { pass = 0, fail = 0, skip = 0, failures = {}, measured = {} } }
     out(def, string.format("== %s START: %d benches; compatible verified baselines share a run. ==", command, #copy))
     nextMember()
     return true

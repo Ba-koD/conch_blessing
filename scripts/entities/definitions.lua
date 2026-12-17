@@ -76,6 +76,16 @@ return {
         collisionDamage = 0, collisionMass = 0, collisionRadius = 0,
         friction = 1, numGridCollisionPoints = 0, shadowSize = 0,
     },
+    -- The Thor set's field: one a room, under every other entity, on which
+    -- thor.lua draws the holders' crackling footprints (its own picture, the
+    -- upgrade pixel, stays unseen). No installed mod used effect variant 7793
+    -- on 2026-12-17.
+    THOR_FIELD = {
+        name = "Conch Blessing Thor Field", id = 1000, variant = 7793,
+        anm2path = "effects/conch_upgrade_pixel.anm2",
+        collisionDamage = 0, collisionMass = 0, collisionRadius = 0,
+        friction = 1, numGridCollisionPoints = 0, shadowSize = 0,
+    },
     -- 시리얼's number cereal, a floor pickup (subtype = its digit, each with its
     -- own animation). One named variant holds the ten subtypes, as the
     -- installed mods' custom pickups name theirs; no installed mod used 7792

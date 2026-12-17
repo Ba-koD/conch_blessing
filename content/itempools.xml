@@ -75,6 +75,7 @@
         <Item Name="Cereal" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
         <Item Name="Giveaway" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
         <Item Name="Plunder" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
+        <Item Name="Jarngreipr" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
         <Item Name="Time = Money" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
         <Item Name="Hermit Crab" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
     </Pool>
@@ -98,5 +99,6 @@
     <Pool Name="boss">
         <Item Name="Aging Curve" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
         <Item Name="Infant Regression" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
+        <Item Name="Megingjord" Weight="1.0" DecreaseBy="1" RemoveOn="0.1"/>
     </Pool>
 </ItemPools>

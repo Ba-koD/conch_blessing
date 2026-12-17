@@ -20,5 +20,6 @@ The user keeps the game running; you start benches without touching the game win
    - Use a bounded wait with stall detection (stop and report when the log has not grown for about 20 seconds while the bench should be running; the log going quiet right after END is normal). Tell the user in one line what runs and roughly how long it takes; never ask whether it finished.
 5. Read every FAIL and SKIP line with its expected/actual values. A failed fixture proof (`require`) is a broken bench, not the item's failure.
 6. Report PASS/FAIL/SKIP counts, what each failure means, and what the bench cannot show (visual checks are LOOK lines the user judges).
+   - A bench with `  MEASURED: no checks` under its END only records: its PASS lines are its fixture. Report what it recorded, never that it passed; a suite lists such benches on a `MEASURED` line and leaves their PASS out of its total (user: "다 pass로 처리하는거야?").
 
 Commands: `cb test` (everything), `cb test <key>` (an item's suite), `cb test <key> list` (its cases), `cb test <key> <case>`, `cb test latest` (rerun unresolved failures), `cb test latest list`. Writing or changing benches: `docs/rules/testing.md`.
