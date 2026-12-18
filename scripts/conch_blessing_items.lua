@@ -1422,9 +1422,10 @@ ConchBlessing.ItemData = {
         -- Brimstone, Cursed Eye and Chocolate Milk: their charged attack goes,
         -- the charge is Mjolnir's own throw (user: "~에 의해 무효화라고 적어야할것들이
         -- 시너지로들어가있는게"; `cb test mjolnir matrix`). With 파동 Brimstone
-        -- comes back as the waves' (the `wave` line), so that override hides then.
+        -- comes back as the waves' (the `wave` line). Technology also carries
+        -- it in the tether and Tech X in the planted ring, hiding that override.
         eidOverrides = { "SPIRIT_SWORD", "own:LANDMINE", "DR_FETUS", "C_SECTION",
-            { "BRIMSTONE", unless = { "own:WAVE" } }, "CURSED_EYE", "CHOCOLATE_MILK" },
+            { "BRIMSTONE", unless = { "own:WAVE", "TECHNOLOGY", "TECH_X" } }, "CURSED_EYE", "CHOCOLATE_MILK" },
         synergies = {
             [{ id = Isaac.GetItemIdByName("Wave"), type = "collectible" }] = "wave",
             [{ id = CollectibleType.COLLECTIBLE_EPIC_FETUS, type = "collectible" }] = "epic_fetus",
@@ -1441,6 +1442,8 @@ ConchBlessing.ItemData = {
             [{ id = CollectibleType.COLLECTIBLE_TECH_X, type = "collectible" }] = "tech_x",
             [{ id = CollectibleType.COLLECTIBLE_TECHNOLOGY_2, type = "collectible" }] = "technology_2",
             [{ id = CollectibleType.COLLECTIBLE_IPECAC, type = "collectible" }] = "ipecac",
+            [{ id = CollectibleType.COLLECTIBLE_TERRA, type = "collectible" }] = "terra",
+            [{ id = CollectibleType.COLLECTIBLE_SULFURIC_ACID, type = "collectible" }] = "sulfuric_acid",
             [{ id = CollectibleType.COLLECTIBLE_JACOBS_LADDER, type = "collectible" }] = "jacobs_ladder",
             [{ id = CollectibleType.COLLECTIBLE_HAEMOLACRIA, type = "collectible" }] = "haemolacria",
             [{ id = CollectibleType.COLLECTIBLE_MOMS_KNIFE, type = "collectible" }] = "moms_knife",

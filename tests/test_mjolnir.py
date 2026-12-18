@@ -477,6 +477,70 @@ class MjolnirTests(unittest.TestCase):
         self.assertIn('9:12', got[3])               # the poop it landed on
         self.assertNotIn('11:', got[3])             # never a rock
 
+    def test_terrain_permissions_follow_rolled_attack_flags_and_native_grid_destruction(self):
+        got = self.run_lua('''
+            TearFlags={TEAR_ACID=1,TEAR_ROCK=2,TEAR_EXPLOSIVE=4,TEAR_NO_GRID_DAMAGE=8}
+            local p=player(1)
+            local k=club(p)
+            local grids={[1]=Vector(120,300),[2]=Vector(200,300),[3]=Vector(300,300),[4]=Vector(80,300),[5]=Vector(200,380)}
+            local hits={}
+            local room={GetGridIndex=function(_,v)
+                    local best,dist=-1,20
+                    for i,at in pairs(grids) do if at:Distance(v)<=dist then best,dist=i,at:Distance(v) end end
+                    return best end,
+                GetGridPosition=function(_,i) return grids[i] end,
+                GetGridEntity=function(_,i) return i~=3 and grids[i] and {} or nil end,
+                GetDoor=function(_,slot) return slot==0 and {Position=grids[3]} or nil end,
+                DestroyGridWithSource=function(_,i,immediate,ref)
+                    assert(immediate and ref.Entity==p); hits[#hits+1]=i end}
+            Game=function() return {GetRoom=function() return room end} end
+            local function count(flags)
+                k:GetData().cbMjolnirTerrain=nil; k.TearFlags=flags
+                local attack=M.terrain.forKnife(k)
+                hits={}
+                M.terrain.hit(p,attack,Vector(100,300),Vector(300,300),12,Vector(100,300))
+                M.terrain.hit(p,attack,Vector(100,300),Vector(300,300),12,Vector(100,300))
+                table.sort(hits)
+                return table.concat(hits,',')
+            end
+            return count(0),count(1),count(2),count(4),count(9),count(10),count(12)''')
+        self.assertEqual(got, ('', '1,2,3', '1,2,3', '1,2,3', '', '', ''))
+
+    def test_returning_hammer_keeps_the_rolled_permission_after_the_knife_is_removed(self):
+        got = self.run_lua('''
+            TearFlags={TEAR_ACID=1,TEAR_ROCK=2,TEAR_EXPLOSIVE=4,TEAR_NO_GRID_DAMAGE=8}
+            local p=player(1); local k=club(p); k.TearFlags=2
+            local attack=M.terrain.forKnife(k)
+            k.TearFlags=0; k:Remove()
+            local hits=0
+            local room={GetGridIndex=function() return 1 end, GetGridPosition=function() return Vector(200,300) end,
+                GetGridEntity=function() return {} end, DestroyGrid=function(_,index,immediate)
+                    assert(index==1 and immediate); hits=hits+1 end}
+            Game=function() return {GetRoom=function() return room end} end
+            M.terrain.hit(p,attack,Vector(220,300),Vector(180,300),16)
+            M.terrain.hit(p,attack,Vector(220,300),Vector(180,300),16)
+            M.terrain.newPass(attack)
+            M.terrain.hit(p,attack,Vector(220,300),Vector(180,300),16)
+            return hits''')
+        self.assertEqual(got, 2)
+
+    def test_terrain_destruction_falls_back_if_the_sourced_binding_rejects_the_entity_reference(self):
+        got = self.run_lua('''
+            TearFlags={TEAR_ROCK=2}
+            local p=player(1); local k=club(p); k.TearFlags=2
+            local attack=M.terrain.forKnife(k)
+            local rejected, destroyed=0,0
+            local room={GetGridIndex=function() return 1 end, GetGridPosition=function() return Vector(200,300) end,
+                GetGridEntity=function() return {} end,
+                DestroyGridWithSource=function() rejected=rejected+1; error('EntityRef expected, got table') end,
+                DestroyGrid=function(_,index,immediate) assert(index==1 and immediate); destroyed=destroyed+1 end}
+            Game=function() return {GetRoom=function() return room end} end
+            M.terrain.hit(p,attack,Vector(200,300),Vector(200,300),16)
+            M.terrain.newPass(attack)
+            M.terrain.hit(p,attack,Vector(200,300),Vector(200,300),16)
+            return rejected, destroyed''')
+        self.assertEqual(got, (1, 2))
+
     def test_with_an_item_whose_charge_is_held_our_bar_shows_the_throws_charge(self):
         # User: "차지바가 계속 사라지는 문제도있네".
         got = self.run_lua('''
@@ -999,6 +1063,131 @@ class MjolnirTests(unittest.TestCase):
         self.assertAlmostEqual(got[1], -178.5)
         self.assertEqual(got[2], ','.join(['Hang'] * 8))  # the camera moving alone leaves it hanging straight
 
+    def test_spinning_strap_connects_the_real_pommel_to_the_holders_hand_at_every_angle(self):
+        got = self.run_lua('''
+            local p=player(1); club(p); tick()
+            local st=T.state(p)
+            local familiar=player(0); familiar.Position=Vector(230,280)
+            familiar.SpriteScale=Vector(0.75,0.75)
+            p.PositionOffset=Vector(2,-3)
+            p.SpriteScale=Vector(1.2,0.9)
+            local scroll=Vector(-338,-182)
+            Isaac.WorldToScreen=function(v) return v*0.65+scroll end
+            local function turn(v,a)
+                a=math.rad(a)
+                return Vector(v.X*math.cos(a)-v.Y*math.sin(a),v.X*math.sin(a)+v.Y*math.cos(a))
+            end
+            local maxGrip,maxHand,samples=0,0,0
+            for _,storm in ipairs({false,true}) do
+                ConchBlessing.thor.active=function() return storm end
+                -- The painted Spin cell: (16,4.4) for Mjolnir, (16.5,3.2) for the axe.
+                local grip=storm and Vector(0.5,-12.8) or Vector(0,-11.6)
+                for _,copies in ipairs({1,1.75,3}) do
+                    st.scale=copies
+                    for _,who in ipairs({p,familiar}) do
+                        local size=who==p and 1 or 0.75
+                        st.spinHammers={{who=EntityPtr(who),offset=0,size=size}}
+                        st.spinAt=frame; st.spinRate=1; st.phase='hand'
+                        for angle=0,350,10 do
+                            st.spinBase=angle
+                            renders={}; M.onFloorRender(); M.onRoomRender()
+                            local hammer,strap
+                            for _,r in ipairs(renders) do
+                                if r.path=='gfx/effects/conch_mjolnir_strap.anm2' and r.anim=='Pulled' then strap=r end
+                                if r.path=='gfx/008.001_Bone Club.anm2' then hammer=r end
+                            end
+                            assert(hammer,'the drawn hammer must exist')
+                            local pommel=Vector(hammer.x,hammer.y)+turn(grip*(copies*size),hammer.rotation)
+                            local pose=who.SpriteScale
+                            local dir=turn(Vector(1,0),angle)
+                            local hand=Isaac.WorldToScreen(who.Position+(who.PositionOffset or Vector.Zero))
+                                +Vector(dir.X*6*pose.X,(dir.Y*6-6)*pose.Y)
+                            local span=hand-pommel
+                            if math.sin(math.rad(angle))<0 and span:Length()<10*copies*size then
+                                hand=pommel+span:Resized(10*copies*size)
+                            end
+                            if pommel:Distance(hand)>=1 then
+                                assert(strap,'the taut strap must exist')
+                                local origin=Vector(strap.x,strap.y)
+                                local tip=origin+turn(Vector(0,12*strap.tall),strap.rotation)
+                                maxGrip=math.max(maxGrip,origin:Distance(pommel))
+                                maxHand=math.max(maxHand,tip:Distance(hand))
+                                samples=samples+1
+                            end
+                        end
+                    end
+                end
+            end
+            return maxGrip,maxHand,samples''')
+        self.assertLess(got[0], 1e-6)
+        self.assertLess(got[1], 1e-6)
+        self.assertGreater(got[2], 400)
+
+    def test_each_engine_spin_cell_uses_its_own_sheet_pommel_and_render_transform(self):
+        got = self.run_lua('''
+            local p=player(1); local k=club(p); tick()
+            local cases={
+                {'gfx/effects/conch_mjolnir_club.png',{{4.4,16},{5.5,5.5},{16,4.4},{25.5,5.5},{26.6,16},{25.5,25.5},{16,26.6},{5.5,25.5}}},
+                {'gfx/effects/conch_mjolnir_storm.png',{{3.2,15.5},{4.01,5.31},{16.5,3.2},{26.69,4.01},{27.8,16.5},{26.99,26.69},{15.5,27.8},{5.31,26.99}}},
+                {'gfx/effects/conch_mjolnir_storm_cw.png',{{3.2,15.5},{6.01,3.31},{16.5,3.2},{28.69,6.01},{27.8,16.5},{25.99,28.69},{15.5,27.8},{3.31,25.99}}},
+            }
+            local pivots={{16,16},{14,14},{16,16},{18,14},{16,16},{18,18},{16,16},{14,18}}
+            local spr=k:GetSprite(); spr.anim='Spin'; spr.Rotation=67; spr.Scale=Vector(0.8,1.2)
+            k.SpriteScale=Vector(1.5,0.75)
+            local at=k.Position+Vector(100,-50)
+            local worst=0
+            for _,case in ipairs(cases) do
+                spr.sheet=case[1]
+                for i,point in ipairs(case[2]) do
+                    spr.frame=i-1
+                    for _,flip in ipairs({false,true}) do
+                        spr.FlipX, spr.FlipY=flip,flip
+                        local x=(point[1]-pivots[i][1])*1.2*(flip and -1 or 1)
+                        local y=(point[2]-pivots[i][2])*0.9*(flip and -1 or 1)
+                        local a=math.rad(67)
+                        local expected=at+Vector(x*math.cos(a)-y*math.sin(a),x*math.sin(a)+y*math.cos(a))
+                        local anchor=T.clubRing(k,at)
+                        worst=math.max(worst,anchor:Distance(expected))
+                    end
+                end
+            end
+            return worst''')
+        self.assertLess(got, 1e-6)
+
+    def test_planted_stormbreakers_strap_uses_the_knob_through_landing_and_recall(self):
+        got = self.run_lua('''
+            local p=player(3); club(p); tick()
+            ConchBlessing.thor.active=function() return true end
+            throw(p,40); land(p)
+            local st=T.state(p)
+            assert(st.phase=='planted')
+            local function rendered()
+                renders={}; M.onRoomRender()
+                local strap,hammer
+                for _,r in ipairs(renders) do
+                    if r.path=='gfx/effects/conch_mjolnir_strap.anm2' then strap=r end
+                    if r.path=='gfx/effects/conch_mjolnir_storm_planted.anm2' or r.path=='gfx/008.001_Bone Club.anm2' then hammer=r end
+                end
+                assert(strap and hammer)
+                return strap,hammer
+            end
+            local worst=0
+            for i=1,12 do
+                local strap,hammer=rendered()
+                local expected=Vector(hammer.x+15.97*hammer.length,hammer.y-22.47*hammer.tall+1.5*strap.tall)
+                worst=math.max(worst,expected:Distance(Vector(strap.x,strap.y)))
+                tick()
+            end
+            p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)
+            assert(st.phase=='back')
+            local strap,hammer=rendered()
+            local a=math.rad(hammer.rotation)
+            local x,y=0.5*hammer.length,-12.8*hammer.tall
+            local expected=Vector(hammer.x+x*math.cos(a)-y*math.sin(a),hammer.y+x*math.sin(a)+y*math.cos(a))
+            return worst, expected:Distance(Vector(strap.x,strap.y))''')
+        self.assertLess(got[0], 1e-6)
+        self.assertLess(got[1], 1e-6)
+
     def test_with_multishot_and_familiars_the_charge_swings_a_hammer_per_shot_round_each(self):
         # User: "내가말한건 멀티샷일때 돌리는 망치 늘어나게하라는건데", "인큐페어같은애들도
         # 똑같이 돌릴때 여러개로 돌리고".
@@ -1187,7 +1376,7 @@ class MjolnirTests(unittest.TestCase):
             end
             local ring=laser({Radius=33, CollisionDamage=1.75, Position=Vector(0,0)})
             function ring:IsCircleLaser() return true end
-            local beam=laser({CollisionDamage=3.5, Position=Vector(0,0)})
+            local beam=laser({CollisionDamage=3.5, Position=Vector(0,0), Parent=p, Variant=2, Timeout=-1})
             function beam:IsCircleLaser() return false end
             function beam:GetEndPoint() return self.tip end
             local engineOn=false
@@ -1199,7 +1388,7 @@ class MjolnirTests(unittest.TestCase):
                 for _,l in ipairs(made) do if not l.removed then out[#out+1]=l end end
                 return out
             end
-            function p:FireTechXLaser(at,v,r) local l=laser({Position=at,Radius=r,Timeout=5,kind='ring'})
+            function p:FireTechXLaser(at,v,r) local l=laser({Position=at,Radius=r,Timeout=5,kind='ring',PositionOffset=Vector(0,-20)})
                 function l:IsCircleLaser() return true end; made[#made+1]=l; return l end
             -- the engine's beam ends 16 past its MaxDistance (techlink: 36 ended 52 out)
             function p:FireTechLaser(at) local l=laser({Position=at,Timeout=5,kind='beam'})
@@ -1231,8 +1420,10 @@ class MjolnirTests(unittest.TestCase):
             for i=1,30 do tick() end
             local held = #made==2 and not r.removed and r.Timeout==10 and b.Timeout==10
                 and b:GetEndPoint():Distance(spot)<1e-6                -- set short by what it went past: on the hammer
+                and math.abs(r.PositionOffset.Y*0.65-M.plantedHeadOffset(p,h,1).Y)<1e-6
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0); tick()      -- called back
             local back = h.state=='back' and r.Position:Distance(h.at)<1e-6 and b:GetEndPoint():Distance(h.at)<1e-6
+                and r.PositionOffset.Y==-20
             home(p); tick()
             local gone = r.removed==true and b.removed==true and #made==2
             return flying, planted, held, back, gone''')
@@ -1241,6 +1432,80 @@ class MjolnirTests(unittest.TestCase):
         self.assertTrue(got[2])        # kept alive while it stays, not made again, the beam ending on it
         self.assertTrue(got[3])        # flying home they go with it
         self.assertTrue(got[4])        # and go when it is home
+
+    def test_a_brimstone_tether_replaces_only_its_own_native_beam_and_stays_with_the_hammer(self):
+        got = self.run_lua('''
+            local L=ConchBlessingRequire('scripts.items.collectibles.mjolnir_lasers')
+            local p,other=player(1),player(0)
+            local k=club(p); k.Position=Vector(220,300)
+            local h={home=EntityPtr(p)}
+            local created,serial={},9000
+            local function beam(owner,variant,tip)
+                serial=serial+1
+                local l={hash=serial,Parent=owner,Variant=variant,Timeout=-1,CollisionDamage=3.5,Position=owner.Position,
+                    PositionOffset=Vector(0,-8),tip=tip,data={}}
+                function l:GetData() return self.data end
+                function l:Exists() return not self.removed end
+                function l:Remove() self.removed=true end
+                function l:ToLaser() return self end
+                function l:IsCircleLaser() return false end
+                function l:GetEndPoint()
+                    if self.MaxDistance then return self.Position+Vector(1,0)*self.MaxDistance end
+                    return self.tip end
+                function l:SetMaxDistance(n) self.MaxDistance=n end
+                return l
+            end
+            local native=beam(p,2,k.Position)
+            local foreign=beam(other,2,k.Position)
+            function p:FireBrimstone(dir,source)
+                assert(source==p); local l=beam(source,9,k.Position); created[#created+1]=l; return l end
+            Isaac.FindByType=function(kind)
+                local out={}; if kind~=7 then return out end
+                for _,l in ipairs({native,foreign,created[1]}) do if l:Exists() then out[#out+1]=l end end
+                return out end
+            L.watch(p,{{hammer=h,club=k}},true)
+            local l=created[1]
+            local first=native.removed and not foreign.removed and l and l.Variant==9 and l.CollisionDamage==3.5
+            k.Position=Vector(250,300)
+            L.watch(p,{{hammer=h,club=k}},true)
+            local flight=#created==1 and l:GetEndPoint():Distance(k.Position)<1e-6
+            L.keep(p,h,Vector(280,300))
+            local planted=#created==1 and l:GetEndPoint():Distance(Vector(280,300))<1e-6
+            L.drop(h)
+            return first,flight,planted,l.removed,not foreign.removed''')
+        self.assertEqual(got, (True, True, True, True, True))
+
+    def test_native_tether_length_pairs_adjacent_holder_and_familiar_clubs_without_swapping_damage(self):
+        got = self.run_lua('''
+            local L=ConchBlessingRequire('scripts.items.collectibles.mjolnir_lasers')
+            local p, familiar=player(1),player(0)
+            familiar.Position=Vector(120,300)
+            local first,second=club(p),club(familiar)
+            first.Position=Vector(136,300); second.Position=Vector(156,300)
+            local h1,h2={home=EntityPtr(p)},{home=EntityPtr(familiar)}
+            local serial=9100
+            local function beam(owner,length,damage,variant)
+                serial=serial+1
+                local l={hash=serial,Parent=owner,Variant=variant,Timeout=-1,CollisionDamage=damage,
+                    Position=owner.Position,AngleDegrees=0,MaxDistance=length,PositionOffset=Vector(0,-8),data={}}
+                function l:GetData() return self.data end
+                function l:Exists() return not self.removed end
+                function l:Remove() self.removed=true end
+                function l:ToLaser() return self end
+                function l:IsCircleLaser() return false end
+                function l:GetEndPoint() return self.Position+Vector(self.MaxDistance+16,0) end
+                function l:SetMaxDistance(n) self.MaxDistance=n end
+                return l
+            end
+            local a,b=beam(p,36,3.5,2),beam(p,56,1.75,2)
+            local made={}
+            function p:FireBrimstone(_,source)
+                local l=beam(source,0,0,9); made[#made+1]=l; return l end
+            Isaac.FindByType=function() return {a,b} end
+            L.watch(p,{{hammer=h1,club=first},{hammer=h2,club=second}},true)
+            local l1,l2=h1.keptLasers.beam1.Ref,h2.keptLasers.beam1.Ref
+            return #made,a.removed,b.removed,l1.CollisionDamage,l2.CollisionDamage,l1.Parent==p,l2.Parent==familiar''')
+        self.assertEqual(got, (2, True, True, 3.5, 1.75, True, True))
 
     def test_the_auto_throw_is_an_engine_club_too(self):
         got = self.run_lua('''

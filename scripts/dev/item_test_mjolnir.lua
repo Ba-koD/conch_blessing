@@ -27,6 +27,7 @@ local S = require("scripts.dev.item_scenarios")
 local H = require("scripts.dev.item_test_support")
 local TestBench = require("scripts.dev.test_bench")
 local HeldKeys = require("scripts.dev.held_keys")
+local LevelRooms = require("scripts.lib.level_rooms")
 local C = {}
 
 local RIGHT = ButtonAction and ButtonAction.ACTION_SHOOTRIGHT
@@ -510,6 +511,76 @@ S.add("MJOLNIR", "bigroom", { core = true }, function(plan, id)
         return s.scroll > 50 and s.worst <= 1, string.format("%d draws, scroll %.0f px, worst %.2f px off", s.n, s.scroll, s.worst)
     end)
 end)
+
+-- A recording-friendly pass through every attachment path, with no targets
+-- or lightning obscuring the grip. The production render tests verify the
+-- transformed pixel anchors offline; here the real game draws their motion.
+S.add("MJOLNIR", "straplook", { probe = true }, function(plan, id)
+    setup(plan, id)
+    local C = CollectibleType
+    local actions = ButtonAction or {}
+    local rows = {
+        { "base", 1, {} },
+        { "large hammer and range", 5, { C.COLLECTIBLE_MOMS_LIPSTICK, C.COLLECTIBLE_MOMS_LIPSTICK, C.COLLECTIBLE_MOMS_LIPSTICK } },
+        { "multishot and familiar", 1, { C.COLLECTIBLE_INNER_EYE, C.COLLECTIBLE_INCUBUS } },
+        { "Mom's Knife", 1, { C.COLLECTIBLE_MOMS_KNIFE } },
+        { "Epic Fetus", 1, { C.COLLECTIBLE_EPIC_FETUS } },
+        { "Stormbreaker", 1, { ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id } },
+    }
+    for _, row in ipairs(rows) do
+        plan.act(function(player, ctx)
+            player.Position = Game():GetRoom():GetCenterPos()
+            player.Velocity = Vector.Zero
+            give(player, id, row[2])
+            for _, item in ipairs(row[3]) do player:AddCollectible(item, 0, false) end
+            ctx.phases, ctx.spun = {}, false
+        end)
+        plan.wait(20)
+        plan.note(row[1], function(player)
+            return string.format("range %.0f, copies %d, Thor %s", player.TearRange, player:GetCollectibleNum(id),
+                tostring(ConchBlessing.thor.active(player)))
+        end)
+        for _, action in ipairs({ RIGHT, LEFT, actions.ACTION_SHOOTUP, actions.ACTION_SHOOTDOWN }) do
+            plan.act(function() rig.hold = action end)
+            plan.wait(2)
+            plan.act(function() rig.hold = nil end)
+            plan.wait(13)
+        end
+        plan.act(function() rig.hold = RIGHT end)
+        plan.waitUntil(function(player, ctx)
+            ctx.spun = ctx.spun or state(player).spinAt ~= nil
+            ctx.t = (ctx.t or 0) + 1
+            return ctx.t >= 70
+        end, 71, row[1] .. " charging and rotating")
+        plan.act(function(_, ctx) rig.hold, ctx.t = nil, 0 end)
+        plan.waitUntil(function(player, ctx)
+            local st = state(player)
+            if st then ctx.phases[st.phase] = true end
+            return st and st.phase == "planted"
+        end, 120, row[1] .. " planted")
+        plan.wait(20)
+        plan.act(function() rig.hold = RIGHT end)
+        plan.wait(2)
+        plan.act(function() rig.hold = nil end)
+        plan.waitUntil(function(player, ctx)
+            local st = state(player)
+            if st then ctx.phases[st.phase] = true end
+            return st and st.phase == "hand" and player:CanShoot()
+        end, 120, row[1] .. " caught")
+        plan.note(row[1] .. " render path", function(_, ctx)
+            return string.format("spin=%s, out=%s, lob=%s, planted=%s, back=%s, hand=%s", tostring(ctx.spun),
+                tostring(ctx.phases.out), tostring(ctx.phases.lob), tostring(ctx.phases.planted),
+                tostring(ctx.phases.back), tostring(ctx.phases.hand))
+        end)
+        plan.act(function(player, ctx)
+            for _, item in ipairs(row[3]) do player:RemoveCollectible(item) end
+            while player:GetCollectibleNum(id) > 1 do player:RemoveCollectible(id) end
+            ctx.t = 0
+        end)
+        plan.wait(15)
+    end
+end)
+S.rows[#S.rows].manual = true
 
 -- The recall brings the loose pickups it passes home (user: "꽂힌거 다시 돌아오게
 -- 시킬 때, 아이템을 가져오게 가능한가?", "픽업만 다 끌고오게"): a penny beside the
@@ -2948,6 +3019,215 @@ S.add("MJOLNIR", "rocket", { probe = true }, function(plan, id)
     end)
 end)
 
+-- Measure the actual clubs' attack flags when the weapon swings, including
+-- the engine's separate swing hitboxes.
+S.add("MJOLNIR", "terrainflags", { probe = true }, function(plan, id)
+    setup(plan, id)
+    for _, key in ipairs({ "TERRA", "SULFURIC_ACID", "IPECAC" }) do
+        plan.act(function(player, ctx)
+            if ctx.item then player:RemoveCollectible(ctx.item) end
+            ctx.item = CollectibleType["COLLECTIBLE_" .. key]
+            player:AddCollectible(ctx.item, 0, false)
+            ctx.flags, ctx.t = {}, 0
+        end)
+        plan.wait(5)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            rig.hold = ctx.t % 30 < 5 and RIGHT or nil
+            for _, entity in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
+                local k = entity:ToKnife()
+                local row = tostring(k.SubType) .. ":" .. tostring(k.TearFlags)
+                ctx.flags[row] = (ctx.flags[row] or 0) + 1
+            end
+            return ctx.t >= 180
+        end, 181, key)
+        plan.act(function() rig.hold = nil end)
+        plan.note(key, function(_, ctx)
+            local rows = {}
+            for k, n in pairs(ctx.flags) do rows[#rows + 1] = k .. "=" .. n end
+            table.sort(rows)
+            return table.concat(rows, " | ")
+        end)
+    end
+    plan.act(function(player, ctx) if ctx.item then player:RemoveCollectible(ctx.item) end end)
+end)
+S.rows[#S.rows].manual = true
+
+-- A real attack must reach the obstacle. An item being held is not proof of
+-- its rolled acid effect, and an untouched control rock must remain intact.
+S.add("MJOLNIR", "terrain", { core = true }, function(plan, id)
+    setup(plan, id)
+    local function intact(index)
+        local rock = Game():GetRoom():GetGridEntity(index)
+        return rock ~= nil and rock:GetType() == GridEntityType.GRID_ROCK and rock.State < 2
+    end
+    local function fixture(player, ctx, offset)
+        local room = Game():GetRoom()
+        if ctx.rock then room:RemoveGridEntity(ctx.rock, 0, false) end
+        place(player)
+        ctx.rock = room:GetGridIndex(player.Position + offset)
+        room:RemoveGridEntity(ctx.rock, 0, false)
+        ctx.t = 0
+    end
+    local function requireRock(label)
+        -- Removal is committed on a later update; spawning into the same
+        -- grid cell in that update can silently leave no fixture.
+        plan.wait(3)
+        plan.act(function(_, ctx)
+            Isaac.GridSpawn(GridEntityType.GRID_ROCK, 0, Game():GetRoom():GetGridPosition(ctx.rock), true)
+        end)
+        plan.wait(3)
+        plan.require(label .. ": the fixture is an intact rock", function(_, ctx)
+            return intact(ctx.rock), "rock index " .. tostring(ctx.rock)
+        end)
+    end
+    for _, key in ipairs({ "base", "TERRA", "SULFURIC_ACID", "IPECAC", "removed" }) do
+        plan.act(function(player, ctx)
+            if ctx.item then player:RemoveCollectible(ctx.item); ctx.item = nil end
+            if key ~= "base" and key ~= "removed" then
+                ctx.item = CollectibleType["COLLECTIBLE_" .. key]
+                player:AddCollectible(ctx.item, 0, false)
+            end
+            fixture(player, ctx, Vector(50, 0))
+        end)
+        requireRock(key)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Velocity = Vector.Zero
+            rig.hold = ctx.t % 30 < 5 and RIGHT or nil
+            return not intact(ctx.rock) or ctx.t >= (key == "SULFURIC_ACID" and 900 or 120)
+        end, 901, key .. " swings into the rock")
+        plan.act(function() rig.hold = nil end)
+        plan.check(key .. ": only terrain-capable attacks break the rock", function(_, ctx)
+            local broken = not intact(ctx.rock)
+            return broken == (key ~= "base" and key ~= "removed"), string.format("broken=%s after %d updates", tostring(broken), ctx.t)
+        end)
+        plan.wait(22)
+    end
+
+    plan.act(function(player, ctx)
+        ctx.item = CollectibleType.COLLECTIBLE_TERRA
+        player:AddCollectible(ctx.item, 0, false)
+        fixture(player, ctx, Vector(155, 0))
+    end)
+    requireRock("throw")
+    plan.act(function() rig.hold = RIGHT end)
+    plan.wait(75)
+    plan.act(function() rig.hold = nil end)
+    plan.waitUntil(function(player)
+        local st = state(player)
+        return st and st.phase == "planted"
+    end, 90, "hammer planted")
+    plan.check("the flying hammer breaks the distant rock", function(_, ctx)
+        return not intact(ctx.rock), "rock index " .. tostring(ctx.rock)
+    end)
+    plan.act(function(player, ctx)
+        fixture(player, ctx, Vector(115, 0))
+    end)
+    requireRock("recall")
+    plan.act(function() rig.hold = RIGHT end)
+    plan.wait(3)
+    plan.act(function() rig.hold = nil end)
+    plan.waitUntil(function(player)
+        local st = state(player)
+        return st and st.phase == "hand"
+    end, 100, "hammer caught")
+    plan.check("the returning hammer breaks a rock laid after its throw", function(_, ctx)
+        return not intact(ctx.rock), "rock index " .. tostring(ctx.rock)
+    end)
+
+    plan.act(function(player, ctx)
+        fixture(player, ctx, Vector(-50, 0))
+        ctx.spun = false
+    end)
+    requireRock("spin")
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        rig.hold = RIGHT
+        local st = state(player)
+        ctx.spun = ctx.spun or (st and st.spinAt ~= nil)
+        return ctx.t >= 45
+    end, 46, "charge and spin over the rock behind the player")
+    plan.check("the spinning hammer breaks the rear rock", function(_, ctx)
+        return ctx.spun and not intact(ctx.rock), "spin=" .. tostring(ctx.spun) .. " rock=" .. tostring(intact(ctx.rock))
+    end)
+    plan.act(function() rig.hold = nil end)
+    plan.waitUntil(function(player) local st = state(player); return st and st.phase == "planted" end, 100, "spin release plants")
+    plan.act(function() rig.hold = RIGHT end)
+    plan.wait(3)
+    plan.act(function() rig.hold = nil end)
+    plan.waitUntil(function(player) local st = state(player); return st and st.phase == "hand" end, 100, "spin release caught")
+
+    plan.act(function(player, ctx)
+        Game():GetRoom():RemoveGridEntity(ctx.rock, 0, false)
+        player:RemoveCollectible(ctx.item); ctx.item = nil
+    end)
+    plan.require("a real normal room beside a secret room exists", function(_, ctx)
+        local level = Game():GetLevel()
+        local rooms = level:GetRooms()
+        for i = 0, rooms.Size - 1 do
+            local desc = rooms:Get(i)
+            if desc and desc.Data and desc.Data.Type == RoomType.ROOM_SECRET and desc.GridIndex >= 0 then
+                for _, index in ipairs(LevelRooms.neighborsOf(level, desc.SafeGridIndex)) do
+                    local other = LevelRooms.roomAt(level, index)
+                    if other and other.Data.Type == RoomType.ROOM_DEFAULT then
+                        ctx.adjacent = other.SafeGridIndex
+                        return true, "room " .. ctx.adjacent
+                    end
+                end
+            end
+        end
+        return nil, "no normal room adjoining a secret room"
+    end)
+    plan.act(function(player, ctx)
+        Game():StartRoomTransition(ctx.adjacent, Direction.NO_DIRECTION, RoomTransitionAnim.FADE, player, 0)
+    end)
+    plan.waitUntil(function(_, ctx)
+        return Game():GetLevel():GetCurrentRoomDesc().SafeGridIndex == ctx.adjacent and RoomTransition.GetTransitionMode() == 0
+    end, 240, "arrive at the adjacent room")
+    plan.act(function(player, ctx)
+        local room = Game():GetRoom()
+        for _, entity in ipairs(Isaac.GetRoomEntities()) do
+            if entity:IsEnemy() or entity:IsActiveEnemy(true) then entity:Remove() end
+        end
+        for slot = 0, 7 do
+            local door = room:GetDoor(slot)
+            if door and door.TargetRoomType == RoomType.ROOM_SECRET and not door:IsOpen() then
+                ctx.door = slot
+                local toward = door.Position - room:GetCenterPos()
+                local x = math.abs(toward.X) > math.abs(toward.Y)
+                ctx.direction = x and (toward.X < 0 and LEFT or RIGHT) or (toward.Y < 0 and ButtonAction.ACTION_SHOOTUP or ButtonAction.ACTION_SHOOTDOWN)
+                local axis = x and Vector(toward.X < 0 and -1 or 1, 0) or Vector(0, toward.Y < 0 and -1 or 1)
+                ctx.doorSpot = door.Position - axis * 60
+                player.Position, player.Velocity = ctx.doorSpot, Vector.Zero
+                break
+            end
+        end
+    end)
+    plan.require("the native secret entrance is concealed", function(_, ctx)
+        return ctx.door ~= nil or nil, "slot " .. tostring(ctx.door)
+    end)
+    for _, enabled in ipairs({ false, true }) do
+        plan.act(function(player, ctx)
+            if enabled then player:AddCollectible(CollectibleType.COLLECTIBLE_TERRA, 0, false) end
+            ctx.t = 0
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.t = ctx.t + 1
+            player.Position, player.Velocity = ctx.doorSpot, Vector.Zero
+            rig.hold = ctx.t % 30 < 5 and ctx.direction or nil
+            local door = Game():GetRoom():GetDoor(ctx.door)
+            return (door and door:IsOpen()) or ctx.t >= 150
+        end, 151, "strike the native secret wall")
+        plan.act(function() rig.hold = nil end)
+        plan.check(enabled and "Terra opens the actual secret entrance" or "base hammer leaves the actual secret entrance closed", function(_, ctx)
+            local door = Game():GetRoom():GetDoor(ctx.door)
+            return door ~= nil and door:IsOpen() == enabled, "slot " .. ctx.door .. " open=" .. tostring(door and door:IsOpen())
+        end)
+        plan.wait(22)
+    end
+end, { "terra", "sulfuric_acid" })
+
 -- Fires, TNT and poop (user: "망치가 눈물, 불 끌수있게해주고 tnt?도 상호작용할수있게해줘"):
 -- for each attack, a fireplace and a poop (and, away from the holder, TNT) on
 -- its way; their state before and after. Swing and plain throw are the
@@ -3695,13 +3975,26 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
     setup(plan, id)
     local C = CollectibleType
     for _, row in ipairs({ { "Technology", { C.COLLECTIBLE_TECHNOLOGY }, "beam" }, { "Tech X", { C.COLLECTIBLE_TECH_X }, "ring" },
+        { "Technology + Brimstone", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_BRIMSTONE }, "beam" },
+        { "Tech X + Brimstone", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_BRIMSTONE }, "ring" },
+        { "Technology + Brimstone + Monstro's Lung", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_BRIMSTONE, C.COLLECTIBLE_MONSTROS_LUNG }, "beam" },
+        { "Technology + Brimstone + Incubus", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_BRIMSTONE, C.COLLECTIBLE_INCUBUS }, "beam" },
         { "Technology + Monstro's Lung", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_MONSTROS_LUNG }, "beam" },
-        { "Tech X + Monstro's Lung", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_MONSTROS_LUNG }, "ring" } }) do
+        { "Tech X + Monstro's Lung", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_MONSTROS_LUNG }, "ring" },
+        { "Tech X + Thor", { C.COLLECTIBLE_TECH_X, ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id }, "ring" } }) do
         local label, drawnKind = row[1], row[3]
+        local brimLink = drawnKind == "beam" and label:find("Brimstone", 1, true) ~= nil
+        local function combined(laser)
+            return laser and laser:Exists() and (laser.Variant == LaserVariant.BRIM_TECH
+                or laser.Variant == LaserVariant.THICKER_BRIM_TECH or laser.Variant == LaserVariant.GIANT_BRIM_TECH)
+        end
         plan.act(function(player, ctx)
             for _, item in ipairs(row[2]) do player:AddCollectible(item, 0, false) end
             place(player)
             ctx.t, ctx.rows = 0, {}
+            ctx.spots, ctx.lasers, ctx.matched = nil, nil, nil
+            ctx.plantedSpots, ctx.plantedLasers, ctx.plantedMatched = nil, nil, nil
+            ctx.spinBrim, ctx.outBrim, ctx.plantedBrim, ctx.returnBrim, ctx.ringError, ctx.outNative = false, 0, 0, false, 0, 0
         end)
         plan.wait(20)
         plan.waitUntil(function(player, ctx)
@@ -3709,17 +4002,33 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
             player.Velocity = Vector.Zero
             rig.hold = (ctx.t <= 40 or (ctx.t >= 90 and ctx.t <= 91)) and RIGHT or nil
             local st = state(player)
+            if brimLink and st and st.spinLinks then
+                local count, replaced = 0, 0
+                for _, link in pairs(st.spinLinks) do
+                    count = count + 1
+                    local ptr = link.keptLasers and link.keptLasers.beam1
+                    if combined(ptr and ptr.Ref) then replaced = replaced + 1 end
+                end
+                if count > 0 and count == replaced then ctx.spinBrim = true end
+            end
             if drawnKind and ctx.t >= 44 and not ctx.spots and st and st.phase == "out" then
                 -- flying out: every hammer's club has the engine's laser, ending at it (beam) or on it (ring)
                 local out, lasers, matched = {}, {}, 0
                 for _, h in ipairs(hammersOf(st, "out")) do
                     local k = h.knife and h.knife.Ref
                     if k then out[#out + 1] = Vector(k.Position.X, k.Position.Y) end
+                    local ptr = h.keptLasers and h.keptLasers.beam1
+                    if combined(ptr and ptr.Ref) then ctx.outBrim = ctx.outBrim + 1 end
                 end
                 for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
                     local l = e:ToLaser()
                     local okE, endp = pcall(function() return l:GetEndPoint() end)
-                    lasers[#lasers + 1] = drawnKind == "ring" and l.Position or (okE and endp) or l.Position
+                    if l:Exists() then
+                        lasers[#lasers + 1] = drawnKind == "ring" and l.Position or (okE and endp) or l.Position
+                        if brimLink and l.Variant == LaserVariant.THIN_RED and l.Timeout == -1 and not l:IsCircleLaser() then
+                            ctx.outNative = ctx.outNative + 1
+                        end
+                    end
                 end
                 for _, at in ipairs(out) do
                     for _, laser in ipairs(lasers) do
@@ -3731,7 +4040,20 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
             if ctx.t == 70 and drawnKind and st then
                 -- planted: every hammer has the same kind again, ours, on it or ending at it
                 local spots, ends, kept = {}, {}, 0
-                for _, h in ipairs(hammersOf(st, "planted")) do spots[#spots + 1] = h.spot end
+                for _, h in ipairs(hammersOf(st, "planted")) do
+                    spots[#spots + 1] = h.spot
+                    local beam = h.keptLasers and h.keptLasers.beam1
+                    if combined(beam and beam.Ref) then ctx.plantedBrim = ctx.plantedBrim + 1 end
+                    if drawnKind == "ring" then
+                        local ring = h.keptLasers and h.keptLasers.ring1
+                        local l = ring and ring.Ref
+                        if l then
+                            local expected = ConchBlessing.mjolnir.plantedHeadOffset(player, h, (st.scale or 1) * h.size)
+                            local actual = Isaac.WorldToScreenDistance(l.PositionOffset)
+                            ctx.ringError = math.max(ctx.ringError, actual:Distance(expected))
+                        else ctx.ringError = math.huge end
+                    end
+                end
                 for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
                     local l = e:ToLaser()
                     if l:GetData().cbMjolnirKept then
@@ -3748,6 +4070,12 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
                 end
                 ctx.plantedSpots, ctx.plantedLasers, ctx.plantedMatched = #spots, kept, matched
             end
+            if brimLink and st and st.phase == "back" then
+                for _, h in ipairs(hammersOf(st, "back")) do
+                    local ptr = h.keptLasers and h.keptLasers.beam1
+                    if combined(ptr and ptr.Ref) then ctx.returnBrim = true end
+                end
+            end
             if ctx.t >= 38 and ctx.t % 4 == 0 and ctx.t <= 110 then
                 local k = clubs(player)[1]
                 local parts = {}
@@ -3758,9 +4086,10 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
                     local okE, endp = pcall(function() return l:GetEndPoint() end)
                     local e2 = okE and endp and (endp - player.Position) or nil
                     local okR, radius = pcall(function() return l.Radius end)
-                    parts[#parts + 1] = string.format("[v%d s%d p%s to%d len%.0f ang%.0f dmg%.1f at%.0f,%.0f end%s circ%s r%s]", l.Variant, l.SubType,
+                    local po, so = l.PositionOffset or Vector.Zero, l.SpriteOffset or Vector.Zero
+                    parts[#parts + 1] = string.format("[v%d s%d p%s to%d len%.0f ang%.0f dmg%.1f at%.0f,%.0f end%s circ%s r%s posoff%.1f,%.1f sproff%.1f,%.1f]", l.Variant, l.SubType,
                         parent, l.Timeout, tonumber(l.MaxDistance) or -1, l.AngleDegrees or 0, l.CollisionDamage, from.X, from.Y,
-                        e2 and string.format("%.0f,%.0f", e2.X, e2.Y) or "?", tostring(l:IsCircleLaser()), tostring(okR and radius))
+                        e2 and string.format("%.0f,%.0f", e2.X, e2.Y) or "?", tostring(l:IsCircleLaser()), tostring(okR and radius), po.X, po.Y, so.X, so.Y)
                 end
                 local cl = k and (k.Position - player.Position)
                 ctx.rows[#ctx.rows + 1] = string.format("%d %s club@%s %s", ctx.t, st and st.phase or "?",
@@ -3780,6 +4109,17 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
                     string.format("flying out %s, lasers %s, matched %s; planted %s, kept lasers %s, matched %s; left at home %d",
                         tostring(ctx.spots), tostring(ctx.lasers), tostring(ctx.matched), tostring(ctx.plantedSpots),
                         tostring(ctx.plantedLasers), tostring(ctx.plantedMatched), left)
+            end)
+        end
+        if brimLink then
+            plan.check(label .. ": one combined Brimstone beam per tether throughout the attack", function(_, ctx)
+                return ctx.spinBrim and ctx.outBrim == ctx.spots and ctx.plantedBrim == ctx.plantedSpots and ctx.returnBrim and ctx.outNative == 0,
+                    string.format("spin=%s out=%d/%s native=%d planted=%d/%s return=%s", tostring(ctx.spinBrim), ctx.outBrim,
+                        tostring(ctx.spots), ctx.outNative, ctx.plantedBrim, tostring(ctx.plantedSpots), tostring(ctx.returnBrim))
+            end)
+        elseif drawnKind == "ring" then
+            plan.check(label .. ": the planted ring is centered on the rendered hammer head", function(_, ctx)
+                return ctx.ringError <= 1, string.format("maximum screen error %.2f pixels", ctx.ringError)
             end)
         end
         plan.act(function(player) for _, item in ipairs(row[2]) do player:RemoveCollectible(item) end end)

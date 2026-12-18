@@ -33,6 +33,7 @@ M.chain = Chain
 -- the pickups a hammer flying home brings with it (a table on M: the file is at
 -- Lua's 200 locals)
 M.carry = require("scripts.items.collectibles.mjolnir_carry")
+M.terrain = require("scripts.items.collectibles.mjolnir_terrain")
 
 local ID = Isaac.GetItemIdByName("Mjolnir")
 local HAMMER_SHEET = "gfx/effects/conch_mjolnir_club.png"
@@ -404,7 +405,6 @@ M.data = {
     -- gravity from a held hammer, leaning as the holder moves, down the handle of
     -- a planted one; it trails behind a flying hammer and is pulled from the
     -- holder's hands while the hammer swings round. Screen px, x the hammer's scale.
-    ropePommel = 11.6,        -- the ring's centre above the Spin cell's pivot
     headPivot = 9,            -- the head's centre below the Spin cell's pivot (the Thor set's crackle)
     headShare = 0.85,         -- a club cell's head: across the cell's centre from the ring, this far
     ropeDrop = 1.5,           -- a hanging strap starts this far under the ring's centre
@@ -942,6 +942,7 @@ local function impact(player, planted, scale)
     local owner = player and player:ToPlayer()
     if owner then
         hitWorld(owner, planted.spot, planted.spot, d.hammerReach * scale, owner.Damage * d.throwDamage * scale, {})
+        M.terrain.hit(owner, planted.terrain, planted.spot, planted.spot, d.hammerReach * scale)
     end
     for _, subType in ipairs({ 1, 2 }) do
         local poof = Isaac.Spawn(EntityType.ENTITY_EFFECT, POOF02, subType, planted.spot, Vector.Zero, player)
@@ -1028,8 +1029,10 @@ local function recallHammers(st)
         if at and not h.auto and h.state ~= "back" then
             local crater = h.crater and h.crater.Ref
             if crater and crater:Exists() then crater:Remove() end
+            if h.terrain == nil and k then h.terrain = M.terrain.forKnife(k) end
             dropKnife(h)
             h.crater, h.state, h.at, h.hit, h.age = nil, "back", Vector(at.X, at.Y), {}, 0
+            M.terrain.newPass(h.terrain)
         end
     end
     st.phase, st.held = "back", {}
@@ -1190,10 +1193,12 @@ end
 -- from whoever swings it and shot, or the one it already has while that flies.
 local function spinClub(player, st, row, club)
     st.spinClubs = st.spinClubs or {}
+    st.spinLinks = st.spinLinks or {}
     local ptr = st.spinClubs[row.key]
     local k = ptr and ptr.Ref and ptr.Ref:ToKnife()
     if k and k:Exists() and k:IsFlying() then return k end
     if k and k:Exists() then k:Remove() end
+    if st.spinLinks[row.key] then Lasers.drop(st.spinLinks[row.key]); st.spinLinks[row.key] = nil end
     st.spinClubs[row.key] = nil
     local who = row.who.Ref
     if not who or type(player.FireKnife) ~= "function" then return nil end
@@ -1207,6 +1212,7 @@ local function spinClub(player, st, row, club)
     k.Color = Color(1, 1, 1, 0)
     k:Shoot(1, 1)
     st.spinClubs[row.key] = EntityPtr(k)
+    st.spinLinks[row.key] = { home = EntityPtr(who) }
     return k
 end
 
@@ -1258,6 +1264,12 @@ local function spin(player, club, st, scale)
             k:SetKnifeVelocity(d.spinPush)
             k.Visible, k.Color = true, Color(1, 1, 1, 0) -- seen through: a hidden club hits nothing
             k.CollisionDamage = player.Damage * d.spinDamage * scale * hammer.share
+            local terrain = M.terrain.forKnife(k)
+            if terrain then
+                local a = math.rad(angle + hammer.offset)
+                local at = who.Position + Vector(math.cos(a), math.sin(a)) * reach
+                M.terrain.hit(player, terrain, at, at, d.hammerReach * scale * hammer.size)
+            end
             -- each thing it hit off its hit list `every` updates later, to be hit again
             local hits = st.spinHits[hammer.key] or {}
             st.spinHits[hammer.key] = hits
@@ -1277,6 +1289,7 @@ local function spin(player, club, st, scale)
             local k = ptr.Ref
             if k and k:Exists() then k:Remove() end
             st.spinClubs[key] = nil
+            if st.spinLinks and st.spinLinks[key] then Lasers.drop(st.spinLinks[key]); st.spinLinks[key] = nil end
         end
     end
     st.spinPrev = angle
@@ -1292,7 +1305,9 @@ local function stopSpin(club, st)
         local k = ptr.Ref
         if k and k:Exists() then k:Remove() end
     end
+    for _, link in pairs(st.spinLinks or {}) do Lasers.drop(link) end
     st.spinClubs = nil
+    st.spinLinks = nil
     if not st.spinAt then return end
     for _, ptr in pairs(st.spinHidden or {}) do
         local k = ptr.Ref and ptr.Ref:ToKnife()
@@ -1464,8 +1479,10 @@ local function throwFrom(player, st, reach, auto)
 end
 
 -- Epic Fetus: a hammer planted where its rocket came down.
-local function landHammer(player, st, at, scale)
-    plantHammer(player, st, newHammer(st, player, 1, 1, false, 0), scale, at)
+local function landHammer(player, st, at, scale, terrain)
+    local h = newHammer(st, player, 1, 1, false, 0)
+    h.terrain = terrain
+    plantHammer(player, st, h, scale, at)
 end
 
 -- Let go: the hammers are in the air. Each lands where its rocket explodes;
@@ -1486,12 +1503,14 @@ local function updateLob(player, club, st, scale)
         elseif rocket and rocket:Exists() then
             rocket.Visible = false
             lob.at = Vector(rocket.Position.X, rocket.Position.Y)
-            if airborne(rocket) then lob.flew = true end
+            if airborne(rocket) and not lob.flew then
+                lob.flew, lob.terrain = true, M.terrain.forLob(player)
+            end
             if lob.flew then lob.age = lob.age + 1 end
         else
             -- Gone: it exploded. A rocket that never flew plants nothing.
             local at = lob.land or lob.at
-            if lob.flew and at then landHammer(player, st, at, scale) end
+            if lob.flew and at then landHammer(player, st, at, scale, lob.terrain) end
             lob.done = true
             table.remove(lobs, i)
         end
@@ -1502,6 +1521,7 @@ local function updateLob(player, club, st, scale)
         local lob = lobs[i]
         local lead = lob.lead
         if lead then
+            if lead.flew and not lob.flew then lob.terrain = M.terrain.forLob(player) end
             lob.flew, lob.age = lead.flew, lead.age
             if lead.at then lob.at = lead.at + lob.offset end
             if lead.done then
@@ -1512,7 +1532,7 @@ local function updateLob(player, club, st, scale)
                     if type(room.GetClampedPosition) == "function" then at = room:GetClampedPosition(at, 0) end
                     local d = M.data
                     Isaac.Explode(at, player, player.Damage * d.rocketDamage[1] + d.rocketDamage[2])
-                    landHammer(player, st, at, scale)
+                    landHammer(player, st, at, scale, lob.terrain)
                 end
                 table.remove(lobs, i)
             end
@@ -1550,15 +1570,22 @@ end
 -- flying home, where it goes. The lasers the engine gives a club flying out
 -- stay on its hammer planted and flying home (`mjolnir_lasers.lua`).
 local function updateHammers(player, st, scale)
-    local list = st.hammers
-    if not list then return end
+    local list = st.hammers or {}
     local d = M.data
     local kept, outs = {}, {}
     for _, h in ipairs(list) do
         local k = h.state == "out" and hammerKnife(h)
         if k then outs[#outs + 1] = { hammer = h, club = k } end
     end
-    Lasers.watch(outs)
+    local brim = brimstone(player)
+    for key, ptr in pairs(st.spinClubs or {}) do
+        local link = st.spinLinks and st.spinLinks[key]
+        local k = ptr.Ref
+        if link and k and k:Exists() and (brim or link.keptLasers) then
+            outs[#outs + 1] = { hammer = link, club = k }
+        end
+    end
+    Lasers.watch(player, outs, brim)
     for _, h in ipairs(list) do
         local home = h.home.Ref
         local gone = not (home and home:Exists())
@@ -1569,6 +1596,11 @@ local function updateHammers(player, st, scale)
             if not k or not k:IsFlying() then
                 gone = true
             else
+                if h.terrain == nil then h.terrain = M.terrain.forKnife(k) end
+                if h.terrain then
+                    M.terrain.hit(player, h.terrain, h.terrainAt or home.Position, k.Position, d.hammerReach * scale * h.size)
+                    h.terrainAt = Vector(k.Position.X, k.Position.Y)
+                end
                 hop(player, h, k, scale)
                 local v = k:GetKnifeVelocity()
                 local drop = h.lastV and h.lastV - v or 0
@@ -1577,12 +1609,17 @@ local function updateHammers(player, st, scale)
             end
         elseif h.state == "planted" then
             h.tick = h.tick + 1
-            if h.auto and h.tick >= d.autoLife then gone = true else Lasers.keep(player, h, h.spot) end
+            if h.auto and h.tick >= d.autoLife then gone = true
+            else
+                local offset = h.engineLasers and h.engineLasers.ring1 and M.plantedHeadOffset(player, h, scale * h.size)
+                Lasers.keep(player, h, h.spot, offset)
+            end
         elseif h.state == "back" then
             local to = home.Position - h.at
             local arrived = to:Length() <= d.recallSpeed
             local next = arrived and Vector(home.Position.X, home.Position.Y) or h.at + to:Resized(d.recallSpeed)
             hitAlong(player, st, h.at, next, scale * h.size, h.share, h.hit)
+            M.terrain.hit(player, h.terrain, h.at, next, d.hammerReach * scale * h.size)
             M.carry.along(h, h.at, next, d.hammerReach * scale * h.size)
             M.carry.carry(h, next, next - h.at)
             h.at, h.age, gone = next, h.age + 1, arrived
@@ -1751,6 +1788,7 @@ end
 local function release(player, st)
     local club = clubOf(player, st) -- found again after a room change cleared the pointer
     dropHammers(st)
+    stopSpin(club, st)
     for _, lob in ipairs(lobsOf(st)) do
         local rocket = lob.rocket and lob.rocket.Ref
         if rocket and rocket:Exists() then rocket.Visible, rocket:GetData().cbMjolnirLob = true, nil end
@@ -2068,7 +2106,9 @@ function M.onUpdate()
                 local k = ptr.Ref
                 if k and k:Exists() then k:Remove() end
             end
+            for _, link in pairs(st.spinLinks or {}) do Lasers.drop(link) end
             st.spinClubs = nil
+            st.spinLinks = nil
         end
         for _, ptr in pairs(st.marks) do
             local npc = ptr.Ref
@@ -2123,15 +2163,20 @@ function M.onKnifeUpdate(_, knife)
     club = club and club:ToKnife()
     if not club or club:IsFlying() or club:GetData().cbMjolnirHammer then return end
     local owner, familiar = ownerOf(club)
-    if not owner or copies(owner) <= 0 then return end
-    setScale(knife, copyScale(copies(owner)) * M.swingGrowth(owner), true)
+    if not owner or copies(owner) <= 0 or not acting(owner) then return end
+    local scale = copyScale(copies(owner)) * M.swingGrowth(owner)
+    setScale(knife, scale, true)
     local r = M.data.swingReach
     local push = r[2] * math.max(0, owner.TearRange - r[3])
-    if push <= 0 then return end
+    local terrain = M.terrain.forKnife(knife)
+    if push <= 0 and not terrain then return end
     local from = (familiar or owner).Position
     local goal = knife.Position + knife.Velocity
-    knife.Position = from + (goal - from) * (r[1] / (r[1] + push))
-    knife.Velocity = Vector.Zero
+    if push > 0 then
+        goal = from + (goal - from) * (r[1] / (r[1] + push))
+        knife.Position, knife.Velocity = goal, Vector.Zero
+    end
+    M.terrain.hit(owner, terrain, goal, goal, r[4] * scale, from)
 end
 if ModCallbacks and ModCallbacks.MC_POST_KNIFE_UPDATE then
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_UPDATE, M.onKnifeUpdate)
@@ -2872,8 +2917,20 @@ local function strapSprite() return sprite("strap", "gfx/effects/conch_mjolnir_s
 -- The ring's centre in each cell of the hammer sheet (club_sprite.py: the
 -- strap ring at 26.6, 16 in the Idle cell, turned and shifted with each cell).
 local RING = {
-    [0] = { [0] = { 4.4, 16 }, [32] = { 5.5, 5.5 }, [64] = { 16, 4.4 }, [96] = { 25.5, 5.5 } },
-    [32] = { [0] = { 26.6, 16 }, [32] = { 25.5, 25.5 }, [64] = { 16, 26.6 }, [96] = { 5.5, 25.5 } },
+    [HAMMER_SHEET] = {
+        [0] = { [0] = { 4.4, 16 }, [32] = { 5.5, 5.5 }, [64] = { 16, 4.4 }, [96] = { 25.5, 5.5 } },
+        [32] = { [0] = { 26.6, 16 }, [32] = { 25.5, 25.5 }, [64] = { 16, 26.6 }, [96] = { 5.5, 25.5 } },
+    },
+    -- The wooden knob of each Stormbreaker cell, from stormbreaker.py's own
+    -- placement (the clockwise sheet also shifts the diagonal cells).
+    [Thor.sheets.idle] = {
+        [0] = { [0] = { 3.2, 15.5 }, [32] = { 4.01, 5.31 }, [64] = { 16.5, 3.2 }, [96] = { 26.69, 4.01 } },
+        [32] = { [0] = { 27.8, 16.5 }, [32] = { 26.99, 26.69 }, [64] = { 15.5, 27.8 }, [96] = { 5.31, 26.99 } },
+    },
+    [Thor.sheets.clockwise] = {
+        [0] = { [0] = { 3.2, 15.5 }, [32] = { 6.01, 3.31 }, [64] = { 16.5, 3.2 }, [96] = { 28.69, 6.01 } },
+        [32] = { [0] = { 27.8, 16.5 }, [32] = { 25.99, 28.69 }, [64] = { 15.5, 27.8 }, [96] = { 3.31, 25.99 } },
+    },
 }
 -- The club's frames in the vanilla anm2 (read in place): crop x, y, pivot x, y,
 -- rotation, position x, y, one entry per frame (a two-frame delay repeats).
@@ -2901,9 +2958,9 @@ local function turned(v, degrees)
 end
 
 -- The pommel ring of a hammer drawn with the Spin cell at `at`, turned `rotation`.
-local function pommelOf(at, rotation, scale)
-    local r = math.rad(rotation)
-    return at + Vector(math.sin(r), -math.cos(r)) * (M.data.ropePommel * scale)
+local function pommelOf(at, rotation, sheet, wide, tall)
+    local cell = (RING[sheet] or RING[HAMMER_SHEET])[0][64]
+    return at + turned(Vector((cell[1] - 16) * wide, (cell[2] - 16) * (tall or wide)), rotation)
 end
 
 -- Its head's centre, on the other side of the pivot.
@@ -2920,15 +2977,18 @@ local function clubRing(club, at, head)
     local spr = club:GetSprite()
     local frames = CLUB_FRAMES[spr:GetAnimation()]
     local f = frames and frames[math.min(#frames, spr:GetFrame() + 1)]
-    local cell = f and RING[f[1]] and RING[f[1]][f[2]]
+    local rings = RING[not head and sheetPath(spr)] or RING[not head and M.sheetOf(club)] or RING[HAMMER_SHEET]
+    local cell = f and rings[f[1]] and rings[f[1]][f[2]]
     if not cell then return nil end
     if head then
         local k = M.data.headShare
         cell = { 16 + (16 - cell[1]) * k, 16 + (16 - cell[2]) * k }
     end
     local scale = club.SpriteScale.X * (spr.Scale and spr.Scale.X or 1)
+    local tall = club.SpriteScale.Y * (spr.Scale and spr.Scale.Y or 1)
     local local_ = turned(Vector(cell[1] - f[3], cell[2] - f[4]), f[5]) + Vector(f[6], f[7])
-    return at + turned(local_, spr.Rotation or 0) * scale, scale
+    local_ = Vector(local_.X * scale * (spr.FlipX and -1 or 1), local_.Y * tall * (spr.FlipY and -1 or 1))
+    return at + turned(local_, spr.Rotation or 0), scale
 end
 
 -- Hanging from `from`, leaning -2 .. 2 (each a frame drawn leaning, so the
@@ -3005,28 +3065,49 @@ function M.plantedStorm(st)
     return art[key] or nil, look
 end
 
+-- The sprite and the planted ring use the same drop and squash geometry. The
+-- head is above the planted world spot, by a different amount for Stormbreaker.
+function M.plantedPose(planted)
+    local d = M.data
+    local age = Isaac.GetFrameCount() - (planted.landedAt or -math.huge)
+    local lift, wide = 0, 0
+    if age < d.plantDrop then
+        local left = 1 - (age + 1) / d.plantDrop
+        lift = d.plantDropHeight * left * left
+    elseif age < d.plantDrop + d.plantSquash then
+        wide = d.plantSquashAmount * (1 - (age - d.plantDrop) / d.plantSquash)
+    end
+    return lift, wide
+end
+
+function M.plantedHeadOffset(player, planted, scale)
+    local d = M.data
+    local lift, wide = M.plantedPose(planted)
+    local tall = scale * (1 - wide)
+    local look = Thor.plantedFor and Thor.plantedFor(player)
+    if look and look.head then
+        return Vector(look.head[1] * scale * (1 + wide), -lift + (look.sink + look.head[2]) * tall)
+    end
+    return Vector(0, -d.plantedLift * scale - lift + d.headPivot * tall)
+end
+
 local function drawPlanted()
     local d = M.data
     local hammer, storm, look, who
     local function draw(planted, scale, n)
         -- The slam: down the last px, then a squash (see `plantDrop`).
-        local age = Isaac.GetFrameCount() - (planted.landedAt or -math.huge)
-        local lift, wide = 0, 0
-        if age < d.plantDrop then
-            local left = 1 - (age + 1) / d.plantDrop
-            lift = d.plantDropHeight * left * left
-        elseif age < d.plantDrop + d.plantSquash then
-            wide = d.plantSquashAmount * (1 - (age - d.plantDrop) / d.plantSquash)
-        end
+        local lift, wide = M.plantedPose(planted)
         local at = Isaac.WorldToScreen(planted.spot)
         if storm then
             -- the frame's bottom is under the blade: the cut rows are in the ground
             local tall = scale * (1 - wide)
             storm.Scale = Vector(scale * (1 + wide), tall)
-            storm:Render(Vector(at.X, at.Y - lift + look.sink * tall), Vector(0, 0), Vector(0, look.sink))
+            local drawn = Vector(at.X, at.Y - lift + look.sink * tall)
+            storm:Render(drawn, Vector(0, 0), Vector(0, look.sink))
+            hangStrap(drawn + Vector(look.pommel[1] * storm.Scale.X, look.pommel[2] * tall), scale, 0)
             local head = look.head
             if head then
-                Thor.crackle(who, Vector(at.X + head[1] * scale, at.Y - lift + (look.sink + head[2]) * tall),
+                Thor.crackle(who, at + M.plantedHeadOffset(who and who:ToPlayer(), planted, scale),
                     scale * (look.headSize or 1), n)
             end
             return
@@ -3035,7 +3116,7 @@ local function drawPlanted()
         local drawn = Vector(at.X, at.Y - (d.plantedLift * scale + lift))
         hammer:Render(drawn, Vector(0, 0), Vector(0, d.plantedSink))
         -- down the front of the handle (behind it the grip hid it)
-        hangStrap(drawn - Vector(0, d.ropePommel * scale * (1 - wide)), scale, 0)
+        hangStrap(pommelOf(drawn, 0, HAMMER_SHEET, hammer.Scale.X, hammer.Scale.Y), scale, 0)
     end
     for _, st in pairs(states) do
         hammer = plantedHammer(M.drawnSheet(st, false))
@@ -3121,7 +3202,8 @@ local function drawSpin(front)
         local owner = st.spinAt and st.phase == "hand" and st.owner and st.owner.Ref
         local player = owner and owner:Exists() and owner:ToPlayer()
         local base = player and spinAngle(st)
-        local hammer = player and lobHammer(M.drawnSheet(st, true))
+        local sheet = player and M.drawnSheet(st, true)
+        local hammer = sheet and lobHammer(sheet)
         for _, row in ipairs(hammer and st.spinHammers or {}) do
             local who = row.who.Ref
             local a = base + row.offset
@@ -3133,14 +3215,17 @@ local function drawSpin(front)
                 local edge = Isaac.WorldToScreen(who.Position + dir * swingReach(player, scale) * row.size)
                 local lift = Vector(0, -d.plantedLift * size)
                 local at = edge - dir * (15 * size) + lift
-                -- held by the strap: the loop pulled thin from the hands to the
-                -- pommel; behind them never shorter than its own length, in
-                -- front only as far as the hands (it would cross the face)
-                local hand = Isaac.WorldToScreen(who.Position) + Vector(0, -d.ropeHandHeight * size)
-                    + dir * (d.ropeHand * size)
-                local pommel = at - dir * (d.ropePommel * size)
-                local reach = math.max(front and 3 * size or d.ropeLoop * size, (pommel - hand):Dot(dir))
-                pullStrap(pommel - dir * reach, pommel, size)
+                -- Anchor the strap at the actual grip, towards the holder's
+                -- hand. Its hand position scales with the holder, not the hammer.
+                local pose = who.SpriteScale or Vector(1, 1)
+                local hand = Isaac.WorldToScreen(who.Position + (who.PositionOffset or Vector.Zero))
+                    + Vector(dir.X * d.ropeHand * pose.X, (dir.Y * d.ropeHand - d.ropeHandHeight) * pose.Y)
+                local pommel = pommelOf(at, a - 90, sheet, size)
+                local span = hand - pommel
+                if not front and span:Length() < d.ropeLoop * size then
+                    hand = pommel + (span:Length() > 0.01 and span:Resized(d.ropeLoop * size) or dir * (-d.ropeLoop * size))
+                end
+                pullStrap(pommel, hand, size)
                 hammer.Scale = Vector(size, size)
                 hammer.Rotation = a - 90
                 hammer:Render(at, Vector(0, 0), Vector(0, 0))
@@ -3155,22 +3240,23 @@ local function drawLob()
     local d = M.data
     for _, st in pairs(states) do
         local scale = st.scale or 1
+        local sheet = M.drawnSheet(st, true)
         for _, lob in ipairs(st.phase == "lob" and lobsOf(st) or {}) do
             local lead = lob.lead or lob -- Monstro's Lung's others fly beside their lead
             local rocket = lob.flew and lead.rocket and lead.rocket.Ref
-            local hammer = rocket and rocket:Exists() and lobHammer(M.drawnSheet(st, true))
+            local hammer = rocket and rocket:Exists() and lobHammer(sheet)
             if hammer then
                 hammer.Scale = Vector(scale, scale)
                 hammer.Rotation = lob.age * d.lobSpin + (lob.spin or 0)
                 local at = Isaac.WorldToScreen(rocket.Position + (lob.offset or Vector.Zero) + (rocket.PositionOffset or Vector.Zero))
-                trailRope(pommelOf(at, hammer.Rotation, scale), (rocket.Velocity or Vector(0, -1)) * -1, scale, lob.age)
+                trailRope(pommelOf(at, hammer.Rotation, sheet, scale), (rocket.Velocity or Vector(0, -1)) * -1, scale, lob.age)
                 hammer:Render(at, Vector(0, 0), Vector(0, 0))
                 Thor.crackle(st.owner and st.owner.Ref, M.headAt(at, hammer.Rotation, scale), scale, lob.spin)
             end
         end
         -- Called back: each hammer spinning home at the held club's height.
         for _, h in ipairs(st.hammers or {}) do
-            local hammer = h.state == "back" and lobHammer(M.drawnSheet(st, true))
+            local hammer = h.state == "back" and lobHammer(sheet)
             if hammer then
                 local size = scale * h.size
                 hammer.Scale = Vector(size, size)
@@ -3178,12 +3264,12 @@ local function drawLob()
                 local at = Isaac.WorldToScreen(h.at)
                 at = Vector(at.X, at.Y - d.plantedLift * size)
                 local home = h.home.Ref
-                trailRope(pommelOf(at, hammer.Rotation, size), home and h.at - home.Position or Vector(0, 1), size, h.age)
+                trailRope(pommelOf(at, hammer.Rotation, sheet, size), home and h.at - home.Position or Vector(0, 1), size, h.age)
                 hammer:Render(at, Vector(0, 0), Vector(0, 0))
                 Thor.crackle(st.owner and st.owner.Ref, M.headAt(at, hammer.Rotation, size), size, h.size)
             end
         end
-        local spun = lobHammer(M.drawnSheet(st, true))
+        local spun = lobHammer(sheet)
         if spun then spun.Rotation = 0 end
     end
 end
@@ -3313,7 +3399,10 @@ end
 -- Take every hammer away and restore every club this module dressed.
 function M.onModUnload()
     Chain.reset()
-    for _, st in pairs(states) do dropHammers(st) end
+    for _, st in pairs(states) do
+        dropHammers(st)
+        for _, link in pairs(st.spinLinks or {}) do Lasers.drop(link) end
+    end
     for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
         local knife = BONE_KNIVES[e.Variant] and e:ToKnife()
         local data = knife and knife:GetData()

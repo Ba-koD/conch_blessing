@@ -230,7 +230,7 @@ local CLOCKWISE = { Swing2 = true, SwingDown = true, Spin = true }
 -- under the blade, `sink` rows of it in the ground.
 -- `head`: its head's centre from the pivot, for the surge's crackle.
 T.planted = { anm2 = "gfx/effects/conch_mjolnir_storm_planted.anm2", animation = "Planted", sink = 3,
-    head = { -0.5, -15 }, headSize = 1.3 }
+    head = { -0.5, -15 }, headSize = 1.3, pommel = { 15.97, -22.47 } }
 
 -- The sheet `player`'s club wears in `animation` with the set, or nil.
 function T.sheetFor(player, animation)
