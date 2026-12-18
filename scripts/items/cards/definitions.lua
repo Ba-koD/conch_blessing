@@ -40,8 +40,7 @@ return {
         script = "scripts.items.cards.conch_ticket",
     },
     URUZ = {
-        -- Tyrfing's rune (user design 2026-11-09): kills in the room it is used
-        -- in give Tyrfing's +0.05 damage for good.
+        -- Tyrfing's rune: kills for 15 seconds after use give +0.05 damage for good.
         type = "rune",
         pickup = 7783,
         hud = "Uruz",

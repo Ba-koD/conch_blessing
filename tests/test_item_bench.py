@@ -586,7 +586,7 @@ class BenchTests(unittest.TestCase):
             CollectibleType, FamiliarVariant, EntityType, PickupVariant = enum(), enum(), enum(), enum()
             UseFlag={USE_NOANIM=1,USE_NOANNOUNCER=2}
             local Rune=require('scripts.dev.uruz_probe')
-            local names={'kills','stack','room_ends','hit_keeps','clear_rune','card'}
+            local names={'kills','stack','room_keeps','expires','hit_keeps','clear_rune','card'}
             assert(#Rune.commands()==#names)
             for i,name in ipairs(names) do
                 local command='cb test uruz '..name

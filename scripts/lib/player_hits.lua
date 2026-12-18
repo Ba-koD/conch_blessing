@@ -91,7 +91,13 @@ local reportedIconFailure = false
 
 local function iconPath(key)
     local item = ConchBlessing.ItemData and ConchBlessing.ItemData[key]
-    if type(item) ~= "table" or type(item.id) ~= "number" or item.id <= 0 then return nil end
+    if type(item) ~= "table" or type(item.id) ~= "number" or item.id <= 0 then
+        -- Pocket sprites have the same 32x32 body in their first cell. The
+        -- rune's own art can use the existing above-player animation too.
+        local pocket = ConchBlessing.PocketData and ConchBlessing.PocketData[key]
+        local gfx = type(pocket) == "table" and pocket.gfx
+        return type(gfx) == "string" and gfx ~= "" and "gfx/" .. gfx or nil
+    end
     local config = Isaac.GetItemConfig()
     local entry = item.type == "trinket" and config:GetTrinket(item.id) or config:GetCollectible(item.id)
     local gfx = entry and entry.GfxFileName

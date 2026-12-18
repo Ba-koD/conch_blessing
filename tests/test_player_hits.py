@@ -127,6 +127,13 @@ class PlayerHitsTests(unittest.TestCase):
             draws={}; frame=frame+5; Hits.onPlayerRender(nil,player); assert(#draws==0)
         ''')
 
+    def test_expired_rune_uses_the_same_icon_rendering_with_pocket_art(self):
+        self.lua.execute("""
+            ConchBlessing.PocketData={URUZ={id=7,gfx='items/pick ups/pickup_uruz.png'}}
+            Hits.show(player,{'URUZ','SEVEN'}); Hits.onPlayerRender(nil,player)
+            assert(#draws==2 and draws[1].path=='gfx/items/pick ups/pickup_uruz.png' and draws[2].path==art[7])
+        """)
+
     def test_missing_art_reports_once_and_draws_the_rest(self):
         self.lua.execute('''
             Hits.show(player,{'NOART','SEVEN','NOART'}); Hits.onPlayerRender(nil,player); Hits.onPlayerRender(nil,player)

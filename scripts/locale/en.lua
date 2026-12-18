@@ -1124,7 +1124,7 @@ return {
             name = "Uruz",
             description = "Strength",
             eid = {
-                "For the current room, every enemy killed permanently grants {{Damage}} +0.05 damage",
+                "For 15 seconds, every enemy killed permanently grants {{Damage}} +0.05 damage. Reusing resets the duration",
             },
         },
         GEBO = {

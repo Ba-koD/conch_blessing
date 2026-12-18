@@ -1,7 +1,7 @@
 """Uruz (Tyrfing's rune): production Lua with engine doubles.
 
-Used in a room, every monster that dies there gives the user +0.05 damage for
-good (each further use there adds the reward again); a new room ends it and
+For 15 seconds, every monster that dies gives the user +0.05 damage for
+good; reusing refreshes the timer without stacking, rooms preserve it and
 hits take nothing away. `cb test uruz` covers real kills and stats in game.
 """
 from pathlib import Path
@@ -16,7 +16,7 @@ EntityType={ENTITY_FIREPLACE=33}
 EntityFlag={FLAG_FRIENDLY=1<<29}
 CacheFlag={CACHE_DAMAGE=1}
 ModCallbacks={MC_USE_CARD=5,MC_POST_NPC_DEATH=29,MC_EVALUATE_CACHE=8,MC_POST_NEW_ROOM=19,
-    MC_POST_GAME_STARTED=15,MC_PRE_GAME_EXIT=17}
+    MC_POST_GAME_STARTED=15,MC_PRE_GAME_EXIT=17,MC_POST_UPDATE=16}
 local nextHash=0
 function GetPtrHash(e) return e.hash end
 function EntityPtr(e) return setmetatable({},{__index=function(_,k) if k=='Ref' and e.exists then return e end end}) end
@@ -40,8 +40,8 @@ function newPlayer()
     return p
 end
 function npc(t) return entity({Type=t or 10,Variant=0}) end
-players={}
-Game=function() return {GetNumPlayers=function() return #players end} end
+players={}; frame=0; shown={}
+Game=function() return {GetNumPlayers=function() return #players end,GetFrameCount=function() return frame end} end
 Isaac={GetPlayer=function(i) return players[i+1] end}
 callbacks={}; saveCallbacks={}; loaded=true
 ConchBlessing={printError=function() end,printDebug=function() end,
@@ -51,7 +51,9 @@ ConchBlessing={printError=function() end,printDebug=function() end,
 function ConchBlessing:AddCallback(id,fn,param) callbacks[id]={fn=fn,param=param} end
 ConchBlessing.SaveManager={GetRunSave=function(p) return p.save end,IsLoaded=function() return loaded end,
     SaveCallbacks={POST_DATA_LOAD='POST_LOAD'}}
-local stubs={['scripts.lib.enemy_utils']=dofile(root..'/scripts/lib/enemy_utils.lua')}
+local stubs={['scripts.lib.enemy_utils']=dofile(root..'/scripts/lib/enemy_utils.lua'),
+    ['scripts.lib.timer_clock']=dofile(root..'/scripts/lib/timer_clock.lua'),
+    ['scripts.lib.player_hits']={show=function(p,keys) shown[#shown+1]={p=p,keys=keys} end}}
 require=function(name) return assert(stubs[name],'unexpected require '..name) end
 M=dofile(root..'/scripts/items/cards/uruz.lua')
 T=M._test
@@ -75,7 +77,7 @@ class UruzTests(unittest.TestCase):
         self.run_lua(r'''
             assert(callbacks[ModCallbacks.MC_USE_CARD].param==77)
             assert(callbacks[ModCallbacks.MC_EVALUATE_CACHE].param==CacheFlag.CACHE_DAMAGE)
-            for _,id in ipairs({'MC_POST_NPC_DEATH','MC_POST_NEW_ROOM','MC_POST_GAME_STARTED','MC_PRE_GAME_EXIT'}) do
+            for _,id in ipairs({'MC_POST_NPC_DEATH','MC_POST_UPDATE','MC_POST_GAME_STARTED','MC_PRE_GAME_EXIT'}) do
                 assert(callbacks[ModCallbacks[id]], id)
             end
         ''')
@@ -91,20 +93,24 @@ class UruzTests(unittest.TestCase):
             assert(near(damage(p),0.15), 'another card is not Uruz')
         ''')
 
-    def test_a_second_use_in_the_room_doubles_the_reward(self):
+    def test_a_second_use_refreshes_the_duration_without_stacking(self):
         self.run_lua(r'''
             local p=newPlayer(); players={p}; M.onGameStarted()
-            use(p); use(p)
-            assert(M.uses(p)==2)
-            die()
-            assert(near(damage(p),0.10))
+            use(p); frame=100; use(p)
+            assert(M.uses(p)==1 and M.remainingFrames(p)==450)
+            frame=450; die()
+            assert(near(damage(p),0.05) and M.uses(p)==1)
+            frame=550; die(); M.onUpdate()
+            assert(near(damage(p),0.05) and #shown==1 and shown[1].keys[1]=="URUZ")
         ''')
 
-    def test_a_new_room_ends_it_and_keeps_what_was_earned(self):
+    def test_room_changes_keep_it_and_expiry_preserves_earned_damage(self):
         self.run_lua(r'''
             local p=newPlayer(); players={p}; M.onGameStarted()
-            use(p); die(); M.onNewRoom(); die()
-            assert(M.uses(p)==0 and near(damage(p),0.05))
+            use(p); die(); assert(not callbacks[ModCallbacks.MC_POST_NEW_ROOM])
+            frame=449; die(); M.onUpdate(); assert(M.uses(p)==1 and near(damage(p),0.10))
+            frame=450; die(); M.onUpdate(); M.onUpdate()
+            assert(M.uses(p)==0 and near(damage(p),0.10) and #shown==1 and shown[1].p==p)
         ''')
 
     def test_only_monsters_count_and_only_acting_users_earn(self):

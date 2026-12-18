@@ -10,6 +10,7 @@ Binding project memory for this subject: user decisions, verbatim-copy rules, en
 - A trinket handler reads its strength from `TrinketUtils.getMultiplier(player, id)` (held, smelted, golden, Mom's Box) instead of `HasTrinket`.
 - It returns `true` when it counted the hit (its own icon shows above the head), a list of ItemData keys to show instead, or nothing.
 - An item that only registers here calls no REPENTOGON API itself, so its EID carries no REPENTOGON phrase; the module's base-game fallback (counting before damage is final) is the accepted limit. An item that also calls a REPENTOGON-only API follows `docs/rules/text.md`.
+- `Hits.show(player, keys)` also displays the red rising icon for an expiring effect. Pocket keys resolve their own registered sprite in `PocketData` (Uruz).
 - An item whose condition lasts the floor and breaks on any hit declares `Hits.watchFloor(key)`; one whose growth pauses calls `Hits.recover(player, keys)` when it resumes (the green reverse animation).
 
 ## The hit rule

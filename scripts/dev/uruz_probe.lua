@@ -1,12 +1,13 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- cb test uruz [CASE | list | give [N] | spawn | earned]
 -- Tyrfing's rune, used for real through EntityPlayer:UseCard (and Clear Rune).
--- For the room it is used in, every monster death gives the user +0.05 damage
--- for good; hits never take it away and leaving the room ends it. Kills are
+-- For 15 seconds after use, every monster death gives +0.05 damage forever.
+-- Reusing refreshes the timer; room changes preserve it. Kills are
 -- real (H.killTarget: a lethal hit on a live attack fly, confirmed by the
 -- engine's own death events) and damage is read from the player's stats.
 local TestBench = require("scripts.dev.test_bench")
 local H = require("scripts.dev.item_test_support")
+local Hits = require("scripts.lib.player_hits")
 
 local TAG = "UruzProbe"
 local Probe = { cases = {}, order = {} }
@@ -85,7 +86,7 @@ local function case(name, title, build)
     })
 end
 
-case("kills", "each kill in the room gives +0.05 for good", function(plan)
+case("kills", "each kill during activation gives +0.05 for good", function(plan)
     kill(plan, "a kill before the rune")
     expectEarned(plan, "a kill before using it gives nothing", 0)
     useRune(plan)
@@ -95,24 +96,45 @@ case("kills", "each kill in the room gives +0.05 for good", function(plan)
     expectEarned(plan, "two kills: +0.10", 2)
 end)
 
-case("stack", "a second use in the room doubles the reward", function(plan)
+case("stack", "reusing refreshes 15 seconds without stacking", function(plan)
     useRune(plan)
+    plan.wait(30)
     useRune(plan)
-    plan.check("two uses counted for this room", function(player)
-        return U().uses(player) == 2, "uses " .. U().uses(player)
+    plan.check("one activation with refreshed timer", function(player)
+        local remaining = U().remainingFrames(player)
+        return U().uses(player) == 1 and remaining >= 440 and remaining <= 450, "remaining " .. remaining
     end)
     kill(plan)
-    expectEarned(plan, "one kill with two uses: +0.10", 2)
+    expectEarned(plan, "one kill after two uses: +0.05", 1)
 end)
 
-case("room_ends", "leaving the room ends it; what was earned stays", function(plan)
+case("room_keeps", "room changes preserve the activation and earned damage", function(plan)
     useRune(plan)
     kill(plan)
     expectEarned(plan, "one kill: +0.05", 1)
     roomEntry(plan)
-    plan.check("the new room has no Uruz", function(player) return U().uses(player) == 0, "uses " .. U().uses(player) end)
-    kill(plan, "a kill after the room changed")
-    expectEarned(plan, "the earned +0.05 stays and the new kill adds nothing", 1)
+    plan.check("Uruz remains active in the new room", function(player) return U().uses(player) == 1, "uses " .. U().uses(player) end)
+    kill(plan)
+    expectEarned(plan, "a kill after the room changed adds +0.05", 2)
+end)
+
+case("expires", "15 real seconds end the activation and show the rune icon", function(plan)
+    plan.act(function(player, ctx)
+        ctx.start = Game():GetFrameCount()
+        player:UseCard(cardId(), UseFlag.USE_NOANIM | UseFlag.USE_NOANNOUNCER)
+    end)
+    kill(plan)
+    expectEarned(plan, "a kill while active earns +0.05", 1)
+    plan.waitUntil(function(player, ctx)
+        if U().uses(player) == 0 and Hits.iconsShowing(player) then ctx.ended = Game():GetFrameCount(); return true end
+    end, 480, "waiting for the real 15-second expiry icon")
+    plan.check("expiry at 450 updates and the Uruz icon shows", function(player, ctx)
+        local keys = Hits._test.shown(player) or {}
+        return ctx.ended and math.abs(ctx.ended - ctx.start - 450) <= 1 and keys[1] == "URUZ",
+            "elapsed " .. tostring(ctx.ended and ctx.ended - ctx.start) .. ", icon " .. tostring(keys[1])
+    end)
+    kill(plan)
+    expectEarned(plan, "a kill after expiry earns nothing", 1)
 end)
 
 case("hit_keeps", "a hit takes nothing away", function(plan)
