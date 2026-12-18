@@ -22,6 +22,9 @@ class NeglectVisualTests(unittest.TestCase):
             KColor=setmetatable({}, {__call=function(_,r,g,b,a) return {R=r,G=g,B=b,A=a} end})
             Isaac={GetItemIdByName=function() return 902 end,
                 GetScreenWidth=function() return width end,GetScreenHeight=function() return height end,
+                -- A scrolled room: the render callback's offset (6,4) is the scroll,
+                -- which WorldToScreen holds and WorldToRenderPosition does not.
+                WorldToRenderPosition=function(p) return Vector(p.X+14,p.Y+6) end,
                 WorldToScreen=function(p) return Vector(p.X+20,p.Y+10) end}
             itemConfig={ID=902,Type=1,Costume={ID=902}}
             Isaac.GetItemConfig=function() return {GetCollectible=function() return itemConfig end} end
@@ -113,7 +116,8 @@ class NeglectVisualTests(unittest.TestCase):
             assert(M.onPrePlayerRender(nil,p,offset)==false)
             assert(#native==1 and #captures==1 and #draws==1 and #images==1)
             local d=draws[1]
-            assert(d.source.a.X==329 and d.source.b.X==640,'front: keep screen-right half')
+            -- the cut at the player on screen, 300 + 14 + 6 + 3: the scroll once (329 had it twice)
+            assert(d.source.a.X==323 and d.source.b.X==640,'front: keep screen-right half')
             assert(d.source.a.Y==0 and d.source.b.Y==360)
             assert(d.destination.a.X==d.source.a.X and d.destination.b.X==d.source.b.X)
             assert(d.colour.R==1 and d.colour.G==1 and d.colour.B==1 and d.colour.A==1)
@@ -124,7 +128,7 @@ class NeglectVisualTests(unittest.TestCase):
     def test_all_four_directions_use_the_requested_side(self):
         self.lua.execute('''
             p.direction=Direction.UP; M.onPrePlayerRender(nil,p,offset)
-            assert(draws[1].source.a.X==0 and draws[1].source.b.X==329)
+            assert(draws[1].source.a.X==0 and draws[1].source.b.X==323)
             p.direction=Direction.LEFT
             assert(M.onPrePlayerRender(nil,p,offset)==nil and #draws==1 and #captures==1,
                 'left-facing native appearance must not be clipped or tinted')
@@ -133,7 +137,7 @@ class NeglectVisualTests(unittest.TestCase):
             assert(right.source.a.X==0 and right.source.b.X==640 and right.shader)
             assert(right.attributes.TexelStep[1]==1/1024 and right.attributes.TexelStep[2]==1/512)
             p.direction=Direction.DOWN; M.onPrePlayerRender(nil,p,offset)
-            assert(draws[#draws].source.a.X==329 and draws[#draws].source.b.X==640)
+            assert(draws[#draws].source.a.X==323 and draws[#draws].source.b.X==640)
             assert(not draws[#draws].shader and #images==1 and #shaderLoads==1)
         ''')
 
@@ -174,7 +178,7 @@ class NeglectVisualTests(unittest.TestCase):
             p.copies=0; M.onPlayerUpdate(nil,p)
             assert(M.onPrePlayerRender(nil,p,offset)==nil and #draws==4)
             p.copies=1; M.onPrePlayerRender(nil,p,offset)
-            assert(#images==3 and draws[5].source.a.X==329)
+            assert(#images==3 and draws[5].source.a.X==323)
             M.onPrePlayerRender(nil,q,offset); assert(#images==3)
         ''')
 

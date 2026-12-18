@@ -429,8 +429,8 @@ conditionsCase("luck", function(plan, id)
 end)
 
 -- Shooting into the right wall from close by: the tear stops at the wall and
--- spills everything it still carries there. The player stands 80 away, out of
--- reach of the spill (40 around the stop), so nobody steps on it.
+-- spills everything it still carries there. Move the shooter away before the
+-- mines arm, since a spill can land within stepping range of the firing spot.
 conditionsCase("wall_spill", function(plan, id)
     setup(plan, id)
     withEnemy(plan)
@@ -440,7 +440,14 @@ conditionsCase("wall_spill", function(plan, id)
         -- the wall still holding one
         return Vector(ctx.wall - 45, room:GetCenterPos().Y)
     end, 15, true)
+    plan.act(function(player, ctx)
+        ctx.spot = leftSide(Game():GetRoom())
+        player.Position, player.Velocity = ctx.spot, Vector.Zero
+    end)
     settle(plan)
+    plan.require("no player or enemy triggered the wall spill", function()
+        return evidence().exploded == 0, describeMines()
+    end)
     everyTearCarried(plan, "every mine of every tear was laid", 2)
     plan.check("what the tears still carried spilled by the wall", function(_, ctx)
         local far = 0

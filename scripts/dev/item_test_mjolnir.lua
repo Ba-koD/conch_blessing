@@ -159,6 +159,24 @@ end
 
 -- A bolt's damage: the holder's x `boltDamage` (3, user: "번개 데미지는 일괄적으로 3배로 올려").
 local function bolt(player) return ConchBlessing.mjolnir.data.boltDamage * player.Damage end
+-- A weak hit's (the field's and the chain's current): the holder's x `weakShare` (0.5,
+-- user: "내 데미지의 50%로 1초마다 적을 0.8초 마비시켜").
+local function weak(player) return ConchBlessing.mjolnir.data.weakShare * player.Damage end
+-- Called every update: how far the enemy `name` moved while a weak hit had it
+-- paralysed (0.8 s of each second; it may step in the rest), into
+-- ctx.heldMoved, and how many updates it was paralysed, ctx.heldFor.
+local function watchHeld(player, ctx, name)
+    local npc = ctx.enemies and ctx.enemies[name] and ctx.enemies[name].ptr.Ref
+    local st = ConchBlessing.mjolnir._test.state(player)
+    local row = npc and st and st.paralysed and st.paralysed[GetPtrHash(npc)]
+    if row and row.till > Game():GetFrameCount() then
+        ctx.heldAt = ctx.heldAt or Vector(npc.Position.X, npc.Position.Y)
+        ctx.heldMoved = math.max(ctx.heldMoved or 0, npc.Position:Distance(ctx.heldAt))
+        ctx.heldFor = (ctx.heldFor or 0) + 1
+    else
+        ctx.heldAt = nil
+    end
+end
 
 local function hitsOn(name, from)
     local list = {}
@@ -347,6 +365,242 @@ S.add("MJOLNIR", "lightning", { core = true }, function(plan, id)
     end)
 end)
 
+-- The lightning rolls (`rollLightning`) all answer `answer` from here on, and
+-- every weak hit is noted: who took it and how long it paralysed them.
+local function rollsAnswer(plan, answer)
+    plan.act(function(_, ctx)
+        local mj = ConchBlessing.mjolnir
+        if not ctx.realRoll then
+            ctx.realRoll, ctx.realWeak = mj.rollLightning, mj.weakHit
+            ctx.cleanupFns = ctx.cleanupFns or {}
+            table.insert(ctx.cleanupFns, function() mj.rollLightning, mj.weakHit = ctx.realRoll, ctx.realWeak end)
+            mj.weakHit = function(player, npc, scale)
+                ctx.realWeak(player, npc, scale)
+                local st = state(player)
+                local row = npc and st and st.paralysed and st.paralysed[GetPtrHash(npc)]
+                local name = npc and rig.tracked[GetPtrHash(npc)]
+                if name then
+                    ctx.frozen[name] = row and row.till - Game():GetFrameCount() or -1
+                    ctx.at[#ctx.at + 1] = string.format("%s@%.0f,%.0f", name, npc.Position.X - player.Position.X,
+                        npc.Position.Y - player.Position.Y)
+                end
+            end
+        end
+        ctx.rolled, ctx.frozen, ctx.at = 0, {}, {}
+        mj.rollLightning = function() ctx.rolled = ctx.rolled + 1; return answer end
+    end)
+end
+
+-- The holder's own hits on `list` for `amount` (not the engine's: Jacob's
+-- Ladder's arcs come from a laser).
+local function ownHits(list, amount)
+    local n = 0
+    for _, hit in ipairs(list) do
+        if hit.source:sub(1, 2) == "1." and hit.extra == "none"
+            and math.abs(hit.amount - amount) <= 0.01 * amount + 0.001 then n = n + 1 end
+    end
+    return n
+end
+
+local CHAIN = { "a", "b", "c", "far" }
+-- a in the swing's way, b and c each 0.6 of the chain's reach on, `far` 1.3
+-- of it past c, all in a row. The 1x1 room is too short for the full reach
+-- (the wall pushed a `far` below c back into reach), so the bench shrinks the
+-- reach to 100 units at the base range; it still grows with range.
+local function chainEnemies(plan)
+    plan.act(function(player, ctx)
+        local chain = ConchBlessing.mjolnir.chain
+        local real = chain.data.reach
+        chain.data.reach = 100
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        table.insert(ctx.cleanupFns, function() chain.data.reach = real end)
+        local reach = chain.reach(player)
+        ctx.reach = reach
+        enemy(player, ctx, "a", Vector(36, 0))
+        enemy(player, ctx, "b", Vector(36 + reach * 0.6, 0))
+        enemy(player, ctx, "c", Vector(36 + reach * 1.2, 0))
+        enemy(player, ctx, "far", Vector(36 + reach * 2.5, 0))
+    end)
+    ready(plan, CHAIN)
+end
+-- Each chain enemy's weak hits and bolts of `boltAmount` since the swing.
+local function chainTally(player, ctx, boltAmount)
+    local w, b = {}, {}
+    for _, name in ipairs(CHAIN) do
+        local list = hitsOn(name, ctx.from)
+        w[name], b[name] = ownHits(list, weak(player)), ownHits(list, boltAmount)
+    end
+    return w, b, string.format("reach %.0f rolls %d weak a%d b%d c%d far%d, bolts a%d b%d c%d far%d, paralysed b%s c%s, hops %s",
+        ctx.reach, ctx.rolled, w.a, w.b, w.c, w.far, b.a, b.b, b.c, b.far, tostring(ctx.frozen.b), tostring(ctx.frozen.c),
+        table.concat(ctx.at, " "))
+end
+
+-- With Jacob's Ladder a swing's hit passes the weak lightning on to the
+-- nearest enemy in reach, and that one on, each enemy once; every hop is a
+-- weak hit (half the damage, 0.8 s paralysis) that rolls the strong bolt
+-- (user: "야곱의 사다리 + 묠니르는 연쇄번개 가능한거고", "약한 항상 + 강한 확률").
+-- Without it a swing chains nowhere.
+S.add("MJOLNIR", "ladder", { core = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(player) player:AddCollectible(CollectibleType.COLLECTIBLE_JACOBS_LADDER, 0, false) end)
+    plan.wait(10)
+    chainEnemies(plan)
+    rollsAnswer(plan, false)
+    swing(plan, "a swing at a, b and c beyond it, every roll failing", CHAIN, 2, 30)
+    plan.check("rolls failing: b and c each take one weak hit, paralysed 0.8 s; no bolt anywhere; far nothing", function(player, ctx)
+        local w, b, text = chainTally(player, ctx, bolt(player))
+        local freeze = ConchBlessing.mjolnir.data.weakFreeze
+        return w.a == 0 and w.b == 1 and w.c == 1 and w.far == 0 and b.a + b.b + b.c + b.far == 0
+            and ctx.frozen.b == freeze and ctx.frozen.c == freeze and ctx.rolled == 3, text
+    end)
+    rollsAnswer(plan, true)
+    swing(plan, "a swing with every roll coming up", CHAIN, 2, 30)
+    plan.check("rolls coming up: a struck by the swing's bolt, b and c each a weak hit and a bolt; far nothing", function(player, ctx)
+        local w, b, text = chainTally(player, ctx, bolt(player))
+        return w.a == 0 and w.b == 1 and w.c == 1 and w.far == 0 and b.a == 1 and b.b == 1 and b.c == 1 and b.far == 0, text
+    end)
+    plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_JACOBS_LADDER) end)
+    plan.wait(10)
+    rollsAnswer(plan, true)
+    swing(plan, "a swing without Jacob's Ladder", CHAIN, 2, 30)
+    plan.check("without Jacob's Ladder the swing's bolt goes on nowhere", function(player, ctx)
+        local w, b, text = chainTally(player, ctx, bolt(player))
+        return b.a == 1 and w.b + w.c + w.far + b.b + b.c + b.far == 0, text
+    end)
+end)
+
+-- In a large room the camera scrolls; the strap is drawn at the held club's
+-- ring all the same (user: "큰방에서 좀 깨지는경우가 많음"). Each draw of the
+-- club is checked right after Mjolnir's: where it put the ring (its scroll-free
+-- `cbStrapAt` plus the callback's offset) against the ring found from
+-- WorldToScreen, which holds the scroll by itself.
+local strapSeen
+if ModCallbacks.MC_POST_KNIFE_RENDER then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_RENDER, function(_, knife, offset)
+        if not strapSeen or not offset or knife.SubType == 4 then return end
+        local data = knife:GetData()
+        if not data.cbStrapAt then return end
+        local ring = ConchBlessing.mjolnir._test.clubRing(knife, Isaac.WorldToScreen(knife.Position + knife.PositionOffset))
+        if not ring then return end
+        strapSeen.n = strapSeen.n + 1
+        strapSeen.worst = math.max(strapSeen.worst, (data.cbStrapAt + offset):Distance(ring))
+        strapSeen.scroll = math.max(strapSeen.scroll, offset:Length())
+    end)
+end
+S.add("MJOLNIR", "bigroom", { core = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(_, ctx)
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        table.insert(ctx.cleanupFns, function() strapSeen = nil end)
+        Isaac.ExecuteCommand("goto s.bossrush")
+    end)
+    plan.wait(30)
+    plan.act(function(player)
+        local br = Game():GetRoom():GetBottomRightPos()
+        player.Position, player.Velocity = Vector(br.X - 120, br.Y - 100), Vector.Zero
+    end)
+    plan.wait(40)
+    plan.act(function() strapSeen = { n = 0, worst = 0, scroll = 0 } end)
+    plan.waitUntil(function(player)
+        player.Velocity = Vector.Zero
+        return strapSeen.n >= 20
+    end, 90, "the held hammer drawn 20 times")
+    plan.check("in the scrolled 2x2 room the strap is drawn at the club's ring, the scroll counted once", function()
+        local s = strapSeen
+        return s.scroll > 50 and s.worst <= 1, string.format("%d draws, scroll %.0f px, worst %.2f px off", s.n, s.scroll, s.worst)
+    end)
+end)
+
+-- The recall brings the loose pickups it passes home (user: "꽂힌거 다시 돌아오게
+-- 시킬 때, 아이템을 가져오게 가능한가?", "픽업만 다 끌고오게"): a penny beside the
+-- planted hammer and a key on its way ride on it and are the holder's by touch;
+-- an item on its pedestal beside it, a priced coin on the way and a bomb out of
+-- its reach stay where they were.
+S.add("MJOLNIR", "fetch", { core = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(_, ctx)
+        ctx.t = 0
+        rig.hold = RIGHT
+    end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        player.Velocity = Vector.Zero
+        if ctx.t == 90 then rig.hold = nil end
+        local st = state(player)
+        return ctx.t > 90 and st ~= nil and st.phase == "planted"
+    end, 170, "charged, thrown and planted")
+    plan.act(function(player, ctx)
+        local spot = plantedSpot(state(player))
+        local mid = (player.Position + spot) * 0.5
+        local function drop(name, variant, sub, at)
+            local e = Isaac.Spawn(EntityType.ENTITY_PICKUP, variant, sub, at, Vector.Zero, nil):ToPickup()
+            ctx.pickups = ctx.pickups or {}
+            ctx.pickups[name] = { ptr = EntityPtr(e) }
+            return e
+        end
+        drop("penny", PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, spot + Vector(0, 14))
+        drop("key", PickupVariant.PICKUP_KEY, KeySubType.KEY_NORMAL, mid + Vector(0, 10))
+        drop("item", PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, spot + Vector(0, -20))
+        local priced = drop("priced", PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, mid + Vector(0, -10))
+        priced.AutoUpdatePrice = false
+        priced.Price = 15
+        drop("far", PickupVariant.PICKUP_BOMB, BombSubType.BOMB_NORMAL, spot + Vector(0, 80))
+    end)
+    plan.wait(25) -- the pickups land and settle
+    plan.act(function(player, ctx)
+        for _, row in pairs(ctx.pickups) do
+            local e = row.ptr.Ref
+            row.start = e and Vector(e.Position.X, e.Position.Y)
+        end
+        ctx.coins, ctx.keys, ctx.bombs = player:GetNumCoins(), player:GetNumKeys(), player:GetNumBombs()
+        ctx.t, ctx.rode = 0, 0
+        rig.hold = RIGHT
+    end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        if ctx.t > 2 then rig.hold = nil end
+        player.Velocity = Vector.Zero
+        local st = state(player)
+        local h = st and hammersOf(st, "back")[1]
+        local penny = ctx.pickups.penny.ptr.Ref
+        if h and penny and penny:Exists() and penny.Position:Distance(h.at) < 1 then ctx.rode = ctx.rode + 1 end
+        return ctx.t > 2 and st ~= nil and st.phase == "hand"
+    end, 60, "called back and caught")
+    plan.wait(8)
+    plan.check("the penny beside the hammer and the key on its way ride home on it and are taken by touch", function(player, ctx)
+        local coins, keys = player:GetNumCoins() - ctx.coins, player:GetNumKeys() - ctx.keys
+        -- taken: gone, or dead playing its "Collect" animation before it goes
+        local function gone(name) local e = ctx.pickups[name].ptr.Ref; return not (e and e:Exists()) or e:IsDead() end
+        local function seen(name)
+            local e = ctx.pickups[name].ptr.Ref
+            e = e and e:ToPickup()
+            if not e then return "none" end
+            return string.format("exists=%s touched=%s dead=%s anim=%s at %.0f,%.0f", tostring(e:Exists()), tostring(e.Touched),
+                tostring(e:IsDead()), e:GetSprite():GetAnimation(), e.Position.X, e.Position.Y)
+        end
+        return ctx.rode >= 3 and coins == 1 and keys == 1 and gone("penny") and gone("key"),
+            string.format("penny on the hammer %d updates, coins +%d, keys +%d, penny %s, key %s", ctx.rode, coins, keys,
+                seen("penny"), seen("key"))
+    end)
+    plan.check("the item on its pedestal, the priced coin and the bomb out of reach stay where they were", function(player, ctx)
+        local parts, ok = {}, true
+        for _, name in ipairs({ "item", "priced", "far" }) do
+            local row = ctx.pickups[name]
+            local e = row.ptr.Ref
+            local moved = e and e:Exists() and row.start and e.Position:Distance(row.start) or -1
+            ok = ok and moved >= 0 and moved < 2
+            parts[#parts + 1] = string.format("%s moved %.1f", name, moved)
+        end
+        ok = ok and player:GetNumBombs() == ctx.bombs
+        return ok, table.concat(parts, ", ") .. string.format(", bombs +%d", player:GetNumBombs() - ctx.bombs)
+    end)
+    plan.check("nothing is left marked as carried", function()
+        local n = 0
+        for _ in pairs(ConchBlessing.mjolnir._test.carriedBy()) do n = n + 1 end
+        return n == 0, n .. " marked"
+    end)
+end)
+
 S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
     setup(plan, id)
     plan.act(function(player, ctx)
@@ -386,11 +640,12 @@ S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
         hold(player, ctx, { "path", "side" })
         return H.targetReady(npcOf(ctx, "field"))
     end, 30, "the field enemy is ready")
-    plan.act(function(_, ctx) ctx.t, ctx.fieldFrom = 0, Game():GetFrameCount() end)
+    plan.act(function(_, ctx) ctx.t, ctx.fieldFrom, ctx.heldMoved, ctx.heldFor = 0, Game():GetFrameCount(), 0, 0 end)
     plan.waitUntil(function(player, ctx)
         ctx.t = ctx.t + 1
         player.Velocity = Vector.Zero
         hold(player, ctx, { "path", "side" })
+        watchHeld(player, ctx, "field")
         return ctx.t >= 30
     end, 31, "a second planted")
     plan.check("the hammer stays planted on its spot, no club of the engine's left out", function(player, ctx)
@@ -403,14 +658,36 @@ S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
         return st and st.phase == "planted" and h ~= nil and h.knife == nil and h.spot:Distance(ctx.spot) < 0.01 and out == 0,
             string.format("phase=%s, clubs of ours out %d", tostring(st and st.phase), out)
     end)
-    plan.check("the field holds the enemy beside it and strikes it by lightning once a second (3x)", function(player, ctx)
+    plan.check("the field's weak lightning hits the enemy beside it once a second for half, held still while paralysed, no bolt at luck -10", function(player, ctx)
         local npc = npcOf(ctx, "field")
         if not npc then return false, "enemy gone" end
         local list = hitsOn("field", ctx.fieldFrom)
-        return npc.Position:Distance(ctx.fieldStart) <= 2 and #list == 1 and count(list, bolt(player)) == 1,
-            string.format("moved %.1f, %d hits in 30 updates (bolt %.2f) %s", npc.Position:Distance(ctx.fieldStart), #list,
-                bolt(player), describe(list))
+        return ctx.heldMoved <= 2 and ctx.heldFor >= 20 and #list == 1 and count(list, weak(player)) == 1,
+            string.format("moved %.1f in %d paralysed updates, %d hits in 30 updates (weak %.2f) %s", ctx.heldMoved,
+                ctx.heldFor, #list, weak(player), describe(list))
     end)
+    plan.check("the weak hit paralysed the field enemy for 0.8 s", function(player, ctx)
+        local npc = npcOf(ctx, "field")
+        local row = npc and state(player).paralysed and state(player).paralysed[GetPtrHash(npc)]
+        local left = row and row.till - Game():GetFrameCount() or -1
+        return row ~= nil and left > 0 and left <= ConchBlessing.mjolnir.data.weakFreeze,
+            string.format("paralysed for %d more updates (weakFreeze %d)", left, ConchBlessing.mjolnir.data.weakFreeze)
+    end)
+    -- Every weak hit rolls the strong bolt (user: "영역에서 약한 번개는 항상 때리고
+    -- 때릴때마다 확률"): at luck 50 (220%) each brings one.
+    plan.act(function(player, ctx) player.Luck = 50; ctx.t, ctx.fieldFrom = 0, Game():GetFrameCount() end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        player.Velocity = Vector.Zero
+        hold(player, ctx, { "path", "side" })
+        return ctx.t >= 30
+    end, 31, "a second planted at luck 50")
+    plan.check("luck 50: the field's weak hit brings a 3x bolt with it", function(player, ctx)
+        local list = hitsOn("field", ctx.fieldFrom)
+        return #list == 2 and count(list, weak(player)) == 1 and count(list, bolt(player)) == 1,
+            string.format("%d hits in 30 updates (weak %.2f bolt %.2f) %s", #list, weak(player), bolt(player), describe(list))
+    end)
+    plan.act(function(player) player.Luck = -10 end)
     plan.act(function(_, ctx)
         ctx.t, ctx.recallFrom = 0, Game():GetFrameCount()
         rig.hold = RIGHT
@@ -880,19 +1157,20 @@ S.add("MJOLNIR", "epic", { core = true }, function(plan, id)
         return true
     end, 2, "settle")
     plan.waitUntil(function(player, ctx) return H.targetReady(npcOf(ctx, "landed")) end, 30, "the enemy by the hammer is ready")
-    plan.act(function(_, ctx) ctx.t, ctx.from = 0, Game():GetFrameCount() end)
+    plan.act(function(_, ctx) ctx.t, ctx.from, ctx.heldMoved, ctx.heldFor = 0, Game():GetFrameCount(), 0, 0 end)
     plan.waitUntil(function(player, ctx)
         ctx.t = ctx.t + 1
         player.Velocity = Vector.Zero
+        watchHeld(player, ctx, "landed")
         return ctx.t >= 30
     end, 31, "a second planted")
-    plan.check("the landed hammer's field holds its enemy and strikes it once a second", function(player, ctx)
+    plan.check("the landed hammer's field holds its enemy and its weak lightning hits it once a second", function(player, ctx)
         local npc = npcOf(ctx, "landed")
         if not npc then return false, "enemy gone" end
         local list = hitsOn("landed", ctx.from)
-        return npc.Position:Distance(ctx.landedStart) <= 2 and #list == 1 and count(list, bolt(player)) == 1,
-            string.format("moved %.1f, %d hits in 30 updates (bolt %.2f) %s", npc.Position:Distance(ctx.landedStart), #list,
-                bolt(player), describe(list))
+        return ctx.heldMoved <= 2 and ctx.heldFor >= 20 and #list == 1 and count(list, weak(player)) == 1,
+            string.format("moved %.1f in %d paralysed updates, %d hits in 30 updates (weak %.2f) %s", ctx.heldMoved,
+                ctx.heldFor, #list, weak(player), describe(list))
     end)
     plan.act(function(_, ctx) ctx.t = 0; rig.hold = RIGHT end)
     plan.waitUntil(function(player, ctx)
@@ -993,15 +1271,16 @@ S.add("MJOLNIR", "multishot", { core = true }, function(plan, id)
         player.Velocity = Vector.Zero
         return H.targetReady(npcOf(ctx, "extra"))
     end, 30, "the enemy by an extra hammer is ready")
-    plan.act(function(_, ctx) ctx.t, ctx.from = 0, Game():GetFrameCount() end)
+    plan.act(function(_, ctx) ctx.t, ctx.from, ctx.heldMoved, ctx.heldFor = 0, Game():GetFrameCount(), 0, 0 end)
     plan.waitUntil(function(player, ctx)
         ctx.t = ctx.t + 1
         player.Velocity = Vector.Zero
+        watchHeld(player, ctx, "extra")
         return ctx.t >= 30
     end, 31, "a second planted")
     -- Each field strikes on its own, so an enemy inside two (the fields reach
     -- as far as the ring is drawn, wider than the spread) is struck by both.
-    plan.check("an extra hammer's field holds its enemy and strikes it once a second, once per field it is in", function(player, ctx)
+    plan.check("an extra hammer's field holds its enemy and its weak lightning hits it once a second, once per field it is in", function(player, ctx)
         local npc = npcOf(ctx, "extra")
         if not npc then return false, "enemy gone" end
         local st = state(player)
@@ -1010,10 +1289,10 @@ S.add("MJOLNIR", "multishot", { core = true }, function(plan, id)
             if npc.Position:Distance(planted.spot) <= fieldOf(player) + npc.Size then fields = fields + 1 end
         end
         local list = hitsOn("extra", ctx.from)
-        return npc.Position:Distance(ctx.extraStart) <= 2 and fields >= 1 and #list == fields
-            and count(list, bolt(player)) == fields,
-            string.format("moved %.1f, in %d fields, %d hits in 30 updates (bolt %.2f) %s", npc.Position:Distance(ctx.extraStart),
-                fields, #list, bolt(player), describe(list))
+        return ctx.heldMoved <= 2 and ctx.heldFor >= 20 and fields >= 1 and #list == fields
+            and count(list, weak(player)) == fields,
+            string.format("moved %.1f in %d paralysed updates, in %d fields, %d hits in 30 updates (weak %.2f) %s", ctx.heldMoved,
+                ctx.heldFor, fields, #list, weak(player), describe(list))
     end)
     plan.act(function(_, ctx) ctx.t = 0; rig.hold = RIGHT end)
     plan.waitUntil(function(player, ctx)
@@ -2445,9 +2724,10 @@ local function matrixPlan(plan, id, combos)
 end
 -- The synergy lines for the items whose charged attack becomes the throw and
 -- for what rides on the swing and throw: each is a row here.
-S.add("MJOLNIR", "matrix", {}, function(plan, id) matrixPlan(plan, id, MATRIX) end, { "brimstone", "cursed_eye",
-    "chocolate_milk", "technology", "tech_x", "technology_2", "ipecac", "jacobs_ladder",
-    "haemolacria", "moms_knife" })
+-- Brimstone, Cursed Eye and Chocolate Milk are EID overrides (their charged
+-- attack gone, the charge the throw): their rows here show it.
+S.add("MJOLNIR", "matrix", {}, function(plan, id) matrixPlan(plan, id, MATRIX) end, { "technology", "tech_x",
+    "technology_2", "ipecac", "jacobs_ladder", "haemolacria", "moms_knife" })
 -- Switching the charge to another direction (user: "차징중에 다른키로
 -- 차징(왼쪽누르고있다가 왼쪽 누른상태로 오른쪽키 누르고 왼쪽키 때기)이 전환이
 -- 안되는거같은데"): hold left 20 updates, then left and right 6, then right
@@ -5399,6 +5679,7 @@ TestBench.register({ command = FORGOTTEN, tag = "ItemTest:MJOLNIR", duration = "
 -- The Thor set's benches (item_test_thor.lua) drive the same rig and helpers.
 ConchBlessing.mjolnirBench = { rig = rig, arm = arm, place = place, give = give, enemy = enemy, npcOf = npcOf,
     hold = hold, ready = ready, swing = swing, setup = setup, requireApi = requireApi, clubs = clubs,
-    sheetOf = sheetOf, hitsOn = hitsOn, describe = describe, count = count, state = state, RIGHT = RIGHT, LEFT = LEFT }
+    sheetOf = sheetOf, hitsOn = hitsOn, describe = describe, count = count, state = state, RIGHT = RIGHT, LEFT = LEFT,
+    CHAIN = CHAIN, chainEnemies = chainEnemies, chainTally = chainTally, rollsAnswer = rollsAnswer, weak = weak }
 
 return C

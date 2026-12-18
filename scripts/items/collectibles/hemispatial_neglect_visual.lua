@@ -93,7 +93,9 @@ local function bounds(player, offset, state, direction)
     -- Front hides screen-left; rear hides screen-right. Right-facing profile
     -- is outline-only; left-facing profile uses the untouched native draw.
     local rear = direction == Direction.UP
-    local anchor = Isaac.WorldToScreen(player.Position)
+    -- The callback's offset is the camera's scroll, which WorldToScreen already
+    -- holds (ISAAC_DOCS_REFERENCE.md, Common Cautions).
+    local anchor = Isaac.WorldToRenderPosition(player.Position)
     local spriteOffset = player.SpriteOffset
     local x = anchor.X + offset.X + (spriteOffset and spriteOffset.X or 0)
     x = math.max(0, math.min(state.width, x))

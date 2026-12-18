@@ -234,16 +234,20 @@ class GiveawayTests(unittest.TestCase):
                     DrawStringScaled=function(_, s, x, y) drawn[#drawn+1]=s.."@"..x..","..y end}
             end})
             function KColor() return {} end
-            Isaac.WorldToScreen=function(v) return {X=v.X, Y=v.Y} end
             local function vec(x,y) return setmetatable({X=x,Y=y},{__add=function(a,b) return vec(a.X+b.X,a.Y+b.Y) end}) end
+            -- A large room scrolled by (30,-20): WorldToScreen holds the scroll, the
+            -- render callback's offset is that scroll, WorldToRenderPosition has none.
+            Isaac.WorldToScreen=function(v) return vec(v.X+30, v.Y-20) end
+            Isaac.WorldToRenderPosition=function(v) return vec(v.X, v.Y) end
             player(5)
             local free = pickup(15, 5); free.Position=vec(100,100); free.PositionOffset=vec(0,0)
             local paid = pickup(0, 6); paid.Position=vec(200,100); paid.PositionOffset=vec(0,0)
             update(free); update(paid)
-            M.onPickupRender(nil, free, {X=0,Y=0}); M.onPickupRender(nil, paid, {X=0,Y=0})
+            M.onPickupRender(nil, free, {X=30,Y=-20}); M.onPickupRender(nil, paid, {X=30,Y=-20})
             return table.concat(drawn, ";")''')
-        # "FREE!" is 25 wide and 8 tall here, centred on the price tag 12 below the pickup.
-        self.assertEqual(out, 'FREE!@88,108')
+        # "FREE!" is 25 wide and 8 tall here, centred on the price tag 12 below the
+        # pickup, moved by the scroll once (it was twice: drawn a scroll away).
+        self.assertEqual(out, 'FREE!@118,88')
 
 
     def test_the_label_is_the_picture_once_the_game_has_loaded_it(self):
@@ -260,14 +264,17 @@ class GiveawayTests(unittest.TestCase):
                 function s:Render(pos) rendered[#rendered+1] = self.path.."|"..self.anim.."@"..pos.X..","..pos.Y end
                 return s
             end})
-            Isaac.WorldToScreen=function(v) return {X=v.X, Y=v.Y} end
             local function vec(x,y) return setmetatable({X=x,Y=y},{__add=function(a,b) return vec(a.X+b.X,a.Y+b.Y) end}) end
+            -- A large room scrolled by (30,-20): WorldToScreen holds the scroll, the
+            -- render callback's offset is that scroll, WorldToRenderPosition has none.
+            Isaac.WorldToScreen=function(v) return vec(v.X+30, v.Y-20) end
+            Isaac.WorldToRenderPosition=function(v) return vec(v.X, v.Y) end
             player(5)
             local free = pickup(15, 5); free.Position=vec(100,100); free.PositionOffset=vec(0,0)
             update(free)
-            M.onPickupRender(nil, free, {X=0,Y=0})
+            M.onPickupRender(nil, free, {X=30,Y=-20})
             return table.concat(rendered, ";")..";"..M._test.evidence().pictures''')
-        self.assertEqual(out, 'gfx/items/shop/conch_giveaway_free.anm2|Idle@100,112;1')
+        self.assertEqual(out, 'gfx/items/shop/conch_giveaway_free.anm2|Idle@130,92;1')
 
 
     def test_a_picture_the_game_could_not_open_falls_back_to_the_font(self):
@@ -287,12 +294,15 @@ class GiveawayTests(unittest.TestCase):
                     DrawStringScaled=function(_, s) drawn[#drawn+1]=s end}
             end})
             function KColor() return {} end
-            Isaac.WorldToScreen=function(v) return {X=v.X, Y=v.Y} end
             local function vec(x,y) return setmetatable({X=x,Y=y},{__add=function(a,b) return vec(a.X+b.X,a.Y+b.Y) end}) end
+            -- A large room scrolled by (30,-20): WorldToScreen holds the scroll, the
+            -- render callback's offset is that scroll, WorldToRenderPosition has none.
+            Isaac.WorldToScreen=function(v) return vec(v.X+30, v.Y-20) end
+            Isaac.WorldToRenderPosition=function(v) return vec(v.X, v.Y) end
             player(5)
             local free = pickup(15, 5); free.Position=vec(100,100); free.PositionOffset=vec(0,0)
             update(free)
-            M.onPickupRender(nil, free, {X=0,Y=0})
+            M.onPickupRender(nil, free, {X=30,Y=-20})
             return rendered..","..table.concat(drawn, ";")..","..M._test.evidence().pictures''')
         self.assertEqual(out, '0,FREE!,0')
 

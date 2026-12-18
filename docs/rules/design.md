@@ -16,6 +16,6 @@ Part of the documentation tiers described in `AGENTS.md`; record new rules of th
 
 ## Settling a design
 
-- Ask about every choice that changes code or EID instead of guessing; `docs/workflows/new_item.md` step 0 lists the usual ones.
+- Resolve every unchosen gameplay or player-text decision that materially affects the result (`docs/workflows/new_item.md` step 0). Apply established user decisions and explicit values directly. Reversing a recorded decision follows `docs/workflows/change_item.md`.
 - Show choices the user must judge by eye or ear as a preview they can compare (art concepts, markers, sounds, motion), and implement only the one they pick.
 - Record the user's decisions in `docs/items/<key>.md` as rules, in their words where they designated wording.

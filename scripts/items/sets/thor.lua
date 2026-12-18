@@ -6,12 +6,10 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- effect is gated by `ISP:IsSetComplete`, so ISP's Codex switch, seals and
 -- global switch work on it; without ISP the set is off.
 --
--- With the set: flight and range x1.5; Mjolnir's bolts deal 5x the holder's
--- damage instead of 3x; every swing calls lightning (Mjolnir asks `always`);
--- a swing's bolt chains on, drawn as the planted hammer's current, to the
--- nearest enemy its chain has not struck, every hop (Mjolnir calls `struck`
--- after each bolt); and the
--- surge: lightning damage fills a gauge, and a full gauge
+-- With the set: flight and range x1.5; Mjolnir's strong bolts deal 5x the
+-- holder's damage instead of 3x; every lightning roll comes up (Mjolnir asks
+-- `always`: swings, spins, weak hits); Mjolnir's chain without Jacob's Ladder
+-- (`mjolnir_chain.lua` asks `active`); and the surge: lightning damage fills a gauge, and a full gauge
 -- drains in 3 s while every bolt strikes twice, lightning damage meanwhile
 -- filling it again, and lightning falls on every enemy in the room three
 -- times a second (a volley that fills no gauge). During the surge the holder
@@ -51,13 +49,6 @@ local FIELD_DEPTH = -100000 -- the footprints' field draws before every other en
 T.data = {
     boltDamage = 5,           -- of the holder's damage, instead of Mjolnir's 3 (user: "번개 5배피해")
     range = 1.5,              -- user: "1.5배"
-    -- How far a bolt reaches on to the next enemy: 120 screen px (185 world
-    -- units) at the base TearRange 260, in proportion to the holder's range
-    -- (user: "번개닿는거리는 사거리비례").
-    chainReach = 185,
-    chainBaseRange = 260,
-    chainEvery = 3,           -- updates from one hop of a chain to the next
-    currentTicks = 8,         -- updates a hop's current shows (Mjolnir's `addHop`)
     -- The gauge: this much lightning damage fills it on a floor, twice
     -- Berserk!'s charge (240 + 80 x the stage; user: "번개 게이지 좀 더 많이
     -- 채워야하게 할 수 있나?"); full, it drains in `surgeTicks`. Short of full,
@@ -118,7 +109,6 @@ T.data = {
 
 -- ------------------------------------------------------------------ state
 local states = {}     -- player hash -> { gauge, surge, doomed, doomHealth, trail, ... }
-local links = {}      -- chain hops waiting: { owner, from, target, struck, at, scale }
 local seconds = {}    -- the surge's second strikes waiting: { owner, target, at, scale }
 local flash = 0       -- render frames of white flash left
 local steps = {}      -- this room's footprints: { at, t, dx }, oldest first
@@ -223,7 +213,8 @@ function T.boltDamage(player)
     return nil
 end
 
--- Swings always call lightning with the set (user: "세트의 항상 번개는 유지하고").
+-- Every lightning roll comes up with the set: swings, spins, waves, weak hits (user:
+-- "'토르'인 경우 모든 공격이 번개 확률 100%인거고", "세트의 항상 번개는 유지하고").
 function T.always(player) return T.active(player) end
 
 -- Stormbreaker's sheets (docs/previews/thor-set/stormbreaker.py --install):
@@ -253,37 +244,11 @@ function T.plantedFor(player)
     return T.planted
 end
 
-function T.chainReach(player)
-    local d = T.data
-    return d.chainReach * math.max(0.1, (player.TearRange or d.chainBaseRange) / d.chainBaseRange)
-end
-
--- The nearest enemy to `spot` its chain (`struck`) has not struck, within reach.
-local function nextLink(player, spot, struck)
-    local reach = T.chainReach(player)
-    local best, bestDistance
-    for _, e in ipairs(Isaac.FindInRadius(spot, reach + 80, EntityPartition.ENEMY)) do
-        local npc = e:ToNPC()
-        if eligible(npc) and not struck[GetPtrHash(npc)] then
-            local distance = npc.Position:Distance(spot) - npc.Size
-            if distance <= reach and (not bestDistance or distance < bestDistance) then
-                best, bestDistance = npc, distance
-            end
-        end
-    end
-    return best
-end
-
--- After each Mjolnir bolt (and with `npc` nil, a bolt on the floor at
--- `spot`): its damage fills the gauge; in the surge a first strike is struck
--- again; and a swing's bolt or a hop of its chain (`chain`) goes on to the
--- nearest enemy not yet struck, every time: the set's lightning is sure, so is
--- its chain (user: "토르세트 연쇄번개는 100%라니깐 그냥 휘둘러 친 경우 번개가 옆
--- 적에게 연쇄됩니다"); only a swing's chains (user: "\"휘두르는거에만\" 연쇄번개
--- 가능하게해"; it once went on from every bolt). `link` is
--- the chain's struck set when the bolt was a hop of one; `second` marks the
--- surge's second strike, which goes on nowhere.
-function T.struck(player, npc, spot, damage, scale, link, second, chain)
+-- After each strong Mjolnir bolt (and with `npc` nil, a bolt on the floor at
+-- `spot`): its damage fills the gauge, and in the surge a first strike is
+-- struck again (`second` marks that one). The chain is Mjolnir's
+-- (`mjolnir_chain.lua`), which the set gives without Jacob's Ladder.
+function T.struck(player, npc, spot, damage, scale, second)
     if not T.active(player) then return end
     local d = T.data
     local st = stateOf(player)
@@ -298,36 +263,14 @@ function T.struck(player, npc, spot, damage, scale, link, second, chain)
         seconds[#seconds + 1] = { owner = EntityPtr(player), target = EntityPtr(npc), at = now + d.secondStrike,
             scale = scale }
     end
-    if not chain then return end
-    local struck = link or {}
-    if npc then struck[GetPtrHash(npc)] = true end
-    local nextOne = nextLink(player, spot, struck)
-    if nextOne then
-        struck[GetPtrHash(nextOne)] = true
-        links[#links + 1] = { owner = EntityPtr(player), from = Vector(spot.X, spot.Y), target = EntityPtr(nextOne),
-            struck = struck, at = now + d.chainEvery, scale = scale }
-    end
 end
 
 local function mjolnir() return ConchBlessing.mjolnir end
 
-local function runLinks(now)
+-- The surge's second strikes falling due.
+local function runSeconds(now)
     local mj = mjolnir()
     local keep = {}
-    for _, row in ipairs(links) do
-        if row.at > now then
-            keep[#keep + 1] = row
-        else
-            local owner = row.owner.Ref and row.owner.Ref:ToPlayer()
-            local npc = row.target.Ref and row.target.Ref:ToNPC()
-            if owner and acting(owner) and eligible(npc) and mj and mj.strike then
-                if mj.addHop then mj.addHop(row.from, npc, T.data.currentTicks) end
-                mj.strike(owner, npc, row.scale, row.struck)
-            end
-        end
-    end
-    links = keep
-    keep = {}
     for _, row in ipairs(seconds) do
         if row.at > now then
             keep[#keep + 1] = row
@@ -335,7 +278,7 @@ local function runLinks(now)
             local owner = row.owner.Ref and row.owner.Ref:ToPlayer()
             local npc = row.target.Ref and row.target.Ref:ToNPC()
             if owner and acting(owner) and eligible(npc) and mj and mj.strike then
-                mj.strike(owner, npc, row.scale, nil, true)
+                mj.strike(owner, npc, row.scale, true)
             end
         end
     end
@@ -410,7 +353,7 @@ local function volley(player)
     for _, entity in ipairs(Isaac.GetRoomEntities()) do
         local npc = entity:ToNPC()
         if eligible(npc) then
-            mj.strike(player, npc, 1, nil, nil, true)
+            mj.strike(player, npc, 1, nil, true)
             n = n + 1
         end
     end
@@ -570,7 +513,7 @@ function T.onUpdate()
             syncStats(player, false)
         end
     end
-    runLinks(now)
+    runSeconds(now)
     ageSteps(now)
 end
 
@@ -953,7 +896,7 @@ function T.onFieldRender(_, effect, offset)
     if pixel then drawSteps(pixel, offset or Vector.Zero, Game():GetFrameCount()) end
 end
 
--- The surge's flash (the chain's hops are Mjolnir's currents, `addHop`).
+-- The surge's flash.
 function T.onRoomRender()
     if flash <= 0 then return end
     local pixel = pixelSprite()
@@ -1044,17 +987,17 @@ end
 
 -- ------------------------------------------------------------------ resets
 function T.onNewRoom()
-    links, seconds, flash, steps, field = {}, {}, 0, {}, nil
+    seconds, flash, steps, field = {}, 0, {}, nil
     for _, st in pairs(states) do st.trail = {} end
 end
 
 function T.onGameStarted()
-    states, links, seconds, flash, steps, field = {}, {}, {}, 0, {}, nil
+    states, seconds, flash, steps, field = {}, {}, 0, {}, nil
     completeFrame = -1
 end
 
 function T.onGameExit()
-    states, links, seconds, flash, steps, field = {}, {}, {}, 0, {}, nil
+    states, seconds, flash, steps, field = {}, {}, 0, {}, nil
 end
 
 -- Flight and range go back as the module goes.
@@ -1068,7 +1011,7 @@ function T.onModUnload()
     end
     local effect = fieldEntity()
     if effect then effect:Remove() end
-    states, links, seconds, flash, steps, field = {}, {}, {}, 0, {}, nil
+    states, seconds, flash, steps, field = {}, {}, 0, {}, nil
 end
 
 local function add(id, fn, param)
@@ -1097,9 +1040,7 @@ end
 -- Hooks for the offline tests and the `cb test` benches.
 T._test = {
     state = function(player) return player and states[GetPtrHash(player)] end,
-    links = function() return links end,
     seconds = function() return seconds end,
-    nextLink = nextLink,
     eyesAt = eyesAt,
     steps = function() return steps end,
     field = fieldEntity,

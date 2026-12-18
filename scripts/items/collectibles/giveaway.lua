@@ -307,11 +307,13 @@ function M.onPickupRender(_, pickup, offset)
     evidence.renders = evidence.renders + 1
     evidence.price = pickup.Price
     local d = M.data
-    local at = Isaac.WorldToScreen(pickup.Position + pickup.PositionOffset)
+    -- The callback's offset is the camera's scroll, which WorldToScreen already
+    -- holds (ISAAC_DOCS_REFERENCE.md, Common Cautions): one or the other.
+    local world = pickup.Position + pickup.PositionOffset
+    local at = offset and Isaac.WorldToRenderPosition(world) + offset or Isaac.WorldToScreen(world)
     local sprite = loadLabel()
     if sprite then
-        sprite:Render(Vector(math.floor(at.X + (offset and offset.X or 0) + 0.5),
-            math.floor(at.Y + (offset and offset.Y or 0) + d.labelY + 0.5)))
+        sprite:Render(Vector(math.floor(at.X + 0.5), math.floor(at.Y + d.labelY + 0.5)))
         evidence.drawn, evidence.pictures = evidence.drawn + 1, evidence.pictures + 1
         return
     end
@@ -322,8 +324,8 @@ function M.onPickupRender(_, pickup, offset)
     end
     local width = f:GetStringWidth(d.label)
     local line = f.GetLineHeight and f:GetLineHeight() or 8
-    local x = at.X + (offset and offset.X or 0) - width / 2
-    local y = at.Y + (offset and offset.Y or 0) + d.labelY - line / 2
+    local x = at.X - width / 2
+    local y = at.Y + d.labelY - line / 2
     local c = d.labelColor
     f:DrawStringScaled(d.label, math.floor(x + 0.5), math.floor(y + 0.5), 1, 1, KColor(c[1], c[2], c[3], 1), 0, false)
     evidence.drawn = evidence.drawn + 1

@@ -1015,6 +1015,9 @@ ConchBlessing.ItemData = {
         -- Ludovico and C Section shoot tears, so they keep their weapons.
         eidOverrides = { "TECHNOLOGY", "DR_FETUS", "MOMS_KNIFE", "BRIMSTONE", "EPIC_FETUS",
             "TECH_X", "SPIRIT_SWORD" },
+        -- Mjolnir's weapon wins over the mine tears (it overrides Landmine), so
+        -- none of these lines hold while it is held; Mjolnir's own say what goes.
+        eidOverridesUnless = { "own:MJOLNIR" },
         pool = {
             RoomType.ROOM_TREASURE
         },
@@ -1351,6 +1354,10 @@ ConchBlessing.ItemData = {
         -- Technology, Tech X, Monstro's Lung and Ludovico shape the wave instead
         -- (user decision 2026-12-13), so they are not listed.
         eidOverrides = { "DR_FETUS", "MOMS_KNIFE", "EPIC_FETUS", "SPIRIT_SWORD", "C_SECTION" },
+        -- With Mjolnir the hammer is the weapon and the wave rides on it (Mjolnir
+        -- sets its weapon after the wave's), so Epic Fetus and Mom's Knife work
+        -- again; Mjolnir's own lines say what goes.
+        eidOverridesUnless = { "own:MJOLNIR" },
         pool = { RoomType.ROOM_TREASURE }, -- Larynx's pool
         quality = 3,
         hidden = false,
@@ -1412,7 +1419,12 @@ ConchBlessing.ItemData = {
         -- "Dr. Fetus는 일단 무효화해줄수있나?"), and C Section, whose fetuses the
         -- throw replaces with nothing of its own left (user: "C section도
         -- 무효화일텐데"; `cb test mjolnir matrix`: no fetus with a tap or a charge).
-        eidOverrides = { "SPIRIT_SWORD", "own:LANDMINE", "DR_FETUS", "C_SECTION" },
+        -- Brimstone, Cursed Eye and Chocolate Milk: their charged attack goes,
+        -- the charge is Mjolnir's own throw (user: "~에 의해 무효화라고 적어야할것들이
+        -- 시너지로들어가있는게"; `cb test mjolnir matrix`). With 파동 Brimstone
+        -- comes back as the waves' (the `wave` line), so that override hides then.
+        eidOverrides = { "SPIRIT_SWORD", "own:LANDMINE", "DR_FETUS", "C_SECTION",
+            { "BRIMSTONE", unless = { "own:WAVE" } }, "CURSED_EYE", "CHOCOLATE_MILK" },
         synergies = {
             [{ id = Isaac.GetItemIdByName("Wave"), type = "collectible" }] = "wave",
             [{ id = CollectibleType.COLLECTIBLE_EPIC_FETUS, type = "collectible" }] = "epic_fetus",
@@ -1425,9 +1437,6 @@ ConchBlessing.ItemData = {
             [{ id = CollectibleType.COLLECTIBLE_20_20, type = "collectible" }] = "20_20",
             [{ id = CollectibleType.COLLECTIBLE_THE_WIZ, type = "collectible" }] = "the_wiz",
             [{ id = CollectibleType.COLLECTIBLE_MONSTROS_LUNG, type = "collectible" }] = "monstros_lung",
-            [{ id = CollectibleType.COLLECTIBLE_BRIMSTONE, type = "collectible" }] = "brimstone",
-            [{ id = CollectibleType.COLLECTIBLE_CURSED_EYE, type = "collectible" }] = "cursed_eye",
-            [{ id = CollectibleType.COLLECTIBLE_CHOCOLATE_MILK, type = "collectible" }] = "chocolate_milk",
             [{ id = CollectibleType.COLLECTIBLE_TECHNOLOGY, type = "collectible" }] = "technology",
             [{ id = CollectibleType.COLLECTIBLE_TECH_X, type = "collectible" }] = "tech_x",
             [{ id = CollectibleType.COLLECTIBLE_TECHNOLOGY_2, type = "collectible" }] = "technology_2",

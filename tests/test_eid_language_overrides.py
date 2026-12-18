@@ -258,6 +258,69 @@ class EIDLanguageTests(unittest.TestCase):
             assert(#ours('5.100.900')==2)
         ''')
 
+    def test_an_override_a_third_item_undoes_hides_on_both_sides_while_it_is_held(self):
+        # User: "단순 무효화였다가 다시 살아나는 시너지는 그 조건에 따라서 표시해주고",
+        # "조건이면 무효화 숨김": an entry's `unless` and the row's
+        # `eidOverridesUnless` hide the line while anyone holds one of them.
+        self.lua.execute('''
+            CollectibleType={COLLECTIBLE_BRIMSTONE=118,COLLECTIBLE_TECHNOLOGY=68,COLLECTIBLE_TECH_X=395,
+                COLLECTIBLE_INNER_EYE=2}
+            ConchBlessing.ItemData.C.eidOverrides={'TECHNOLOGY',{'BRIMSTONE',unless={'TECH_X'}}}
+            local function copy(t) local n={};for k,v in pairs(t or {}) do n[k]=v end;return n end
+            local owned={}
+            local function provider()
+                local p=makeProvider()
+                p.DescriptionConditions={};p.collectiblesToCheck={}
+                function p:ConditionalItemCheck(id) return owned[id]==true end
+                function p:AddConditional(IDs,fn,mod,extra)
+                    if type(IDs)~='table' then IDs={IDs} end
+                    for _,id in ipairs(IDs) do
+                        local key='5.100.'..id
+                        self.DescriptionConditions[key]=self.DescriptionConditions[key] or {}
+                        local n=copy(extra);n.func=fn;n.modifierText=mod
+                        table.insert(self.DescriptionConditions[key],n)
+                    end
+                end
+                function p:AddItemConditional(IDs,ownedIDs,mod,extra)
+                    if type(ownedIDs)~='table' then ownedIDs={ownedIDs} end
+                    for _,o in ipairs(ownedIDs) do
+                        self.collectiblesToCheck[o]=true
+                        local n=copy(extra);n.variableText='{{NameOnly5.100.'..o..'}}';n.bulletpoint='Item5.100.'..o
+                        self:AddConditional(IDs,function() return self:ConditionalItemCheck(o) end,mod,n)
+                    end
+                end
+                function p:AddSynergyConditional(IDs,ownedIDs,m1,m2,e1,e2)
+                    self:AddItemConditional(IDs,ownedIDs,m1,e1);self:AddItemConditional(ownedIDs,IDs,m2 or m1,e2 or e1)
+                end
+                return p
+            end
+            local function lines(key)
+                local out={}
+                for _,c in ipairs(EID.DescriptionConditions[key] or {}) do
+                    if c.conchBlessing and c.func() then out[#out+1]=c.modifierText..' '..c.variableText end
+                end
+                return table.concat(out,'|')
+            end
+            EID=provider();tick()
+            owned={[900]=true,[118]=true,[68]=true}
+            assert(lines('5.100.118')=='Overridden {{NameOnly5.100.900}}',lines('5.100.118'))
+            assert(lines('5.100.900')=='Overrides {{NameOnly5.100.68}}|Overrides {{NameOnly5.100.118}}',lines('5.100.900'))
+            assert(EID.collectiblesToCheck[395] and EID.collectiblesToCheck[118] and EID.collectiblesToCheck[900])
+            owned[395]=true
+            assert(lines('5.100.118')=='','Tech X undoes it: '..lines('5.100.118'))
+            assert(lines('5.100.900')=='Overrides {{NameOnly5.100.68}}',lines('5.100.900'))
+            assert(lines('5.100.68')=='Overridden {{NameOnly5.100.900}}','the plain one stays')
+            local c=EID.DescriptionConditions['5.100.118'][1]
+            assert(c.layer==1100 and c.checkLayers and c.bulletpoint=='Item5.100.900' and c.conchBlessing=='C')
+            ConchBlessing.ItemData.C.eidOverridesUnless={'INNER_EYE'}
+            EID=provider();tick()
+            owned={[900]=true,[118]=true,[68]=true,[2]=true}
+            assert(lines('5.100.68')=='' and lines('5.100.118')=='' and lines('5.100.900')=='',
+                'the row-wide list undoes every line')
+            owned[2]=nil
+            assert(lines('5.100.68')~='' and lines('5.100.118')~='')
+        ''')
+
     def test_eid_overrides_name_this_mods_collectibles_by_key(self):
         # `own:KEY` resolves to the row's collectible ID; a trinket or an unknown key
         # is reported, not registered.

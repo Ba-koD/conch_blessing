@@ -16,6 +16,7 @@ Record a new rule or decision in the narrowest tier that fits: one item's decisi
 
 | Task | Read |
 | --- | --- |
+| Multi-step task, follow-up or correction, or bug investigation | `docs/workflows/work_request.md` |
 | Any change to Lua, generators or `content/` | `docs/rules/code.md` |
 | Text a player reads: locale, EID, MCM, item names | `docs/rules/text.md` |
 | Sprites, icons, animation sheets, sounds, design previews | `docs/rules/art.md` |
@@ -60,6 +61,7 @@ Each is a summary; the named doc has the detail.
 12. Sprites are authored directly on their native 32x32 grid. Never copy or trace another mod's code or art; `../../extracted_resources` and other mods are read-only references (art).
 13. Commit, push or publish only when the user asks; never change `metadata.xml`'s version unasked; commit messages follow `docs/rules/release.md` and `.githooks/commit-msg` checks them (release).
 14. Verify with evidence: `python check_all.py` offline, gameplay through queued `cb test` benches; XML, ANM2, sound and spritesheet changes need a full game restart. Report what was and was not verified (testing).
+15. Read each request against the latest agreed gameplay and the user's current priority. Change only the requested behavior, preserve the other contracts, and verify the exact user-facing outcome. When the user corrects the task, revise the plan before making more edits (`docs/workflows/work_request.md`).
 
 ## Commands
 

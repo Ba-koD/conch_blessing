@@ -117,22 +117,34 @@ end
 
 -- The player's touches of each pickup (MC_PRE_PICKUP_COLLISION), by hash.
 local touches = {}
+local chestResourcePlayer
 if ModCallbacks.MC_PRE_PICKUP_COLLISION then ConchBlessing:AddCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, function(_, pickup, collider)
     if collider and collider.Type == EntityType.ENTITY_PLAYER then
         local hash = GetPtrHash(pickup)
         touches[hash] = (touches[hash] or 0) + 1
+        -- Opening costs and the random contents of an opened chest are separate
+        -- events. Keep loose keys and bombs from changing the resource fixture.
+        if chestResourcePlayer == GetPtrHash(collider)
+            and (pickup.Variant == PickupVariant.PICKUP_KEY or pickup.Variant == PickupVariant.PICKUP_BOMB) then
+            return false
+        end
     end
 end) end
 
--- Walk onto a chest: the player stands on it for `ticks` updates.
+-- Walk onto a chest until it opens or `ticks` updates elapse, then step away.
 local function touch(plan, label, key, ticks)
     plan.act(function(_, ctx) ctx.t = 0 end)
+    plan.require(label .. ": chest starts closed", function(_, ctx)
+        return closedOf(ctx[key]), "a closed chest must be present before the touch"
+    end)
     plan.waitUntil(function(player, ctx)
         ctx.t = ctx.t + 1
         local pickup = ctx[key] and ctx[key].Ref
+        if not closedOf(ctx[key]) then return true end
         if pickup then player.Position, player.Velocity = pickup.Position, Vector.Zero end
         return ctx.t >= ticks
     end, ticks + 5, label)
+    plan.act(function(player) B().place(player) end)
     plan.note(label .. ": touches", function(player, ctx)
         local pickup = ctx[key] and ctx[key].Ref
         if not pickup then return "gone" end
@@ -151,6 +163,8 @@ S.add("MEGINGJORD", "chests", { core = true }, function(plan, id)
     end)
     plan.act(function(player, ctx)
         B().place(player)
+        chestResourcePlayer = GetPtrHash(player)
+        ctx.cleanupFns[#ctx.cleanupFns + 1] = function() chestResourcePlayer = nil end
         player:AddKeys(1 - player:GetNumKeys())
         player:AddBombs(1 - player:GetNumBombs())
         ctx.control = chest(player, PickupVariant.PICKUP_LOCKEDCHEST, Vector(120, 0))
@@ -664,75 +678,43 @@ local function thorStart(plan, id)
     plan.require("the set is on", function(player) return ConchBlessing.thor.active(player), "inactive" end)
 end
 
--- Mjolnir's lightning rolls (`rollLightning`) answer `rolls` in turn, false
--- once they run out, with the gauge emptied so no surge strikes twice.
-local function chainRolls(plan, rolls)
-    plan.act(function(player, ctx)
-        local mj = ConchBlessing.mjolnir
-        if not ctx.realRoll then
-            ctx.realRoll = mj.rollLightning
-            ctx.cleanupFns = ctx.cleanupFns or {}
-            table.insert(ctx.cleanupFns, function() mj.rollLightning = ctx.realRoll end)
-        end
-        ctx.rolls, ctx.rolled = rolls, 0
-        mj.rollLightning = function()
-            ctx.rolled = ctx.rolled + 1
-            return ctx.rolls[ctx.rolled] == true
-        end
-        thorState(player).gauge = 0
-    end)
-end
-
-local CHAIN = { "a", "b", "c", "far" }
-local function chainBolts(player, ctx)
-    local n = {}
-    for _, name in ipairs(CHAIN) do n[name] = B().count(B().hitsOn(name, ctx.from), 5 * player.Damage) end
-    return n, string.format("reach %.0f rolls %d bolts a=%d b=%d c=%d far=%d", ctx.reach, ctx.rolled, n.a, n.b, n.c, n.far)
-end
-
--- The set's swing always strikes and its bolt always goes on, rolling
--- nothing, and only a swing's does (user: "토르세트 연쇄번개는 100%라니깐 그냥
--- 휘둘러 친 경우 번개가 옆 적에게 연쇄됩니다", "\"휘두르는거에만\" 연쇄번개
--- 가능하게해"). Every Mjolnir roll fails throughout.
+-- The set's swing always strikes and its hit always starts the chain without
+-- Jacob's Ladder; every hop is a weak hit whose strong bolt always comes, rolling
+-- nothing (user: "토르세트 연쇄번개는 100%라니깐 그냥 휘둘러 친 경우 번개가 옆
+-- 적에게 연쇄됩니다", "토르는 기본으로 탑재", "토르는 100%니깐 무조건"); only a
+-- swing's hit starts one (user: "\"휘두르는거에만\" 연쇄번개 가능하게해"). Every
+-- Mjolnir roll fails throughout, with the gauge emptied so no surge strikes twice.
 S.add("MJOLNIR", "thor_chain", { core = true }, function(plan, id)
     thorStart(plan, id)
+    B().chainEnemies(plan)
+    for i = 1, 2 do
+        B().rollsAnswer(plan, false)
+        plan.act(function(player) thorState(player).gauge = 0 end)
+        B().swing(plan, "swing " .. i .. " at a, b and c beyond it, every roll failing", B().CHAIN, 2, 30)
+        plan.check("swing " .. i .. ": a struck 5x; b and c each a weak hit and a 5x bolt, paralysed; far nothing; no roll", function(player, ctx)
+            local w, b, text = B().chainTally(player, ctx, 5 * player.Damage)
+            local freeze = ConchBlessing.mjolnir.data.weakFreeze
+            return b.a == 1 and w.b == 1 and w.c == 1 and b.b == 1 and b.c == 1 and w.far + b.far == 0
+                and ctx.frozen.b == freeze and ctx.frozen.c == freeze and ctx.rolled == 0, text
+        end)
+    end
+    B().rollsAnswer(plan, false)
     plan.act(function(player, ctx)
-        local reach = ConchBlessing.thor.chainReach(player)
-        ctx.reach = reach
-        B().enemy(player, ctx, "a", Vector(36, 0))
-        B().enemy(player, ctx, "b", Vector(36 + reach * 0.6, 0))
-        B().enemy(player, ctx, "c", Vector(36 + reach * 1.2, 0))
-        B().enemy(player, ctx, "far", Vector(36 + reach * 1.2, reach * 1.5))
-    end)
-    B().ready(plan, CHAIN)
-    chainRolls(plan, {})
-    B().swing(plan, "a swing at a, b and c beyond it, every roll failing", CHAIN, 2, 30)
-    plan.check("the chain went on every hop: a, b and c each took one 5x bolt, the far enemy none, no roll", function(player, ctx)
-        local n, text = chainBolts(player, ctx)
-        return n.a == 1 and n.b == 1 and n.c == 1 and n.far == 0 and ctx.rolled == 0, text
-    end)
-    chainRolls(plan, {})
-    B().swing(plan, "a second swing the same", CHAIN, 2, 30)
-    plan.check("again: a, b and c each struck once, no roll", function(player, ctx)
-        local n, text = chainBolts(player, ctx)
-        return n.a == 1 and n.b == 1 and n.c == 1 and n.far == 0 and ctx.rolled == 0, text
-    end)
-    chainRolls(plan, {})
-    plan.act(function(player, ctx)
+        thorState(player).gauge = 0
         ctx.from = Game():GetFrameCount()
         ConchBlessing.mjolnir.strike(player, B().npcOf(ctx, "a"), 1)
     end)
     plan.wait(30)
     plan.check("a bolt not from a swing (a thrown hammer's mark) goes on nowhere", function(player, ctx)
-        local n, text = chainBolts(player, ctx)
-        return n.a == 1 and n.b == 0 and n.c == 0 and ctx.rolled == 0, text
+        local w, b, text = B().chainTally(player, ctx, 5 * player.Damage)
+        return b.a == 1 and w.b + w.c + b.b + b.c == 0 and ctx.rolled == 0, text
     end)
 end)
 
 S.add("MJOLNIR", "thor_empty", { core = true }, function(plan, id)
     thorStart(plan, id)
     plan.act(function(player, ctx)
-        B().enemy(player, ctx, "beyond", Vector(36 + ConchBlessing.thor.chainReach(player) * 0.6, 0))
+        B().enemy(player, ctx, "beyond", Vector(36 + ConchBlessing.mjolnir.chain.reach(player) * 0.6, 0))
     end)
     B().ready(plan, { "beyond" })
     B().swing(plan, "a swing at nothing", { "beyond" }, 2, 30)
@@ -1020,7 +1002,7 @@ S.add("MJOLNIR", "thor_look", { probe = true }, function(plan, id)
     plan.wait(20)
     -- the chain: a swing at a, its hop on to b
     plan.act(function(player, ctx)
-        local reach = ConchBlessing.thor.chainReach(player)
+        local reach = ConchBlessing.mjolnir.chain.reach(player)
         B().enemy(player, ctx, "a", Vector(36, 0))
         B().enemy(player, ctx, "b", Vector(36 + reach * 0.6, -40))
     end)

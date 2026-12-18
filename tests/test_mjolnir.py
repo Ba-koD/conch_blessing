@@ -61,7 +61,9 @@ TearVariant={BLOOD=1,FETUS=50}
 spawned={}
 exploded={}
 shakes=0
-EntityPartition={ENEMY=8}
+EntityPartition={ENEMY=8,PICKUP=16}
+PickupVariant={PICKUP_COIN=20,PICKUP_KEY=30,PICKUP_CHEST=50,PICKUP_COLLECTIBLE=100,PICKUP_BIGCHEST=340,PICKUP_TROPHY=370,PICKUP_BED=380}
+pickups={}
 EntityFlag={FLAG_FRIENDLY=1<<29}
 GridEntityType={GRID_TNT=12,GRID_POOP=14,GRID_FIREPLACE=13}
 CallbackPriority={LATE=1000}
@@ -114,10 +116,11 @@ Isaac={
             if (not k.removed or k.removedAt==frame) and (variant==nil or k.Variant==variant) and (sub==nil or k.SubType==sub) then out[#out+1]=k end
         end end
         return out end,
-    FindInRadius=function(pos,r) local out={}
-        for _,e in ipairs(enemies) do if not e.removed and e.Position:Distance(pos)<=r then out[#out+1]=e end end
+    FindInRadius=function(pos,r,part) local out={}
+        for _,e in ipairs(part==16 and pickups or enemies) do if not e.removed and e.Position:Distance(pos)<=r then out[#out+1]=e end end
         return out end,
     WorldToScreen=function(p) return p end,
+    WorldToRenderPosition=function(p) return p end,
     Explode=function(pos,source,damage) exploded[#exploded+1]={pos=pos,source=source,damage=damage} end,
     Spawn=function(kind,variant,sub,pos) local e={Type=kind,Variant=variant,Position=pos,SpriteScale=Vector(1,1)}
         function e:Exists() return not self.removed end
@@ -240,6 +243,14 @@ function enemy(x,y)
     function e:SetColor() end
     function e:AddVelocity(v) self.Velocity=self.Velocity+v end
     enemies[#enemies+1]=e
+    return e
+end
+function pickup(x,y,variant,price)
+    local e=entity({Type=5,Variant=variant or 20,SubType=1,Position=Vector(x,y),Velocity=Vector(0,0),Size=12,Price=price or 0})
+    function e:ToPickup() return self end
+    function e:IsDead() return self.dead==true end
+    function e:IsShopItem() return self.Price~=0 end
+    pickups[#pickups+1]=e
     return e
 end
 M=ConchBlessingRequire('scripts.items.collectibles.mjolnir')
@@ -551,6 +562,40 @@ class MjolnirTests(unittest.TestCase):
         self.assertTrue(got[17])   # planted: the engine's club gone, a small crater, one shake
         self.assertTrue(got[18])   # called back: the crater gone
         self.assertTrue(got[20])   # home: the bone in hand again
+
+    def test_the_recall_carries_the_loose_pickups_it_passes_home_and_leaves_the_rest(self):
+        # User: "꽂힌거 다시 돌아오게 시킬 때, 아이템을 가져오게 가능한가?", "픽업만 다
+        # 끌고오게". The holder at x 100, the hammer planted at x 338 on y 300.
+        got = self.run_lua('''
+            local p=player(1); club(p); tick()
+            throw(p, 75); land(p)
+            local h=hammers(p)[1]
+            local sx=h.spot.X
+            local beside=pickup(sx, 312)                         -- by the planted hammer
+            local onPath=pickup(220, 292, 30)                    -- a key on its way home
+            local item=pickup(sx, 288, 100)                      -- an item on its pedestal
+            local priced=pickup(200, 306, 20, 5)                 -- a shop's coin
+            local trophy=pickup(260, 300, 370)
+            local taken=pickup(240, 300); taken.dead=true         -- already being picked up (dead, "Collect")
+            local far=pickup(sx, 400, 50)                        -- a chest out of its reach
+            p.aim=Vector(1,0); tick(); p.aim=Vector(0,0)
+            local rides=beside.Position.X==h.at.X and beside.Position.Y==h.at.Y and beside.Velocity.X==-20
+            local inFlight=0
+            for i=1,30 do
+                if T.state(p).phase=='hand' then break end
+                if onPath.Position.X==h.at.X and onPath.Position.Y==h.at.Y then inFlight=inFlight+1 end
+                tick()
+            end
+            local left=0 for _ in pairs(T.carriedBy()) do left=left+1 end
+            local function at(e,x,y) return e.Position.X==x and e.Position.Y==y end
+            return rides, inFlight, at(beside,100,300), at(onPath,100,300), beside.Velocity:Length(), onPath.Velocity:Length(),
+                at(item,sx,288), at(priced,200,306), at(trophy,260,300), at(taken,240,300), at(far,sx,400), left''')
+        self.assertTrue(got[0])              # the first step home takes the pickup beside the hammer along
+        self.assertGreater(got[1], 3)        # the key rides on the hammer from where it was reached
+        self.assertEqual(list(got[2:4]), [True, True])   # both let go on the holder, for the engine's touch
+        self.assertEqual(list(got[4:6]), [0, 0])   # at rest
+        self.assertEqual(list(got[6:11]), [True, True, True, True, True])  # pedestal item, priced, fixture, touched, out of reach stay
+        self.assertEqual(got[11], 0)         # nothing is left marked as carried
 
     def test_with_epic_fetus_the_drawn_hammer_is_lobbed_and_planted_where_the_rocket_explodes(self):
         # User: "에픽도 망치던지는걸로 안되나? 곡사포로 날아가는데 곡사포로 망치던지게?",
@@ -931,6 +976,28 @@ class MjolnirTests(unittest.TestCase):
         self.assertGreaterEqual(got[6], 10)             # ...from the hands, at least its own length behind
         self.assertEqual(got[7], 'Hang')                # in flight, trailing (turned)
         self.assertEqual(got[8], 'Hang')                # planted, hanging down the handle
+
+    def test_the_held_strap_takes_the_scroll_once_and_leans_only_with_the_club(self):
+        # User: "큰방에서 좀 깨지는경우가 많음": in a scrolling room the render
+        # callback's offset is the scroll WorldToScreen already holds; adding both
+        # drew the strap a whole scroll away, and the camera's own moves leaned it.
+        got = self.run_lua('''
+            local p=player(1); local k=club(p); tick()
+            local scroll=Vector(300,-180)
+            Isaac.WorldToScreen=function(v) return v+scroll end
+            local function strap(off)
+                renders={}
+                M.onKnifeRender(nil, k, off)
+                for _,r in ipairs(renders) do if r.path=='gfx/effects/conch_mjolnir_strap.anm2' then return r end end
+            end
+            local a=strap(scroll)
+            local dx, dy = a.x - k.Position.X, a.y - k.Position.Y
+            local anims={}
+            for i=1,8 do scroll=Vector(300+i*5,-180-i*3); anims[#anims+1]=strap(scroll).anim end
+            return dx, dy, table.concat(anims, ',')''')
+        self.assertAlmostEqual(got[0], 302.6)   # the ring 2.6 right of the club, moved by the scroll once
+        self.assertAlmostEqual(got[1], -178.5)
+        self.assertEqual(got[2], ','.join(['Hang'] * 8))  # the camera moving alone leaves it hanging straight
 
     def test_with_multishot_and_familiars_the_charge_swings_a_hammer_per_shot_round_each(self):
         # User: "내가말한건 멀티샷일때 돌리는 망치 늘어나게하라는건데", "인큐페어같은애들도
@@ -1619,16 +1686,83 @@ class MjolnirTests(unittest.TestCase):
             for i=1,12 do tick() end
             local empty=#sounds
             local h=hammers(p)[1]
+            p.rolls={0.99, 0}
             enemy(h.spot.X, h.spot.Y+20)
-            for i=1,12 do tick() end
-            local bolts = 0
-            for _,s in ipairs(sounds) do
-                if s.id==#"Conch Dragon Bolt" then bolts=bolts+1 end
+            local function bolts()
+                local n = 0
+                for _,s in ipairs(sounds) do if s.id==#"Conch Dragon Bolt" then n=n+1 end end
+                return n
             end
-            return landed[1], landed[2], #landed, empty, bolts''')
+            for i=1,12 do tick() end
+            local quiet=bolts()
+            for i=1,30 do tick() end
+            return landed[1], landed[2], #landed, empty, quiet, bolts()''')
         self.assertEqual(tuple(got[0:3]), (52, 136, 2))   # a ground pound under a lightning burst
         self.assertEqual(got[3], 0)          # nothing to burn, nothing heard
-        self.assertEqual(got[4], 1)          # the field's lightning, once a second (user: "장판에 있으면 1초마다 번개로")
+        self.assertEqual(got[4], 0)          # the first weak hit's roll failed: no bolt
+        self.assertEqual(got[5], 1)          # the next, a second on, rolled one
+
+    def test_the_field_hits_with_weak_lightning_each_second_and_each_hit_rolls_the_strong_bolt(self):
+        # User: "약한 번개는 영역 내에 있으면 항상 연결된상태고, 내 데미지의 50%로
+        # 1초마다 적을 0.8초 마비시켜", "영역에서 약한 번개는 항상 때리고 때릴때마다 확률".
+        got = self.run_lua('''
+            local p=player(1); local k=club(p)
+            tick()
+            throw(p, 75); land(p)
+            local h=hammers(p)[1]
+            p.rolls={0.99, 0}
+            local e=enemy(h.spot.X, h.spot.Y+20)
+            tick()
+            local first={#e.taken, e.taken[1], e.frozen, T.state(p).paralysed[GetPtrHash(e)].till-frame, #T.state(p).held}
+            for i=1,29 do tick() end
+            local early=#e.taken
+            tick()
+            return first[1], first[2], first[3], first[4], first[5], early, #e.taken, e.taken[2], e.taken[3], e.frozen''')
+        self.assertEqual(tuple(got[0:5]), (1, 2, 1, 24, 1))  # at once: half of 4, paralysed 24 updates, the current on it
+        self.assertEqual(got[5], 1)                          # nothing more inside the second
+        self.assertEqual(tuple(got[6:10]), (3, 2, 12, 2))    # a second on: half again, its roll's 3x bolt, paralysed again
+
+    def test_with_jacobs_ladder_a_swing_hit_hops_weak_lightning_on_each_enemy_once(self):
+        # User: "야곱의 사다리 + 묠니르는 연쇄번개 가능한거고", "야곱의 사다리
+        # 연쇄번개는 약한번개를 튕기면서 확률적으로 강한번개를 내려치는거야", "약한 항상
+        # + 강한 확률".
+        got = self.run_lua('''
+            local p=player(1); local k=club(p); local hb=hitbox(k)
+            local has=p.HasCollectible
+            local ladder=false
+            function p:HasCollectible(id) return (id==494 and ladder) or has(self,id) end
+            local reach=M.chain.reach(p)
+            local a=enemy(130,300)
+            local b=enemy(130+reach*0.6,300)
+            local c=enemy(130+reach*1.2,300)
+            local far=enemy(130+reach*1.2,300+reach*1.5)
+            M.onPostEntityTakeDamage(nil,a,4,0,EntityRef(p),0,EntityRef(hb))
+            for i=1,30 do tick() end
+            local without=#a.taken+#b.taken+#c.taken+#far.taken
+            ladder=true
+            p.rolls={0.99, 0.99, 0}
+            M.onPostEntityTakeDamage(nil,a,4,0,EntityRef(p),0,EntityRef(hb))
+            tick()
+            local started=#M.chain._test.links()
+            local shown
+            for i=1,30 do
+                tick()
+                if not shown and #M.hops==1 then shown=M.hops[1].till-frame end
+            end
+            M.onPostEntityTakeDamage(nil,a,4,0,EntityRef(p),0,EntityRef(hb))
+            for i=1,30 do tick() end
+            local h1, h2 = M.hops[1], M.hops[2]
+            local drawn = h1.source.Ref==a and h1.ptr.Ref==b and h2.source.Ref==b and h2.ptr.Ref==c
+            return without, started, #a.taken, b.taken[1], #b.taken, b.frozen, c.taken[1], c.taken[2], #c.taken, #far.taken,
+                drawn, shown''')
+        self.assertEqual(got[0], 0)                  # without it, a failed roll: nothing anywhere
+        self.assertEqual(got[1], 1)                  # with it, the chain starts whatever the swing's roll
+        self.assertEqual(got[2], 0)                  # a: the swing's own roll failed, no bolt
+        self.assertEqual(tuple(got[3:6]), (2, 2, 2)) # b: half of 4 each swing, paralysed each time
+        self.assertEqual(tuple(got[6:9]), (2, 12, 3))  # c: half, its roll's 3x bolt, then half again
+        self.assertEqual(got[9], 0)                  # out of every one's reach
+        self.assertTrue(got[10])                     # the current drawn a -> b, then b -> c
+        self.assertEqual(got[11], 24)                # each shown while its enemy is paralysed
 
     def test_the_planted_hammer_sends_a_ring_wave_as_it_lands_and_every_second(self):
         # User: "망치 박히면 wave 원형으로 쏘게해줘", then "박힌 망치에 wave 지속적으로
@@ -2055,27 +2189,43 @@ class MjolnirTests(unittest.TestCase):
         self.assertLess(text.index('\n    MJOLNIR = {'), text.index('\n    RAT = {'))
 
     def test_eid_text_follows_the_users_wording(self):
-        phrases = {'en': '#{{Warning}} Requires REPENTOGON!', 'kr': '#{{Warning}} REPENTOGON이 필요합니다!',
-                   'urimal': '#{{Warning}} 덧붙임 도우미(REPENTOGON)가 있어야 합니다!'}
-        for lang, phrase in phrases.items():
+        # The compact base description retains the full hammer attack/recall
+        # cycle, including guaranteed mark lightning, pickups and the catch ring.
+        expected = {
+            'en': [
+                '1x hammer damage. Swing/spin/field hits: 20% (+4%/luck) for 3x lightning',
+                '#{{Tears}} Tears ×0.5',
+                '#Charge: throw & plant. Press to recall, pulling pickups. Flight hits: lightning on land/catch',
+                '#Planted: 50% damage/s, 0.8s paralysis',
+                '#Catch: 1x damage shockwave & knockback',
+                '%THOR_ISP%', '#{{Warning}} Requires REPENTOGON!',
+            ],
+            'kr': [
+                '망치 100% 피해, 휘두름·회전·전기장 적중 시 20%(럭당 +4%)로 3배 낙뢰',
+                '#{{Tears}} 연사 ×0.5',
+                '#차징해 던져 박고 재입력 회수(픽업도 끌고 옴). 비행 중 맞힌 적은 착지·회수 때 확정 낙뢰',
+                '#박힘: 매초 50% 피해·0.8초 마비',
+                '#회수 완료: 100% 피해 충격파·넉백',
+                '%THOR_ISP%', '#{{Warning}} REPENTOGON이 필요합니다!',
+            ],
+            'urimal': [
+                '망치 1배 아픔, 휘두름·돌림·전기장 적중 시 2할(행운마다 4푼 더)로 3배 벼락',
+                '#{{Tears}} 쏘는 빠르기 ×0.5',
+                '#모아 던져 박고 다시 눌러 돌아옴(주울 것도 끌고 옴). 비행 적중 시 착지·회수 때 반드시 벼락',
+                '#박힘: 1초마다 5할 아픔·0.8초 저림',
+                '#손에 오면: 1배 아픔·밀침 물결',
+                '%THOR_ISP%', '#{{Warning}} 덧붙임 도우미(REPENTOGON)가 있어야 합니다!',
+            ],
+        }
+        for lang, expected_lines in expected.items():
             text = (ROOT / f'scripts/locale/{lang}.lua').read_text(encoding='utf-8')
             block = re.search(r'\n        MJOLNIR = \{(.*?)\n        \},', text, re.S)[1]
             lines = re.findall(r'"([^"]*)"', block.split('eid = {', 1)[1].split('synergies = {', 1)[0])
-            self.assertEqual(lines[-1], phrase, lang)
+            self.assertEqual(lines, expected_lines, lang)
             # The ring's radius and the field's factor stay out (user decision).
             self.assertNotIn('150', block, lang)
             self.assertNotIn('0.3', block, lang)
         kr = (ROOT / 'scripts/locale/kr.lua').read_text(encoding='utf-8')
-        # The core only, a row a line (user: "EID 설명 너무 길어서 싹 줄일꺼야 핵심로직만"):
-        # the swing and its lightning roll with the 3x, the bone club's engine fire rate
-        # x0.5 on the second line (user: "EID에 연사 ×0.5 적고"), the charge, the
-        # planted hammer's lightning every second. Dr. Fetus has no line: its bomb is
-        # taken away, an override.
-        block = re.search(r'\n        MJOLNIR = \{(.*?)\n        \},', kr, re.S)[1]
-        lines = re.findall(r'"([^"]*)"', block.split('eid = {', 1)[1].split('synergies = {', 1)[0])
-        self.assertEqual(lines, ['망치로 휘둘러 공격, 맞히면 20%(럭당 +4%) 확률로 3배 번개', '#{{Tears}} 연사 ×0.5',
-                                 '#차징: 돌리다 던져서 박고, 다시 누르면 회수', '#박힌 망치: 주변 적에게 1초마다 번개',
-                                 '%THOR_ISP%', '#{{Warning}} REPENTOGON이 필요합니다!'])
         self.assertIn('flat_stone = "던진 망치가 튈 때마다 번개, 끝에 박힘"', kr)
         self.assertIn('name = "묠니르"', kr)
 

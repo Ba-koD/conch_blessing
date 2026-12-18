@@ -100,10 +100,19 @@ local function pricesMatch(list, copies, engine)
         copies == 1 and "y" or "ies", engine, free, #list, wrong, #rows > 0 and (" [" .. table.concat(rows, "; ") .. "]") or "")
 end
 
+-- A collectible purchase must empty the slot. An active already held would
+-- instead be swapped onto the pedestal, so clear that fixture before buying.
+local function prepareCollectiblePurchase(player, pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then return end
+    local active = player:GetActiveItem(ActiveSlot.SLOT_PRIMARY)
+    if active > 0 then player:RemoveCollectible(active, true, ActiveSlot.SLOT_PRIMARY) end
+end
+
 -- Walk onto a pickup until it is taken (an emptied pedestal or gone).
 local function buy(plan, label, pickupOf)
     plan.act(function(player, ctx)
         ctx.buying = pickupOf(player, ctx)
+        prepareCollectiblePurchase(player, ctx.buying)
         ctx.coins0, ctx.hearts0, ctx.max0, ctx.soul0 = player:GetNumCoins(), player:GetHearts(), player:GetMaxHearts(),
             player:GetSoulHearts()
         ctx.held0 = ctx.buying and ctx.buying.Variant == PickupVariant.PICKUP_COLLECTIBLE
@@ -697,9 +706,13 @@ local function tryBuy(plan, label, slotOf)
     plan.act(function(player, ctx)
         player:AddCoins(99)
         player:AddKeys(5)
-        if player:GetHearts() > 1 then player:AddHearts(1 - player:GetHearts()) end
+        -- Leave a full heart of room for a heart purchase but enough health
+        -- to survive troll bombs released by purchased grab bags.
+        player:AddMaxHearts(12 - player:GetMaxHearts())
+        player:AddHearts(10 - player:GetHearts())
         local slot = slotOf(ctx)
         local p = slot and onSaleAt(slot)
+        prepareCollectiblePurchase(player, p)
         ctx.was = p and { pickup = p, hash = GetPtrHash(p), seed = p.InitSeed, variant = p.Variant, subtype = p.SubType,
             free = p.Price == FREE, price = p.Price, slot = slot } or nil
         ctx.tries, purchases.list, purchases.on = 0, {}, true

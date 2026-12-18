@@ -20,14 +20,19 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 local DamageProvenance = require("scripts.lib.damage_provenance")
 local Sound = require("scripts.lib.sound_volume")
 -- With Megingjord and Jarngreipr, the Thor set (docs/systems/thor_set.md):
--- bolts at 5x, swings always calling lightning, a swing's bolt chaining on
--- by chance, Stormbreaker.
+-- bolts at 5x, every lightning roll sure, the chain, Stormbreaker.
 local Thor = require("scripts.items.sets.thor")
 -- the engine's lasers on a thrown club, kept on it planted and flying home
 local Lasers = require("scripts.items.collectibles.mjolnir_lasers")
+-- the chain lightning from a swing's hit (Jacob's Ladder, the Thor set)
+local Chain = require("scripts.items.collectibles.mjolnir_chain")
 
 local M = {}
 ConchBlessing.mjolnir = M
+M.chain = Chain
+-- the pickups a hammer flying home brings with it (a table on M: the file is at
+-- Lua's 200 locals)
+M.carry = require("scripts.items.collectibles.mjolnir_carry")
 
 local ID = Isaac.GetItemIdByName("Mjolnir")
 local HAMMER_SHEET = "gfx/effects/conch_mjolnir_club.png"
@@ -91,11 +96,18 @@ M.data = {
     -- inside the ring went untouched (user: "망치 박힌거 영역 들어와있는데 공격안되는
     -- 경우도있는데"); the field now reaches the ring that was seen.
     fieldRangeShare = 0.15 / 0.65,
-    -- An enemy in the field is struck by lightning (`boltDamage`) and paralysed
-    -- for a second, at once and again every second it stays (user: "장판에 있으면
-    -- 1초마다 번개로 해주라. 마비는 추가된거고", "마비도 1초로").
-    fieldEvery = 30,          -- updates between an enemy's bolts
-    fieldFreeze = 30,         -- updates each hit paralyses it
+    -- Two lightnings (user: "망치 박힌다음에 영역 내에 이어진 번개를 약한 번개,
+    -- 하늘에서 떨어지는걸 강한번개라고 명명할게"). The weak one, the current, holds
+    -- every enemy in a planted hammer's field: a hit at once and every second it
+    -- stays, for half the holder's damage, paralysing it 0.8 s (user: "약한 번개는
+    -- 영역 내에 있으면 항상 연결된상태고, 내 데미지의 50%로 1초마다 적을 0.8초
+    -- 마비시켜"). Every weak hit rolls the strong one, the bolt from the sky
+    -- (`boltDamage`), as a swing hit does, sure with the Thor set (user: "영역에서
+    -- 약한 번개는 항상 때리고 때릴때마다 확률 토르는 100%니깐 무조건"). The chain's
+    -- hops are weak hits too (`mjolnir_chain.lua`).
+    fieldEvery = 30,          -- updates between an enemy's weak hits in a field
+    weakShare = 0.5,          -- a weak hit, of the holder's damage (x the copies' bonus)
+    weakFreeze = 24,          -- updates each weak hit paralyses its enemy
     -- With 파동 (user: "박힌 망치에 wave 지속적으로 발사되게해주고 초당 내 데미지 절반으로
     -- 마비해줘. 마비 시간은 0.5초로 하고 기본 wave 발사되는것들은 tech 먹은 파동 기준으로"):
     -- every wave Mjolnir sends is Technology's (no falloff, its crackling look),
@@ -490,7 +502,8 @@ end
 
 -- With 파동, every enemy a wave Mjolnir sends strikes (the swing's fan and a
 -- planted hammer's ring) rolls lightning as a swing hit does (user: "파동으로
--- 번개 trigger 되게해주라. 확률적으로"); the bolt waits for the next update.
+-- 번개 trigger 되게해주라. 확률적으로"), sure with the Thor set (user: "'토르'인
+-- 경우 모든 공격이 번개 확률 100%"); the bolt waits for the next update.
 local function waveLightning(player)
     local ptr = EntityPtr(player)
     return function(target)
@@ -498,7 +511,7 @@ local function waveLightning(player)
         local npc = target and type(target.ToNPC) == "function" and target:ToNPC() or nil
         local st = holder and states[GetPtrHash(holder)]
         if not st or not eligible(npc) then return end
-        if rolls(holder:GetCollectibleRNG(ID):RandomFloat(), holder.Luck) then
+        if Thor.always(holder) or M.rollLightning(holder) then
             st.pending[#st.pending + 1] = { ptr = EntityPtr(npc), share = 1 }
         end
     end
@@ -723,16 +736,12 @@ local function addBolt(position, quiet)
     if not quiet then boltSoundDue = true end
 end
 
--- One bolt on `npc`. With the Thor set it is 5x and fills the surge gauge,
--- and a swing's bolt (`chain`) may go on to the next enemy, each hop by the
--- bolt's chance (`Thor.struck`; user: "휘두르는거에만 연쇄번개 가능하게해. 각
--- 연쇄번개마다 확률대로 번개치게", "세트의 항상 번개는 유지하고 연쇄번개만 ...
--- 확률대로 따르게"): `link` is the chain it is a hop of,
--- `second` the surge's second strike. `volley` is a bolt of the set's surge
+-- One strong bolt on `npc`. With the Thor set it is 5x and fills the surge
+-- gauge (`Thor.struck`); `second` is the surge's second strike. `volley` is a bolt of the set's surge
 -- volley on every enemy in the room: struck once, quietly (the volley has one
 -- sound), filling no gauge and going on nowhere (user: "폭주게이지 충전하는데
 -- 쓰지말고").
-local function strike(player, npc, scale, link, second, volley, chain)
+local function strike(player, npc, scale, second, volley)
     if not eligible(npc) then return end
     local damage = player.Damage * (Thor.boltDamage(player) or M.data.boltDamage) * scale
     local spot = Vector(npc.Position.X, npc.Position.Y)
@@ -741,10 +750,29 @@ local function strike(player, npc, scale, link, second, volley, chain)
     end)
     addBolt(spot, volley)
     if volley then return end
-    Thor.struck(player, npc, spot, damage, scale, link, second, chain or link ~= nil)
+    Thor.struck(player, npc, spot, damage, scale, second)
 end
 M.strike = strike
 M.addBolt = addBolt
+
+-- One weak hit on `npc` (the current; see `weakShare`): half the holder's
+-- damage at `scale`, a paralysis of `weakFreeze` (bosses held still too), and
+-- a roll of the strong bolt.
+function M.weakHit(player, npc, scale)
+    if not eligible(npc) then return end
+    local d = M.data
+    DamageProvenance.withTriggeredSource(player, "mjolnir_current", nil, "mjolnir_current", function()
+        npc:TakeDamage(player.Damage * d.weakShare * scale, 0, EntityRef(player), 0)
+    end)
+    if not eligible(npc) then return end
+    npc:AddFreeze(EntityRef(player), d.weakFreeze)
+    local st = states[GetPtrHash(player)]
+    if st then
+        st.paralysed = st.paralysed or {}
+        st.paralysed[GetPtrHash(npc)] = { ptr = EntityPtr(npc), till = Game():GetFrameCount() + d.weakFreeze }
+    end
+    if Thor.always(player) or M.rollLightning(player) then strike(player, npc, scale) end
+end
 
 local function burstMarks(player, st, scale)
     for _, ptr in pairs(st.marks) do
@@ -799,7 +827,6 @@ end
 local function holdField(player, st, scale)
     local d = M.data
     local now = Game():GetFrameCount()
-    local ref = EntityRef(player)
     local radius = fieldRadius(player.TearRange)
     local held = {}
     st.paralysed = st.paralysed or {}
@@ -813,14 +840,13 @@ local function holdField(player, st, scale)
                 local last = h.fieldHits[hash]
                 if not last or now - last >= d.fieldEvery then
                     h.fieldHits[hash] = now
-                    npc:AddFreeze(ref, d.fieldFreeze)
-                    st.paralysed[hash] = { ptr = EntityPtr(npc), till = now + d.fieldFreeze }
-                    strike(player, npc, power)
+                    M.weakHit(player, npc, power)
                 end
             end
         end
     end
-    -- Paralysed: held still for the second, bosses too (they shrug off freezes).
+    -- Paralysed by a weak hit (a field's or the chain's): held still, bosses too
+    -- (they shrug off freezes).
     for hash, row in pairs(st.paralysed) do
         local npc = row.ptr.Ref
         if row.till <= now or not (npc and npc:Exists()) then
@@ -945,6 +971,7 @@ end
 local function dropHammer(h)
     local crater = h.crater and h.crater.Ref
     if crater and crater:Exists() then crater:Remove() end
+    M.carry.drop(h)
     dropKnife(h)
     Lasers.drop(h)
     h.crater = nil
@@ -1556,6 +1583,8 @@ local function updateHammers(player, st, scale)
             local arrived = to:Length() <= d.recallSpeed
             local next = arrived and Vector(home.Position.X, home.Position.Y) or h.at + to:Resized(d.recallSpeed)
             hitAlong(player, st, h.at, next, scale * h.size, h.share, h.hit)
+            M.carry.along(h, h.at, next, d.hammerReach * scale * h.size)
+            M.carry.carry(h, next, next - h.at)
             h.at, h.age, gone = next, h.age + 1, arrived
             if not gone then Lasers.keep(player, h, h.at) end
         end
@@ -1755,7 +1784,10 @@ local function updatePlayer(player, frame)
     for i = 1, #st.pending do
         local row = st.pending[i]
         local npc = row.ptr.Ref and row.ptr.Ref:ToNPC()
-        if npc then strike(player, npc, scale * row.share, nil, nil, nil, row.chain) end
+        if npc then
+            if row.bolt ~= false then strike(player, npc, scale * row.share) end
+            if row.chain then Chain.start(player, npc, scale * row.share) end
+        end
     end
     st.pending = {}
 
@@ -1996,17 +2028,20 @@ function M.onPostEntityTakeDamage(_, entity, amount, _, source, _, extra)
         end
     elseif kind == "swing" then
         knockBack(npc, familiar or player)
-        if Thor.always(player) or M.rollLightning(player) then
-            -- a familiar's bolt is at its share of the holder's damage, as its swing is
-            local share = 1
-            if familiar then
-                local full = player.Damage * M.data.swingDamage * copyScale(copies(player))
-                share = full > 0 and math.max(0, math.min(1, amount / full)) or 1
-                st.shares = st.shares or {}
-                st.shares[GetPtrHash(familiar)] = share
-            end
-            -- with the Thor set only a swing's bolt chains on (`strike`)
-            st.pending[#st.pending + 1] = { ptr = EntityPtr(npc), share = share, chain = true }
+        -- a familiar's bolt and chain are at its share of the holder's damage, as its swing is
+        local share = 1
+        if familiar then
+            local full = player.Damage * M.data.swingDamage * copyScale(copies(player))
+            share = full > 0 and math.max(0, math.min(1, amount / full)) or 1
+            st.shares = st.shares or {}
+            st.shares[GetPtrHash(familiar)] = share
+        end
+        -- the strong bolt by its roll; the chain (Jacob's Ladder, the Thor set)
+        -- starts from a swing's hit whatever the roll
+        local bolt = Thor.always(player) or M.rollLightning(player)
+        local chain = Chain.has(player)
+        if bolt or chain then
+            st.pending[#st.pending + 1] = { ptr = EntityPtr(npc), share = share, bolt = bolt, chain = chain }
         end
     else
         st.marks[GetPtrHash(npc)] = EntityPtr(npc)
@@ -2021,6 +2056,7 @@ function M.onUpdate()
         local player = Isaac.GetPlayer(i)
         if player and (states[GetPtrHash(player)] or copies(player) > 0) then updatePlayer(player, frame) end
     end
+    Chain.update(acting)
     -- Marked enemies glow until they are struck.
     local mark = colorOf(M.data.markColor)
     for _, st in pairs(states) do
@@ -2519,14 +2555,15 @@ function M.drawCurrent(pixel, fromWorld, toWorld, seed, tick)
     end
 end
 
--- The Thor set's chain (thor.lua) hops from the enemy a bolt struck to the
--- next one with the same current a planted hammer holds an enemy by (user:
--- "망치에서 범위 내 적한테 잇는 번개를 맞은적 - 범위에 있는 적"), for `ticks`
--- updates.
+-- The chain (`mjolnir_chain.lua`) hops from one enemy to the next with the
+-- weak lightning, the same current a planted hammer holds an enemy by (user:
+-- "약한 번개는 실제 지금 연쇄번개 이펙트로 쓰여야"), for `ticks` updates: from
+-- `source` where it still is, else from the spot `from`.
 M.hops = {}
-function M.addHop(from, npc, ticks)
+function M.addHop(from, npc, ticks, source)
     M.hops[#M.hops + 1] = { from = Vector(from.X, from.Y), ptr = EntityPtr(npc),
-        till = Game():GetFrameCount() + (ticks or 8), seed = math.random(997) }
+        source = source and EntityPtr(source) or nil,
+        till = Game():GetFrameCount() + (ticks or M.data.weakFreeze), seed = math.random(997) }
 end
 
 -- A live current from each planted hammer to every enemy it holds, and the
@@ -2550,6 +2587,8 @@ local function drawCurrents(pixel)
         local npc = hop.ptr.Ref
         if hop.till >= now and npc and npc:Exists() then
             keep[#keep + 1] = hop
+            local source = hop.source and hop.source.Ref
+            if source and source:Exists() then hop.from = Vector(source.Position.X, source.Position.Y) end
             M.drawCurrent(pixel, hop.from, npc.Position, hop.seed, tick)
         end
     end
@@ -3197,14 +3236,22 @@ function M.onKnifeRender(_, knife, offset)
     if data.cbMjolnirSheet == nil or data.cbMjolnirSpin or reflecting() then return end -- a spin's club is drawn as the spin
     local owner = ownerOf(knife)
     if not owner or copies(owner) <= 0 then return end
-    local at = Isaac.WorldToScreen(knife.Position + knife.PositionOffset)
-    if offset then at = at + offset end
+    -- The callback's offset is the camera's scroll, which WorldToScreen already
+    -- holds: adding both drew the strap and the crackle a whole scroll away in
+    -- a large room (user: "큰방에서 좀 깨지는경우가 많음"; ISAAC_DOCS_REFERENCE.md,
+    -- Common Cautions).
+    local world = knife.Position + knife.PositionOffset
+    local at = offset and Isaac.WorldToRenderPosition(world) + offset or Isaac.WorldToScreen(world)
     local ring, scale = clubRing(knife, at)
     if not ring then return end
     Thor.crackle(owner, clubRing(knife, at, true), scale, knife.Index)
+    -- Its motion without the camera's: in a large room the camera moves between
+    -- render frames (docs/items/jobs_blessing.md), which flicked the lean and the
+    -- trail about.
+    local still = offset and ring - offset or ring
     local last = data.cbStrapAt
-    local moved = last and ring - last or Vector.Zero
-    data.cbStrapAt = ring
+    local moved = last and still - last or Vector.Zero
+    data.cbStrapAt = still
     if knife:IsFlying() and moved:Length() > 0.5 then
         trailRope(ring, moved * -1, scale, knife.Index or 0)
         return
@@ -3221,6 +3268,8 @@ end
 -- ------------------------------------------------------------------ resets
 local function resetRoom()
     bolts, rings, boltSoundDue = {}, {}, false
+    Chain.reset()
+    M.hops = {}
     markSeen = {}
     for _, st in pairs(states) do
         -- A hammer left out in the last room is back in hand.
@@ -3263,6 +3312,7 @@ end
 
 -- Take every hammer away and restore every club this module dressed.
 function M.onModUnload()
+    Chain.reset()
     for _, st in pairs(states) do dropHammers(st) end
     for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
         local knife = BONE_KNIVES[e.Variant] and e:ToKnife()
@@ -3294,6 +3344,8 @@ end
 -- Hooks for the offline tests and the `cb test mjolnir` benches. Runtime code
 -- never reads this table: the Workshop copy strips it (.github/scripts/release_lua.py).
 M._test = {
+    clubRing = clubRing,
+    carriedBy = function() return M.carry._test.carriedBy() end,
     throwReach = throwReach,
     setRawHold = function(on) rawHold = on == true end,
     kept = function() return kept end,

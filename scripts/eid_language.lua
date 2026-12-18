@@ -570,6 +570,11 @@ end
 -- vanilla weapon override (Spirit Sword's 1000), so those lines give way to ours.
 -- The entries carry `conchBlessing` = the row key: they are added once per provider,
 -- and a reload or unload takes ours out first, since EID only ever appends them.
+-- An override a third item undoes (user: "단순 무효화였다가 다시 살아나는 시너지는
+-- 그 조건에 따라서 표시해주고", "조건이면 무효화 숨김") is hidden, on both sides,
+-- while any player holds one: an entry `{ "NAME", unless = { names } }` names its
+-- own, and the row's `eidOverridesUnless` those of every entry (a weapon item
+-- that wins over the row's own weapon).
 local OVERRIDE_LAYER = 1100
 local overridesProvider
 
@@ -585,27 +590,83 @@ local function removeOwnConditionals(provider)
     end
 end
 
--- The collectible IDs a row's `eidOverrides` names (nil for a row without them).
-function ConchBlessing.EID.overriddenIds(itemData)
+-- A collectible named as `eidOverrides` does ("NAME", "own:KEY"), or nil, reported.
+local function collectibleNamed(name)
+    local ownKey = tostring(name):match("^own:(.+)$")
+    local id
+    if ownKey then
+        local row = type(ConchBlessing.ItemData) == "table" and ConchBlessing.ItemData[ownKey]
+        id = type(row) == "table" and row.type ~= "trinket" and row.id or nil
+    else
+        id = type(CollectibleType) == "table" and CollectibleType["COLLECTIBLE_" .. tostring(name)]
+    end
+    if type(id) == "number" and id > 0 then return id end
+    ConchBlessing.printError("[EID] eidOverrides names no collectible: " .. tostring(name))
+    return nil
+end
+
+-- A row's overrides: { id, unless = { ids } } each (nil for a row without them).
+function ConchBlessing.EID.overrideEntries(itemData)
     local names = type(itemData) == "table" and itemData.eidOverrides
     if type(names) ~= "table" then return nil end
-    local ids = {}
-    for _, name in ipairs(names) do
-        local ownKey = tostring(name):match("^own:(.+)$")
-        local id
-        if ownKey then
-            local row = type(ConchBlessing.ItemData) == "table" and ConchBlessing.ItemData[ownKey]
-            id = type(row) == "table" and row.type ~= "trinket" and row.id or nil
-        else
-            id = type(CollectibleType) == "table" and CollectibleType["COLLECTIBLE_" .. tostring(name)]
-        end
-        if type(id) == "number" and id > 0 then
-            ids[#ids + 1] = id
-        else
-            ConchBlessing.printError("[EID] eidOverrides names no collectible: " .. tostring(name))
+    local shared = type(itemData.eidOverridesUnless) == "table" and itemData.eidOverridesUnless or {}
+    local entries = {}
+    for _, entry in ipairs(names) do
+        local name = type(entry) == "table" and entry[1] or entry
+        local id = collectibleNamed(name)
+        if id then
+            local unless = {}
+            local own = type(entry) == "table" and type(entry.unless) == "table" and entry.unless or {}
+            for _, list in ipairs({ shared, own }) do
+                for _, other in ipairs(list) do unless[#unless + 1] = collectibleNamed(other) end
+            end
+            entries[#entries + 1] = { id = id, unless = unless }
         end
     end
+    return entries
+end
+
+-- The collectible IDs a row's `eidOverrides` names (nil for a row without them).
+function ConchBlessing.EID.overriddenIds(itemData)
+    local entries = ConchBlessing.EID.overrideEntries(itemData)
+    if not entries then return nil end
+    local ids = {}
+    for _, entry in ipairs(entries) do ids[#ids + 1] = entry.id end
     return ids
+end
+
+-- One side of an override that `unless` undoes: EID's own item condition
+-- (AddItemConditional's name and icon) that also asks that no one holds any of them.
+local function addUnlessSide(provider, described, owned, text, unless, key)
+    provider.collectiblesToCheck[owned] = true
+    for _, id in ipairs(unless) do provider.collectiblesToCheck[id] = true end
+    local tvs = "5.100." .. owned
+    provider:AddConditional({ described }, function()
+        if not provider:ConditionalItemCheck(owned, true) then return false end
+        for _, id in ipairs(unless) do
+            if provider:ConditionalItemCheck(id, true) then return false end
+        end
+        return true
+    end, text, { layer = OVERRIDE_LAYER, checkLayers = true, conchBlessing = key,
+        variableText = "{{NameOnly" .. tvs .. "}}", bulletpoint = "Item" .. tvs })
+end
+
+local function addOverrides(provider, key, itemId, entries)
+    local canAsk = type(provider.AddConditional) == "function" and type(provider.ConditionalItemCheck) == "function"
+        and type(provider.collectiblesToCheck) == "table"
+    local plain, undone = {}, {}
+    for _, entry in ipairs(entries) do
+        -- an EID without those calls gets the plain line, as before
+        if #entry.unless > 0 and canAsk then undone[#undone + 1] = entry else plain[#plain + 1] = entry.id end
+    end
+    if #plain > 0 then
+        provider:AddSynergyConditional(plain, itemId, "Overridden", "Overrides",
+            { layer = OVERRIDE_LAYER, checkLayers = true, conchBlessing = key })
+    end
+    for _, entry in ipairs(undone) do
+        addUnlessSide(provider, entry.id, itemId, "Overridden", entry.unless, key)
+        addUnlessSide(provider, itemId, entry.id, "Overrides", entry.unless, key)
+    end
 end
 
 local function registerOverrides()
@@ -613,10 +674,9 @@ local function registerOverrides()
     if type(EID.AddSynergyConditional) ~= "function" or type(EID.DescriptionConditions) ~= "table" then return end
     removeOwnConditionals(EID)
     for key, itemData in pairs(ConchBlessing.ItemData) do
-        local ids = ConchBlessing.EID.overriddenIds(itemData)
-        if ids and #ids > 0 and type(itemData.id) == "number" and itemData.id > 0 then
-            local ok, err = pcall(EID.AddSynergyConditional, EID, ids, itemData.id, "Overridden", "Overrides",
-                { layer = OVERRIDE_LAYER, checkLayers = true, conchBlessing = key })
+        local entries = ConchBlessing.EID.overrideEntries(itemData)
+        if entries and #entries > 0 and type(itemData.id) == "number" and itemData.id > 0 then
+            local ok, err = pcall(addOverrides, EID, key, itemData.id, entries)
             if not ok then
                 removeOwnConditionals(EID)
                 overridesProvider = EID -- reported once, not again every update
