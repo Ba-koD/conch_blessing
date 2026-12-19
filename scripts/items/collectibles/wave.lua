@@ -440,6 +440,13 @@ local function angleOf(player)
     return d.angleMin + (d.angleMax - d.angleMin) * damage / (damage + d.angleHalf)
 end
 
+-- The continuous wave peeling off a spinning hammer uses the same live
+-- measurements as a fan. It does not fire a carrier tear every frame.
+function M.spinProfile(player)
+    if ID <= 0 or player:GetCollectibleNum(ID) <= 0 or not isActingPlayer(player) then return end
+    return reachOf(player), speedOf(player), angleOf(player)
+end
+
 -- The rays of a front from (ox, oy): a fan `half` radians either side of
 -- (ux, uy), or a full ring when `half` reaches pi. Each ray knows where it is
 -- across a fan (t, -1 .. 1; 0 on a ring) and the path it has taken.
@@ -1533,6 +1540,8 @@ function M.onFireTear(_, tear)
     local spawner = tear.SpawnerEntity
     local player = spawner and spawner:ToPlayer()
     if not player or player:GetCollectibleNum(ID) <= 0 or not isActingPlayer(player) then return end
+    local hammer = ConchBlessing.mjolnir
+    if hammer and hammer.isFetusShot and hammer.isFetusShot(player, tear) then return end
     tear:GetData()[M.CARRIER] = true
     pending[#pending + 1] = { ref = EntityPtr(tear), owner = EntityPtr(player), x = tear.Position.X,
         y = tear.Position.Y, vx = tear.Velocity.X, vy = tear.Velocity.Y,
@@ -1692,7 +1701,7 @@ local function scan(frame)
             data[SEEN] = true
             -- a tear no shot made (spawned into the room) stays a tear: its sound comes back
             if data[MUTED] and not data[M.CARRIER] and not data[M.MADE] then unmute(entity) end
-            if not data[M.CARRIER] and not data[M.MADE] and entity.Visible ~= false
+            if not data[M.CARRIER] and not data[M.MADE] and not data.cbMjolnirFetus and entity.Visible ~= false
                 and (tonumber(entity.CollisionDamage) or 0) > 0 then
                 local player = tearOwner(entity)
                 if player and player:GetCollectibleNum(ID) > 0 and isActingPlayer(player) then

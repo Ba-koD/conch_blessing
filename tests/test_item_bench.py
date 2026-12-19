@@ -22,7 +22,7 @@ class BenchTests(unittest.TestCase):
             ModCallbacks = { MC_POST_UPDATE=1, MC_POST_GAME_STARTED=2, MC_POST_NEW_ROOM=3,
                 MC_EXECUTE_CMD=4, MC_INPUT_ACTION=5, MC_POST_TRIGGER_WEAPON_FIRED=6, MC_USE_ITEM=7,
                 MC_POST_RENDER=8, MC_POST_NPC_DEATH=9, MC_PRE_SPAWN_CLEAN_AWARD=10,
-                MC_POST_PICKUP_INIT=11, MC_POST_FIRE_TEAR=61 }
+                MC_POST_PICKUP_INIT=11, MC_POST_CURSE_EVAL=12, MC_POST_FIRE_TEAR=61 }
             ConchBlessing = { ItemData = {} }
             EntityType = { ENTITY_PICKUP=5 }
             PickupVariant = { PICKUP_COLLECTIBLE=100 }
@@ -71,6 +71,144 @@ class BenchTests(unittest.TestCase):
             drain()
             assert(#restarts == 3 and #order == 2)
             assert(output():find('suite END: 2 PASS, 0 FAIL, 2 SKIP',1,true))
+        """)
+
+    def test_floor_curses_only_change_in_isolated_benches_and_respect_explicit_cases(self):
+        self.run_lua("""
+            local eval=callbacks[12][1]
+            local ctx
+            bench.register({command='floor', build=function(p)
+                p.act(function(_,c) ctx=c end)
+                p.wait(2)
+                p.check('ran',function() return true,'ok' end)
+            end})
+            assert(eval(nil,127)==nil)
+            assert(bench.start('floor',true))
+            assert(eval(nil,127)==0)
+            tick(); tick()
+            for n=0,127 do assert(eval(nil,n)==0) end
+            ctx.floorCurseMask=2
+            assert(eval(nil,32)==0 and eval(nil,34)==2)
+            ctx.caseCtx={forceFloorCurse=1}
+            assert(eval(nil,34)==1)
+            ctx.caseCtx=nil
+            assert(eval(nil,34)==2)
+            tick(); tick()
+            assert(bench.isRunning() and eval(nil,127)==nil, 'leaked into final restart')
+            drain()
+            assert(bench.start('floor',false))
+            assert(eval(nil,127)==nil)
+            drain()
+            assert(bench.start('floor',true))
+            bench.stop()
+            assert(eval(nil,127)==nil)
+            drain()
+            bench.register({command='next',build=function(p) p.wait(1) end})
+            assert(bench.startSuite('suite',{'floor','next'}))
+            tick(); tick(); tick(); tick()
+            assert(eval(nil,127)==0,'suite hand-off must remain isolated')
+            drain()
+            assert(eval(nil,127)==nil)
+        """)
+
+    def test_environment_guard_observes_persistent_modifiers_before_fixture_and_only_once(self):
+        self.run_lua("""
+            local game, level, seeds = {Challenge=0}, {}, {}
+            Game=function() return game end
+            game.GetLevel=function() return level end
+            game.GetSeeds=function() return seeds end
+            game.GetDebugFlags=function() return game.debug end
+            level.GetCurses=function() return game.curse or 0 end
+            SeedEffect={SEED_NORMAL=0,SEED_SPEED=6,NUM_SEEDS=80}
+            seeds.HasSeedEffect=function(_,id) assert(id==6); return game.fast end
+            DebugFlag={INFINITE_HP=4,HIGH_DAMAGE=8,INFINITE_ITEM_CHARGES=128,HIGH_LUCK=256,QUICK_KILL=512}
+            local ran=0
+            bench.register({command='guard',build=function(p)
+                p.act(function() ran=ran+1; game.curse=2 end)
+                p.wait(1)
+                p.check('deliberate curse',function() return game.curse==2,'ok' end)
+            end})
+            local function run() assert(bench.start('guard',true)); drain() end
+            for _,flag in pairs(DebugFlag) do game.debug=flag; run() end
+            game.debug=64; game.fast=true; run()
+            game.fast=false; game.Challenge=7; run()
+            game.Challenge=0; game.curse=32; run()
+            assert(ran==0 and output():find('SEED_SPEED') and output():find('challenge=7')
+                and output():find('unexpected curses=32') and output():find('debug=HIGH_LUCK'), output())
+            game.curse=0; run()
+            assert(ran==1 and output():find('PASS deliberate curse'),output())
+            game.curse=0; game.GetDebugFlags=nil; game.GetSeeds=nil; run(); assert(ran==2)
+            game.Challenge=3; assert(bench.start('guard',false)); drain(); assert(ran==3)
+        """)
+
+    def test_mode_sweep_restores_original_difficulty_on_finish_and_cancel(self):
+        self.run_lua("""
+            PlayerType={PLAYER_ISAAC=0}; Challenge={CHALLENGE_NULL=0}
+            local modes={}
+            Isaac.StartNewGame=function(player,ch,mode)
+                assert(player==0 and ch==0)
+                modes[#modes+1]=mode
+                pendingRestart=true
+            end
+            bench.register({command='sweep',build=function(p)
+                p.act(function(_,c) c.restoreDifficulty=#modes end)
+                p.wait(2)
+                p.check('done',function() return true,'ok' end)
+            end})
+            assert(bench.start('sweep',true));drain()
+            assert(bench.start('sweep',true));tick();tick()
+            assert(bench.stop())
+            dispatch(ModCallbacks.MC_POST_RENDER)
+            drain()
+            assert(#modes==2 and modes[1]==0 and modes[2]==1 and #restarts==2)
+        """)
+
+    def test_water_probe_checks_actual_destination_and_never_warps_into_the_mineshaft(self):
+        self.run_lua("""
+            local plans={}
+            local S={rows={}}
+            S.add=function(_,name,_,fn)
+                S.rows[#S.rows+1]={}
+                plans[name]=fn
+            end
+            package.loaded['scripts.dev.item_scenarios']=S
+            package.loaded['scripts.dev.item_test_support']={}
+            LevelStage={STAGE1_2=2,STAGE2_2=4}
+            StageType={STAGETYPE_REPENTANCE=4,STAGETYPE_REPENTANCE_B=5}
+            RoomSubType={MINESHAFT_LOBBY=11}
+            require('scripts.dev.dragon_water_probe')
+            local level={stage=4,kind=4,curse=0}
+            local desc={}
+            for i=1,3 do
+                desc[i]={Data={Subtype=i==2 and 11 or 1,Variant=10000+i},ListIndex=i,SafeGridIndex=40+i}
+            end
+            function level:GetStage() return self.stage end
+            function level:GetStageType() return self.kind end
+            function level:GetCurses() return self.curse end
+            function level:GetRooms() return {Size=#desc,Get=function(_,i) return desc[i+1] end} end
+            function level:GetRoomByIdx(idx,dim)
+                if dim==(idx==43 and 1 or 0) then return desc[idx-40] end
+            end
+            local game={GetLevel=function() return level end,
+                GetSeeds=function() return {GetStartSeedString=function() return 'TEST' end} end}
+            Game=function() return game end
+            local ops={}
+            local function skip() end
+            plans.water_mines({act=function(fn) ops[#ops+1]=fn end,section=skip,require=skip,
+                waitUntil=skip,wait=skip,check=skip},42)
+            local ctx={floor='4c'}
+            ops[3](nil,ctx)
+            assert(#ctx.list==1 and ctx.list[1].grid==41 and ctx.skipped==2)
+            ctx.floor='4d'
+            assert(not pcall(ops[3],nil,ctx),'wrong floor must fail')
+            level.kind=5; level.curse=32
+            assert(not pcall(ops[3],nil,ctx),'rerouted floor must fail')
+            level.curse=0
+            ops[3](nil,ctx)
+            assert(#ctx.list==1 and ctx.skipped==2)
+            level.stage=2;ctx.floor='2d'
+            ops[3](nil,ctx)
+            assert(#ctx.list==3 and ctx.list[3].dim==1 and ctx.skipped==0)
         """)
 
     def test_a_bench_without_checks_reports_measured_not_passing(self):
@@ -409,7 +547,10 @@ class BenchTests(unittest.TestCase):
                     total=total+1
                 end
             end
-            assert(total==210,'update the documented synergy inventory when it changes')
+            assert(total==215,'update the documented synergy inventory when it changes')
+            local fields=probe.scenarios.coverage.MJOLNIR
+            assert(fields.strange_attractor=='cb test mjolnir attractor' and fields.lump_of_coal=='cb test mjolnir coal')
+            assert(not fields.nine_volt and not fields.technology_zero)
             for _,name in ipairs({'cb test kronos detail','cb test live_eye detail','cb test appraisal detail'}) do
                 bench.register({command=name,build=function() end})
             end
@@ -460,7 +601,14 @@ class BenchTests(unittest.TestCase):
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'kronos detail')
             assert(started=='cb test kronos detail')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'all')
-            assert(label=='cb test' and #selected==570,'update the documented suite count when it changes (got '..#selected..')')
+            assert(label=='cb test' and #selected==580,'update the documented suite count when it changes (got '..#selected..')')
+            local chargeCount=0
+            for _,command in ipairs(selected) do
+                if command=='cb test mjolnir techcharge' then chargeCount=chargeCount+1 end
+            end
+            assert(chargeCount==1,'the charge and laser path regression runs once in the default suite')
+            dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test dragon')
+            assert(table.concat(selected,'|')=='cb test dragon lifecycle|cb test dragon boss_armor')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'rat characters')
             assert(label=='cb test rat characters' and #selected==34,'every selectable character once')
             for _,name in ipairs(selected) do assert(name:match('^cb test rat same_')) end
@@ -1031,6 +1179,7 @@ class BenchTests(unittest.TestCase):
         self.run_lua("""
             C=require('scripts.dev.item_test_combat')
             ConchBlessing.ItemData.AZURE_DRAGON={entity={variant=778}}
+            DamageFlag={DAMAGE_IGNORE_ARMOR=1<<30}
             -- Lightning is 55% of damage; one bolt per enemy every 5 * (MaxFireDelay + 1) updates (55 at the base).
             ConchBlessing.azureDragon={data={lightningDamageMultiplier=0.55,parts={}},
                 _test={strikeCooldownFor=function(delay) return 5*((delay or 10)+1) end}}
@@ -1061,7 +1210,11 @@ class BenchTests(unittest.TestCase):
                         end
                         H.dragonHits=function(target,atLeast)
                             local out={}
-                            for _,h in ipairs(log[target] or {}) do if not atLeast or h[1]>=atLeast then out[#out+1]={amount=h[1],frame=h[2],dragon=h[3]} end end
+                            for _,h in ipairs(log[target] or {}) do
+                                if not atLeast or h[1]>=atLeast then
+                                    out[#out+1]={amount=h[1],frame=h[2],dragon=h[3],flags=h[1]>=2.5 and 1<<30 or 0}
+                                end
+                            end
                             return out
                         end
                         H.dragonDamage=function(target) local sum=0 for _,h in ipairs(log[target] or {}) do sum=sum+h[1] end return sum end

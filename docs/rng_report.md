@@ -391,10 +391,10 @@ the Live Eye collectible RNG of the tear's owner, so the effective odds equal th
 ## 12. Dragon bolts and twisters
 
 Bolts are not random in number: while enemies are present they strike tears / 5 x copies held
-times a second (`scripts/items/collectibles/dragon.lua:36`), from the tears stat `30 / (MaxFireDelay + 1)`, without counting shots.
-With 2 or more copies (`scripts/items/collectibles/dragon.lua:46`) each strike rolls `RandomFloat() < 0.05`
-(`scripts/items/collectibles/dragon.lua:45`) on the holder's Dragon collectible RNG and rises as a twister instead, unless
-5 twisters already stand (`scripts/items/collectibles/dragon.lua:47`). The roll is a single draw, so the odds equal the constant.
+times a second (`scripts/items/collectibles/dragon.lua:39`), from the tears stat `30 / (MaxFireDelay + 1)`, without counting shots.
+With 2 or more copies (`scripts/items/collectibles/dragon.lua:49`) each strike rolls `RandomFloat() < 0.05`
+(`scripts/items/collectibles/dragon.lua:48`) on the holder's Dragon collectible RNG and rises as a twister instead, unless
+5 twisters already stand (`scripts/items/collectibles/dragon.lua:50`). The roll is a single draw, so the odds equal the constant.
 
 | Copies | Twisters standing | Exact P (twister) | Measured |
 |---|---|---|---|
@@ -413,7 +413,7 @@ With 2 or more copies (`scripts/items/collectibles/dragon.lua:46`) each strike r
 
 Each strike is aimed at a random enemy and catches it when its fourth roll (after the enemy,
 angle and distance) is `RandomFloat() < clamp(0.5 + 0.05 * Luck, 0.1, 1)` on the holder's
-Dragon RNG (`scripts/items/collectibles/dragon.lua:40`, `scripts/items/collectibles/dragon.lua:41`, `scripts/items/collectibles/dragon.lua:42`); a miss lands just past the bolt's reach.
+Dragon RNG (`scripts/items/collectibles/dragon.lua:43`, `scripts/items/collectibles/dragon.lua:44`, `scripts/items/collectibles/dragon.lua:45`); a miss lands just past the bolt's reach.
 
 | Luck | Exact P (catches its enemy) | Measured |
 |---|---|---|
@@ -601,20 +601,20 @@ Every 4 updates (swordInterval, `scripts/items/collectibles/jobs_blessing.lua:11
 ## 21. Mjolnir swing lightning
 
 Each enemy a swing hits rolls on its own: lightning when `RandomFloat()` on the holder's Mjolnir collectible
-RNG is below boltChance = 0.2 (`scripts/items/collectibles/mjolnir.lua:48`) plus boltChancePerLuck = 0.04 (`scripts/items/collectibles/mjolnir.lua:49`) per
+RNG is below boltChance = 0.2 (`scripts/items/collectibles/mjolnir.lua:88`) plus boltChancePerLuck = 0.04 (`scripts/items/collectibles/mjolnir.lua:89`) per
 point of luck. There is no clamp (no caps): from luck 20 every hit strikes, at luck -5 or lower none does.
 
 | Luck | Exact P (lightning) | Measured |
 |---|---|---|
 | -10 | **0%** | 0.000% |
 | -5 | **0%** | 0.000% |
-| -2 | **12%** | 12.098% |
-| 0 | **20%** | 19.922% |
-| 1 | **24%** | 23.997% |
-| 3 | **32%** | 31.918% |
-| 5 | **40%** | 40.001% |
-| 10 | **60%** | 59.899% |
-| 15 | **80%** | 79.957% |
+| -2 | **12%** | 12.076% |
+| 0 | **20%** | 19.906% |
+| 1 | **24%** | 24.004% |
+| 3 | **32%** | 31.925% |
+| 5 | **40%** | 39.993% |
+| 10 | **60%** | 59.918% |
+| 15 | **80%** | 79.981% |
 | 20 | **100%** | 100.000% |
 | 25 | **100%** | 100.000% |
 

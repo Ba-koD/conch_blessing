@@ -1,6 +1,85 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 local S = require("scripts.dev.item_scenarios")
 local H = require("scripts.dev.item_test_support")
+local DamageOracle = require("scripts.dev.damage_oracle")
+require("scripts.dev.dragon_water_probe")
+
+-- Hush's native armor must actually reduce ordinary damage before its HP can
+-- prove that a real Dragon bolt and its room shock both bypass that armor.
+S.add("DRAGON", "boss_armor", { damage = true }, function(plan, id)
+    local power = 500
+    local function ready(player, ctx)
+        local ok, why = H.targetReady(ctx.target)
+        if not ok then return false, why end
+        local distance = player.Position:Distance(ctx.target.Position)
+        return Game():GetLevel():GetCurrentRoomIndex() == ctx.index and ctx.target:IsBoss()
+            and distance > player.Size + ctx.target.Size and ctx.target.HitPoints > power * 2,
+            string.format("Hush HP=%.3f distance=%.1f", ctx.target.HitPoints, distance)
+    end
+    plan.require("applied damage and armor flag available", function()
+        return ModCallbacks.MC_POST_ENTITY_TAKE_DMG and DamageFlag.DAMAGE_IGNORE_ARMOR and true or nil,
+            "requires post-damage and DAMAGE_IGNORE_ARMOR"
+    end)
+    plan.act(function(player, ctx)
+        local room = Game():GetRoom()
+        ctx.index = Game():GetLevel():GetCurrentRoomIndex()
+        player.Position = room:GetCenterPos() + Vector(-180, 0)
+        room:SetClear(false)
+        for i = 0, DoorSlot.NUM_DOOR_SLOTS - 1 do
+            local door = room:GetDoor(i)
+            if door then door:Close(true) end
+        end
+        local at = room:GetCenterPos() + Vector(100, 0)
+        ctx.target = Isaac.Spawn(EntityType.ENTITY_HUSH, 0, 0, at, Vector.Zero, nil):ToNPC()
+        ctx.target:AddEntityFlags(EntityFlag.FLAG_FREEZE)
+        ctx.target.CollisionDamage = 0
+        ctx.target.EntityCollisionClass = EntityCollisionClass.ENTCOLL_PLAYEROBJECTS
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        table.insert(ctx.cleanupFns, function() H.recordPlayerHits(false) end)
+    end)
+    -- As in Wrong Answer Note's armor control, allow the initial 120-update
+    -- protection window to expire before measuring sustained boss armor.
+    plan.wait(150)
+    plan.require("Hush is vulnerable and separated from the player", ready)
+    plan.act(function(player, ctx)
+        ctx.controlHP = ctx.target.HitPoints
+        H.recordPlayerHits(true)
+        ctx.target:TakeDamage(power, 0, EntityRef(player), 0)
+    end)
+    plan.wait(6)
+    plan.require("ordinary damage was reduced by Hush's armor", function(_, ctx)
+        local hits = H.playerHits(ctx.target)
+        local loss = ctx.controlHP - ctx.target.HitPoints
+        return #hits == 1 and hits[1].flags & DamageFlag.DAMAGE_IGNORE_ARMOR == 0 and loss > 0 and loss < power,
+            string.format("ordinary=%d HP loss=%.4f hits=%d", power, loss, #hits)
+    end)
+    plan.act(function(player, ctx)
+        player:AddCollectible(id, 0, false)
+        player.Damage, player.Luck = power, 10
+        ctx.before = ctx.target.HitPoints
+        H.recordPlayerHits(true)
+    end)
+    plan.require("same boss, guaranteed direct hit and matching attack power", function(player, ctx)
+        local ok, why = ready(player, ctx)
+        return ok and player.Damage == power and player.Luck >= 10,
+            string.format("%s damage=%.3f luck=%.1f", why, player.Damage, player.Luck)
+    end)
+    plan.waitUntil(function(_, ctx) return #H.playerHits(ctx.target) > 0 end, 100, "first natural Dragon strike")
+    plan.act(function(player) player:RemoveCollectible(id) end)
+    plan.wait(6)
+    plan.check("Hush loses full direct and room damage on the same update", function(_, ctx)
+        local hits = H.playerHits(ctx.target)
+        local same, detail = DamageOracle.hpSum(ctx.before, ctx.target.HitPoints, { power, power / 10 })
+        local observed = {}
+        for _, hit in ipairs(hits) do
+            observed[#observed + 1] = string.format("%.3f@%d flags=%d", hit.amount, hit.frame, hit.flags)
+        end
+        return same and #hits == 2 and hits[1].frame == hits[2].frame
+            and hits[1].amount == power and hits[2].amount == power / 10
+            and hits[1].flags & hits[2].flags & DamageFlag.DAMAGE_IGNORE_ARMOR ~= 0,
+            detail .. " applied=" .. table.concat(observed, ", ")
+    end)
+end)
 
 for key,spec in pairs({FIRE_BREATH={data="__ConchFireBreath",luck=20,flag="FLAG_BURN",duration=120,countdown="GetBurnCountdown"},
     ICE_BREATH={data="__ConchIceBreath",luck=100,flag="FLAG_FREEZE",duration=60,countdown="GetFreezeCountdown"}}) do

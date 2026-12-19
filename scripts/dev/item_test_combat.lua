@@ -138,6 +138,11 @@ local function amounts(list)
     return out
 end
 
+local function ignoresArmor(hit)
+    local flag = DamageFlag and DamageFlag.DAMAGE_IGNORE_ARMOR
+    return flag ~= nil and (hit.flags or 0) & flag ~= 0
+end
+
 -- Azure Dragon (console only): one long familiar per copy, no flight or spectral tears. Contact 5%
 -- of damage per tick; lightning for 55% of the damage on every enemy its snout
 -- runs into, once every 5 / tears seconds each per dragon. The
@@ -230,7 +235,9 @@ C.AZURE_DRAGON = { stage = function(plan, _, n)
             local bolts = H.dragonHits(target, player.Damage * 0.25)
             if #bolts > 0 then struck = struck + 1 end
             for _, bolt in ipairs(bolts) do
-                if not H.near(bolt.amount, expected) then wrong[#wrong + 1] = i .. ":bolt " .. bolt.amount end
+                if not H.near(bolt.amount, expected) or not ignoresArmor(bolt) then
+                    wrong[#wrong + 1] = i .. ":bolt " .. bolt.amount .. " flags=" .. tostring(bolt.flags)
+                end
             end
             -- Every HP point lost is a recorded dragon hit (lightning plus body contact).
             local same, detail = DamageOracle.hpSum(ctx.hp[i], target.HitPoints, amounts(H.dragonHits(target)))
@@ -305,8 +312,8 @@ end }
 -- per copy, on their own. A bolt catches its enemy only as often as the holder's
 -- luck allows (50% at Isaac's luck 0), so strikes are counted from the weather's
 -- own bolt counter, never from hits. The holder never shoots here, so every hit
--- whose source is the player itself is the weather's: bolts for 1x damage,
--- twister touches for 5%. Rain and the dim room are visual only; the rain loop
+-- whose source is the player itself is the weather's: direct hits for 1x,
+-- room shocks for 10%, twister touches for 5%. The rain loop
 -- and the hit odds are covered offline and by cb test rng.
 local WEATHER_SPOTS = { { -220, -100 }, { 0, 110 }, { 220, -100 } }
 local function pinWeatherTargets(ctx)
@@ -327,9 +334,25 @@ local function watchTwisters(ctx)
     end
 end
 
-C.DRAGON = { stage = function(plan, _, n)
+C.DRAGON = { prepare = function(plan)
+    plan.act(function(_, ctx)
+        local room = Game():GetRoom()
+        if type(room.GetWaterAmount) == "function" and type(room.SetWaterAmount) == "function" then
+            ctx.originalWater = room:GetWaterAmount()
+        end
+    end)
+end, stage = function(plan, _, n)
     plan.section(string.format("DRAGON / weather with %d cop%s", n, n == 1 and "y" or "ies"),
         n > 0 and "rain falls and the room is dimmed as if under dark clouds" or "no rain and the room's own light")
+    plan.check("native water follows the storm and returns to its original level", function(_, ctx)
+        if ctx.originalWater == nil then return nil, "native water API unavailable" end
+        local room = Game():GetRoom()
+        local expected = n > 0 and math.max(1, ctx.originalWater) or ctx.originalWater
+        local level = room:GetWaterAmount()
+        return H.near(level, expected) and (n == 0 or room:HasWater()),
+            string.format("original=%.3f expected=%.3f actual=%.3f HasWater=%s",
+                ctx.originalWater, expected, level, tostring(room:HasWater()))
+    end)
     plan.act(function(player, ctx)
         H.isolateAttack()
         ctx.center = Game():GetRoom():GetCenterPos()
@@ -385,24 +408,45 @@ C.DRAGON = { stage = function(plan, _, n)
     if n > 0 then
         plan.check("every bolt hits for 1x current damage and HP loss matches", function(player, ctx)
             local wrong = {}
-            for _, hit in ipairs(H.playerHits(nil, player.Damage * 0.5)) do
-                if not H.near(hit.amount, player.Damage) then wrong[#wrong + 1] = "bolt " .. hit.amount end
-            end
+            local bolts = ConchBlessing.dragon._sky.bolts - ctx.boltsStart
             for i, target in ipairs(ctx.targets) do
-                local same, detail = DamageOracle.hpSum(ctx.hp[i], target.HitPoints, amounts(H.playerHits(target)))
+                local hits, shocks = H.playerHits(target), 0
+                for _, hit in ipairs(hits) do
+                    if H.near(hit.amount, player.Damage * 0.10) and ignoresArmor(hit) then
+                        shocks = shocks + 1
+                    elseif not (H.near(hit.amount, player.Damage) and ignoresArmor(hit))
+                        and not (H.near(hit.amount, player.Damage * 0.05) and not ignoresArmor(hit)) then
+                        wrong[#wrong + 1] = i .. ":unexpected " .. hit.amount .. " flags=" .. tostring(hit.flags)
+                    end
+                end
+                if shocks ~= bolts then
+                    wrong[#wrong + 1] = string.format("%d:10%% shocks=%d expected=%d", i, shocks, bolts)
+                end
+                local same, detail = DamageOracle.hpSum(ctx.hp[i], target.HitPoints, amounts(hits))
                 if not same then wrong[#wrong + 1] = i .. ":" .. detail end
             end
-            return #wrong == 0, "wrong=" .. (#wrong > 0 and table.concat(wrong, ",") or "none")
+            return bolts > 0 and #wrong == 0, string.format("bolts=%d expected 10%% shocks per target=%d wrong=%s",
+                bolts, bolts, #wrong > 0 and table.concat(wrong, ",") or "none")
         end)
     end
     local weather = ConchBlessing.dragon and ConchBlessing.dragon.data
     if n >= (weather and weather.twisterMinCopies or 2) then
+        -- A natural twister from the rate window may already be fading.
+        -- Wait with no eligible targets so we measure a fresh one below.
+        local function drained(player)
+            player.Position = Game():GetRoom():GetCenterPos()
+            return #ConchBlessing.dragon._twisters == 0, "twisters still standing"
+        end
+        plan.waitUntil(drained, 200, "earlier twisters have cleared")
         -- Twister mechanics with the chance forced to 1 for this check only; the
         -- 5% roll itself is measured by cb test rng and rng_report.py.
         plan.act(function(player, ctx)
             ctx.chance = ConchBlessing.dragon.data.twisterChance
+            ctx.cleanupFns = ctx.cleanupFns or {}
+            local original = ctx.chance
+            table.insert(ctx.cleanupFns, function() ConchBlessing.dragon.data.twisterChance = original end)
             ConchBlessing.dragon.data.twisterChance = 1
-            ctx.twister, ctx.most = nil, 0
+            ctx.twister, ctx.most, ctx.waited = nil, 0, 0
             H.recordPlayerHits(true)
             setTangible(ctx.targets, true)
         end)
@@ -443,7 +487,7 @@ C.DRAGON = { stage = function(plan, _, n)
             local expected = player.Damage * ConchBlessing.dragon.data.twisterDamagePercent
             local touches, odd = 0, 0
             for _, hit in ipairs(H.playerHits(ctx.puller)) do
-                if hit.amount < player.Damage * 0.5 then
+                if not ignoresArmor(hit) then
                     touches = touches + 1
                     if not H.near(hit.amount, expected) then odd = odd + 1 end
                 end
@@ -453,13 +497,10 @@ C.DRAGON = { stage = function(plan, _, n)
         plan.check("never more than five twisters at once", function(_, ctx)
             return ctx.most <= ConchBlessing.dragon.data.twisterLimit, "most=" .. ctx.most
         end)
-        plan.waitUntil(function(player)
-            player.Position = Game():GetRoom():GetCenterPos()
-            for _, twister in ipairs(ConchBlessing.dragon._twisters) do
-                if twister.age < ConchBlessing.dragon.data.twisterTicks + ConchBlessing.dragon.data.twisterEndTicks - 1 then return false, "twisters still standing" end
-            end
-            return true
-        end, 200, "the twisters run their five seconds")
+        -- Close the contact window. Otherwise the storm can keep spawning
+        -- younger twisters while the ones we measured finish fading.
+        plan.act(function(_, ctx) setTangible(ctx.targets, false) end)
+        plan.waitUntil(drained, 200, "the twisters run their five seconds")
     end
     plan.act(function(_, ctx)
         if ctx.chance then ConchBlessing.dragon.data.twisterChance = ctx.chance end

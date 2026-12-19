@@ -1,7 +1,7 @@
 """Azure Dragon (console-only familiar) shipped Lua with engine doubles; real HP and art remain in-game.
 
 Expected values come from the item's design: contact 5% of damage per tick per
-enemy, lightning on every enemy the snout runs into for 5x damage (once
+enemy, armor-piercing lightning on every enemy the snout runs into for 55% damage (once
 every 5 / tears seconds each, one dragon per copy), 5x more on bosses, BFFS
 doubling, no flight or spectral tears, and cosmetic sparks along the body.
 Motion contracts: the head turns smoothly and keeps up, the body stays on the
@@ -36,6 +36,7 @@ class AzureDragonContracts(unittest.TestCase):
             CacheFlag={CACHE_FAMILIARS=1,CACHE_FLYING=2,CACHE_TEARFLAG=4}
             TearFlags={TEAR_SPECTRAL=8}
             EntityFlag={FLAG_FRIENDLY=1}
+            DamageFlag={DAMAGE_IGNORE_ARMOR=1<<30}
             EntityCollisionClass={ENTCOLL_NONE=0,ENTCOLL_ALL=4}
             EntityGridCollisionClass={GRIDCOLL_NONE=0}
             EntityType={ENTITY_FAMILIAR=3}
@@ -99,7 +100,9 @@ class AzureDragonContracts(unittest.TestCase):
                 function e:IsDead() return self.dead==true end
                 function e:HasEntityFlags(f) return f==1 and self.friendly==true end
                 function e:IsBoss() return self.boss==true end
-                function e:TakeDamage(amount,flags,source) self.hits[#self.hits+1]={amount=amount,frame=frame,source=source.Entity} end
+                function e:TakeDamage(amount,flags,source)
+                    self.hits[#self.hits+1]={amount=amount,flags=flags,frame=frame,source=source.Entity}
+                end
                 entities[#entities+1]=e
                 return e
             end
@@ -192,10 +195,31 @@ class AzureDragonContracts(unittest.TestCase):
             assert(#a>=2 and #b>=2, 'the dragon keeps running into both: '..#a..','..#b)
             for _,h in ipairs(a) do near(h.amount,5.5,1e-9); assert(h.source==f) end
             for _,h in ipairs(b) do near(h.amount,27.5,1e-9) end
+            for _,target in ipairs({e,boss}) do
+                for _,h in ipairs(target.hits) do
+                    assert(h.source==f and h.flags==(h.amount>=2 and 1<<30 or 0))
+                end
+            end
             for _,list in ipairs({a,b}) do
                 for i=2,#list do assert(list[i].frame-list[i-1].frame>=T.strikeCooldownFor(p.MaxFireDelay), 'once per 5 / tears seconds per enemy') end
             end
             assert(#sounds>=4 and sounds[1].id==901 and shakes>=4, 'thunder and a shake with each bolt')
+        ''')
+
+    def test_wet_boss_bolt_shares_its_full_multiplier_and_keeps_familiar_as_source(self):
+        self.run_lua('''
+            function room:HasWater() return true end
+            local p=makePlayer(); p.items=1; p.Damage=10; local f=makeFamiliar(p); D.onFamiliarInit(nil,f)
+            for i=1,60 do tick(f) end
+            local boss=enemy(0,0,{size=10,boss=true})
+            for i=1,600 do
+                boss.Position=p.Position+Vector(160,50); tick(f)
+                if shakes>0 then break end
+            end
+            local hits={}
+            for _,h in ipairs(boss.hits) do if h.flags==1<<30 then hits[#hits+1]=h end end
+            assert(#hits==2 and hits[1].source==f and hits[2].source==f)
+            near(hits[1].amount,27.5,1e-9); near(hits[2].amount,2.75,1e-9)
         ''')
 
     def test_no_lightning_without_the_snout_touching(self):

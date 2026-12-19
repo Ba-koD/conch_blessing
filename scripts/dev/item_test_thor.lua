@@ -693,7 +693,7 @@ S.add("MJOLNIR", "thor_chain", { core = true }, function(plan, id)
         B().swing(plan, "swing " .. i .. " at a, b and c beyond it, every roll failing", B().CHAIN, 2, 30)
         plan.check("swing " .. i .. ": a struck 5x; b and c each a weak hit and a 5x bolt, paralysed; far nothing; no roll", function(player, ctx)
             local w, b, text = B().chainTally(player, ctx, 5 * player.Damage)
-            local freeze = ConchBlessing.mjolnir.data.weakFreeze
+            local freeze = 15 -- half a second at 30 updates/s
             return b.a == 1 and w.b == 1 and w.c == 1 and b.b == 1 and b.c == 1 and w.far + b.far == 0
                 and ctx.frozen.b == freeze and ctx.frozen.c == freeze and ctx.rolled == 0, text
         end)

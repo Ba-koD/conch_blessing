@@ -17,10 +17,13 @@ class DamageWindows(unittest.TestCase):
             EntityType.ENTITY_FAMILIAR=3
             EntityCollisionClass={ENTCOLL_NONE=0,ENTCOLL_ALL=4}
             EntityFlag={FLAG_NO_TARGET=2,FLAG_NO_STATUS_EFFECTS=1}
+            DamageFlag={DAMAGE_IGNORE_ARMOR=1<<30}
             CollectibleType=CollectibleType or {}; CollectibleType.COLLECTIBLE_BFFS=247
             local V={}
             V.__index=V
             V.__add=function(a,b) return setmetatable({X=a.X+b.X,Y=a.Y+b.Y},V) end
+            V.__mul=function(a,b) return Vector(a.X*b,a.Y*b) end
+            function V:Distance(b) return math.sqrt((self.X-b.X)^2+(self.Y-b.Y)^2) end
             Vector=setmetatable({},{__call=function(_,x,y) return setmetatable({X=x,Y=y},V) end})
             Vector.Zero=Vector(0,0)
             Game=function() return {GetFrameCount=function() return frame end,
@@ -72,9 +75,9 @@ class DamageWindows(unittest.TestCase):
             end
             pending={}
             -- Deferred, float32 HP: a hit dispatched in one update lands in HP the next.
-            function hit(target,amount,source)
+            function hit(target,amount,source,flags)
                 amount=f32(amount)
-                dispatch(41,target,amount,0,{Entity=source},0,nil)
+                dispatch(41,target,amount,flags or 0,{Entity=source},0,nil)
                 pending[#pending+1]={target=target,amount=amount}
             end
             function commit(scale)
@@ -104,7 +107,7 @@ class DamageWindows(unittest.TestCase):
                         -- Body contact every update, lightning every 55 per enemy.
                         hit(t,0.175,dragon)
                         age[t]=(age[t] or 0)+1
-                        if age[t]%55==index then hit(t,1.925,dragon) end
+                        if age[t]%55==index then hit(t,1.925,dragon,1<<30) end
                     end
                 end
             end)
@@ -137,8 +140,11 @@ class DamageWindows(unittest.TestCase):
             assert(timedOut and timedOut:find('no dragon hit in flight before the HP window',1,true),tostring(timedOut))
         ''')
 
-    def weather(self, scale=1):
+    def weather(self, scale=1, shock=0.35, flags=1 << 30, copies=1):
         self.lua.globals().lossScale = scale
+        self.lua.globals().shock = shock
+        self.lua.globals().shockFlags = flags
+        self.lua.globals().shockCopies = copies
         self.run_lua('''
             C=require('scripts.dev.item_test_combat')
             ConchBlessing.dragon={data={tearsDivisor=5,twisterMinCopies=2},_sky={bolts=0},_twisters={}}
@@ -151,7 +157,13 @@ class DamageWindows(unittest.TestCase):
                 updates=updates+1
                 -- Two twisters stand on the third target; a bolt every 55 updates on the first.
                 if targets[3] then hit(targets[3],0.175,player); hit(targets[3],0.175,player) end
-                if updates%55==0 then ConchBlessing.dragon._sky.bolts=ConchBlessing.dragon._sky.bolts+1; hit(targets[1],3.5,player) end
+                if updates%55==0 then
+                    ConchBlessing.dragon._sky.bolts=ConchBlessing.dragon._sky.bolts+1
+                    if updates==55 then hit(targets[1],3.5,player,1<<30) end -- the next bolt misses
+                    for _,t in ipairs(targets) do
+                        for _=1,shockCopies do hit(t,shock,player,shockFlags) end
+                    end
+                end
             end)
         ''')
 
@@ -163,11 +175,58 @@ class DamageWindows(unittest.TestCase):
             assert(r and r.pass,tostring(r and r.detail))
         ''')
 
+    def test_weather_twister_window_drains_old_and_new_storms_without_refreshing(self):
+        self.run_lua('''
+            local C=require('scripts.dev.item_test_combat')
+            local d={tearsDivisor=5,twisterMinCopies=2,twisterChance=0.05,
+                twisterDamagePercent=0.05,twisterLimit=5}
+            local live={}
+            ConchBlessing.dragon={data=d,_sky={bolts=0},_twisters=live}
+            local t,forced,extra=0,false,0
+            local results,timeout=runStage(C.DRAGON.stage,2,function()
+                commit()
+                for i=#live,1,-1 do
+                    live[i].age=live[i].age+1
+                    if live[i].age>=158 then table.remove(live,i) end
+                end
+                if not targets[1] or targets[1].EntityCollisionClass~=4 then return end
+                t=t+1
+                if t==149 then -- late arrival in the first measurement
+                    live[1]={age=0,position=Vector(200,180)}
+                elseif d.twisterChance==1 and not forced then
+                    assert(#live==0,'stale twister in forced check')
+                    forced=true
+                    live[1]={age=0,position=Vector(320,280)}
+                elseif forced and #live>0 then
+                    targets[2].Position=live[1].position
+                    hit(targets[2],0.175,player)
+                    if live[#live].age>=30 then -- repeat every second while targets are present
+                        extra=extra+1
+                        live[#live+1]={age=0,position=Vector(320,280)}
+                    end
+                end
+            end)
+            assert(not timeout,timeout)
+            assert(forced and extra==0 and #live==0 and d.twisterChance==0.05)
+            assert(results['the twister stays where it rose and pulls enemies in'].pass)
+            assert(results['a twister hurts what it touches for 5% of damage a tick'].pass)
+        ''')
+
     def test_weather_hp_trimmed_after_the_applied_callback_is_caught(self):
         self.weather(scale=0.99)
         self.run_lua('''
             assert(not results['every bolt hits for 1x current damage and HP loss matches'].pass)
         ''')
+
+    def test_weather_rejects_missing_duplicate_weak_or_armored_shocks(self):
+        for change in (dict(copies=0), dict(copies=2), dict(shock=0.34), dict(flags=0)):
+            with self.subTest(change=change):
+                self.weather(**change)
+                self.run_lua('''
+                    assert(timedOut==nil,timedOut)
+                    local r=results['every bolt hits for 1x current damage and HP loss matches']
+                    assert(not r.pass and r.detail:find('10% shocks=',1,true),r.detail)
+                ''')
 
 
 class BreathIsolation(unittest.TestCase):

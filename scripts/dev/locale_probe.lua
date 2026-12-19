@@ -252,6 +252,19 @@ local function build(plan)
             local first = Locale.get("items.LIVE_EYE.eid", ctx.localeLanguage)[1]
             return describe(ConchBlessing.ItemData.LIVE_EYE.id):find(first, 1, true) == 1, first
         end)
+        plan.check(lang .. ": Dragon has one weather line and a yellow water rule", function(_, ctx)
+            if not EID then return nil, "EID is not installed" end
+            local room = Game():GetRoom()
+            local water = type(room.GetWaterAmount) == "function" and type(room.SetWaterAmount) == "function"
+            local opening = Locale.textIn(ctx.localeLanguage, water and "ui.eid.dragon_water" or "ui.eid.dragon_rain")
+            local text = describe(ConchBlessing.ItemData.DRAGON.id)
+            local lines = Locale.get("items.DRAGON.eid", ctx.localeLanguage)
+            -- EID receives the locale rows joined with newlines, and each
+            -- following row starts with its own bullet marker.
+            local expected = opening .. "\n" .. table.concat(lines, "\n", 2)
+            return #lines == 6 and text:find(expected, 1, true) == 1 and not contains(text, "%DRAGON_WATER%")
+                and contains(lines[5], "{{ColorYellow}}") and lines[5]:sub(-6) == "{{CR}}", text
+        end)
         plan.check(lang .. ": Kronos base EID shows its live projectile-ignore chance", function(_, ctx)
             if not EID then return nil, "EID is not installed" end
             local template = Locale.get("items.KRONOS.eid", ctx.localeLanguage)[3]

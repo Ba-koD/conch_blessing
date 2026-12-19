@@ -1416,17 +1416,16 @@ ConchBlessing.ItemData = {
         -- that go with nothing in their place stay overrides: Spirit Sword,
         -- 지뢰, which turns the bone off but is set before the club, so its
         -- mines never come, Dr. Fetus, whose bomb is taken away (user:
-        -- "Dr. Fetus는 일단 무효화해줄수있나?"), and C Section, whose fetuses the
-        -- throw replaces with nothing of its own left (user: "C section도
-        -- 무효화일텐데"; `cb test mjolnir matrix`: no fetus with a tap or a charge).
+        -- "Dr. Fetus는 일단 무효화해줄수있나?"). C Section hands the hammer to its fetuses.
         -- Brimstone, Cursed Eye and Chocolate Milk: their charged attack goes,
         -- the charge is Mjolnir's own throw (user: "~에 의해 무효화라고 적어야할것들이
         -- 시너지로들어가있는게"; `cb test mjolnir matrix`). With 파동 Brimstone
         -- comes back as the waves' (the `wave` line). Technology also carries
         -- it in the tether and Tech X in the planted ring, hiding that override.
-        eidOverrides = { "SPIRIT_SWORD", "own:LANDMINE", "DR_FETUS", "C_SECTION",
+        eidOverrides = { "SPIRIT_SWORD", "own:LANDMINE", "DR_FETUS",
             { "BRIMSTONE", unless = { "own:WAVE", "TECHNOLOGY", "TECH_X" } }, "CURSED_EYE", "CHOCOLATE_MILK" },
         synergies = {
+            [{ id = CollectibleType.COLLECTIBLE_C_SECTION, type = "collectible" }] = "c_section",
             [{ id = Isaac.GetItemIdByName("Wave"), type = "collectible" }] = "wave",
             [{ id = CollectibleType.COLLECTIBLE_EPIC_FETUS, type = "collectible" }] = "epic_fetus",
             [{ id = CollectibleType.COLLECTIBLE_FLAT_STONE, type = "collectible" }] = "flat_stone",
@@ -1445,6 +1444,10 @@ ConchBlessing.ItemData = {
             [{ id = CollectibleType.COLLECTIBLE_TERRA, type = "collectible" }] = "terra",
             [{ id = CollectibleType.COLLECTIBLE_SULFURIC_ACID, type = "collectible" }] = "sulfuric_acid",
             [{ id = CollectibleType.COLLECTIBLE_JACOBS_LADDER, type = "collectible" }] = "jacobs_ladder",
+            [{ id = CollectibleType.COLLECTIBLE_CONTINUUM, type = "collectible" }] = "continuum",
+            [{ id = CollectibleType.COLLECTIBLE_LOST_CONTACT, type = "collectible" }] = "lost_contact",
+            [{ id = CollectibleType.COLLECTIBLE_STRANGE_ATTRACTOR, type = "collectible" }] = "strange_attractor",
+            [{ id = CollectibleType.COLLECTIBLE_LUMP_OF_COAL, type = "collectible" }] = "lump_of_coal",
             [{ id = CollectibleType.COLLECTIBLE_HAEMOLACRIA, type = "collectible" }] = "haemolacria",
             [{ id = CollectibleType.COLLECTIBLE_MOMS_KNIFE, type = "collectible" }] = "moms_knife",
         },
@@ -1701,7 +1704,8 @@ ConchBlessing.ItemData = {
             postRoomRenderEntities = "dragon.onRoomRender",
             postNewRoom = "dragon.onNewRoom",
             gameStarted = "dragon.onGameStarted",
-            preGameExit = "dragon.onPreGameExit"
+            preGameExit = "dragon.onPreGameExit",
+            preModUnload = "dragon.onModUnload"
         },
     },
     SNAKE = {

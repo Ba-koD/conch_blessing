@@ -24,6 +24,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   weapons    Brimstone and Wave give way to the club
 --   forgotten  the Forgotten's bone becomes the hammer (`cb test mjolnir forgotten`)
 local S = require("scripts.dev.item_scenarios")
+local LaserAudit = require("scripts.dev.mjolnir_laser_audit")
 local H = require("scripts.dev.item_test_support")
 local TestBench = require("scripts.dev.test_bench")
 local HeldKeys = require("scripts.dev.held_keys")
@@ -79,17 +80,29 @@ HeldKeys.install(function(action)
 end)
 
 if ModCallbacks.MC_POST_ENTITY_TAKE_DMG then
-    ConchBlessing:AddCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, function(_, entity, amount, _, source, _, extra)
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, function(_, entity, amount, flags, source, _, extra)
         local name = entity and rig.tracked[GetPtrHash(entity)]
         if not name then return end
         local s, x = source and source.Entity, extra and extra.Entity
         rig.hits[#rig.hits + 1] = { target = name, amount = amount, frame = Game():GetFrameCount(),
+            ignoresArmor = DamageFlag.DAMAGE_IGNORE_ARMOR and flags & DamageFlag.DAMAGE_IGNORE_ARMOR ~= 0,
+            volt = x and x.Type == EntityType.ENTITY_LASER and x:GetData().cbMjolnirArc and x:GetData().cbMjolnirArc.voltDamage,
+            arc = x and x.Type == EntityType.ENTITY_LASER and x:GetData().cbMjolnirArc ~= nil,
             source = s and (s.Type .. "." .. s.Variant .. "." .. s.SubType) or "none",
             extra = x and (x.Type .. "." .. x.Variant .. "." .. x.SubType) or "none" }
     end)
 end
 
+-- Suppress only the test maggot's own walking after native initialization.
+-- Physics, the pull impulse, enemy collisions and damage remain live.
+if ModCallbacks.MC_PRE_NPC_UPDATE then
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_NPC_UPDATE, function(_, npc)
+        if rig.drift and rig.drift.Ref and GetPtrHash(rig.drift.Ref) == GetPtrHash(npc) then return true end
+    end, EntityType.ENTITY_MAGGOT)
+end
+
 local function reset()
+    rig.drift = nil
     rig.hold, rig.hold2, rig.move, rig.player, rig.tracked, rig.hits = nil, nil, nil, nil, {}, {}
 end
 if ModCallbacks.MC_PRE_MOD_UNLOAD then
@@ -161,10 +174,10 @@ end
 -- A bolt's damage: the holder's x `boltDamage` (3, user: "번개 데미지는 일괄적으로 3배로 올려").
 local function bolt(player) return ConchBlessing.mjolnir.data.boltDamage * player.Damage end
 -- A weak hit's (the field's and the chain's current): the holder's x `weakShare` (0.5,
--- user: "내 데미지의 50%로 1초마다 적을 0.8초 마비시켜").
+-- user: "내 데미지의 50%로 1초마다", "연쇄번개도 0.5초로 공유하고").
 local function weak(player) return ConchBlessing.mjolnir.data.weakShare * player.Damage end
 -- Called every update: how far the enemy `name` moved while a weak hit had it
--- paralysed (0.8 s of each second; it may step in the rest), into
+-- paralysed (0.5 s of each second; it may step in the rest), into
 -- ctx.heldMoved, and how many updates it was paralysed, ctx.heldFor.
 local function watchHeld(player, ctx, name)
     local npc = ctx.enemies and ctx.enemies[name] and ctx.enemies[name].ptr.Ref
@@ -176,6 +189,12 @@ local function watchHeld(player, ctx, name)
         ctx.heldFor = (ctx.heldFor or 0) + 1
     else
         ctx.heldAt = nil
+        -- A maggot can leave the ring in the 15 updates between holds.
+        -- Keep the fixture in range only while it is free to move. Never
+        -- reposition or slow a paralysed enemy while observing its motion.
+        if npc and npc:Exists() then
+            npc.Position, npc.Velocity = ctx[name .. "Start"], Vector.Zero
+        end
     end
 end
 
@@ -190,7 +209,7 @@ end
 local function describe(list)
     local parts = {}
     for _, hit in ipairs(list) do
-        parts[#parts + 1] = string.format("%.2f from %s extra %s", hit.amount, hit.source, hit.extra)
+        parts[#parts + 1] = string.format("%.2f from %s extra %s ignoreArmor=%s", hit.amount, hit.source, hit.extra, tostring(hit.ignoresArmor))
     end
     return "[" .. table.concat(parts, "; ") .. "]"
 end
@@ -214,6 +233,8 @@ local function clubs(player)
         if not knife then goto next end
         local owner = knife.SubType == HITBOX and knife:GetHitboxParentKnife() or knife
         if owner and owner:GetData().cbMjolnirHammer then goto next end
+        -- A fetus owns its club even though the player spawned it.
+        if owner and ConchBlessing.mjolnir.fetus.of(owner.Parent) then goto next end
         owner = owner and ((owner.Parent and owner.Parent:ToPlayer()) or (owner.SpawnerEntity and owner.SpawnerEntity:ToPlayer()))
         if owner and GetPtrHash(owner) == hash then
             if knife.SubType == HITBOX then hitboxes[#hitboxes + 1] = knife else main[#main + 1] = knife end
@@ -354,7 +375,7 @@ S.add("MJOLNIR", "lightning", { core = true }, function(plan, id)
         local list = hitsOn("near", ctx.from)
         local struck
         for _, hit in ipairs(list) do if hit.extra == "none" and hit.source:sub(1, 2) == "1." then struck = hit end end
-        return #list == 2 and count(list, player.Damage) == 1 and struck ~= nil
+        return #list == 2 and count(list, player.Damage) == 1 and struck ~= nil and struck.ignoresArmor
             and math.abs(struck.amount - bolt(player)) <= 0.02 * player.Damage,
             string.format("Damage %.2f, hits %s", player.Damage, describe(list))
     end)
@@ -372,10 +393,10 @@ local function rollsAnswer(plan, answer)
     plan.act(function(_, ctx)
         local mj = ConchBlessing.mjolnir
         if not ctx.realRoll then
-            ctx.realRoll, ctx.realWeak = mj.rollLightning, mj.weakHit
+            ctx.realRoll, ctx.realWeak = mj.rollLightning, mj.finishWeakHit
             ctx.cleanupFns = ctx.cleanupFns or {}
-            table.insert(ctx.cleanupFns, function() mj.rollLightning, mj.weakHit = ctx.realRoll, ctx.realWeak end)
-            mj.weakHit = function(player, npc, scale)
+            table.insert(ctx.cleanupFns, function() mj.rollLightning, mj.finishWeakHit = ctx.realRoll, ctx.realWeak end)
+            mj.finishWeakHit = function(player, npc, scale)
                 ctx.realWeak(player, npc, scale)
                 local st = state(player)
                 local row = npc and st and st.paralysed and st.paralysed[GetPtrHash(npc)]
@@ -388,12 +409,16 @@ local function rollsAnswer(plan, answer)
             end
         end
         ctx.rolled, ctx.frozen, ctx.at = 0, {}, {}
-        mj.rollLightning = function() ctx.rolled = ctx.rolled + 1; return answer end
+        mj.rollLightning = function(owner)
+            ctx.rolled = ctx.rolled + 1
+            if answer == nil then return ctx.realRoll(owner) end
+            return answer
+        end
     end)
 end
 
--- The holder's own hits on `list` for `amount` (not the engine's: Jacob's
--- Ladder's arcs come from a laser).
+-- Mjolnir's direct hits have the holder as source and no extra entity.
+-- A native arc can also list the holder as its source.
 local function ownHits(list, amount)
     local n = 0
     for _, hit in ipairs(list) do
@@ -429,7 +454,12 @@ local function chainTally(player, ctx, boltAmount)
     local w, b = {}, {}
     for _, name in ipairs(CHAIN) do
         local list = hitsOn(name, ctx.from)
-        w[name], b[name] = ownHits(list, weak(player)), ownHits(list, boltAmount)
+        w[name], b[name] = 0, ownHits(list, boltAmount)
+        for _, hit in ipairs(list) do
+            if hit.extra == "7.10.0" and hit.ignoresArmor and H.near(hit.amount, weak(player)) then
+                w[name] = w[name] + 1
+            end
+        end
     end
     return w, b, string.format("reach %.0f rolls %d weak a%d b%d c%d far%d, bolts a%d b%d c%d far%d, paralysed b%s c%s, hops %s",
         ctx.reach, ctx.rolled, w.a, w.b, w.c, w.far, b.a, b.b, b.c, b.far, tostring(ctx.frozen.b), tostring(ctx.frozen.c),
@@ -438,7 +468,7 @@ end
 
 -- With Jacob's Ladder a swing's hit passes the weak lightning on to the
 -- nearest enemy in reach, and that one on, each enemy once; every hop is a
--- weak hit (half the damage, 0.8 s paralysis) that rolls the strong bolt
+-- weak hit (half the damage, 0.5 s paralysis) that rolls the strong bolt
 -- (user: "야곱의 사다리 + 묠니르는 연쇄번개 가능한거고", "약한 항상 + 강한 확률").
 -- Without it a swing chains nowhere.
 S.add("MJOLNIR", "ladder", { core = true }, function(plan, id)
@@ -448,9 +478,9 @@ S.add("MJOLNIR", "ladder", { core = true }, function(plan, id)
     chainEnemies(plan)
     rollsAnswer(plan, false)
     swing(plan, "a swing at a, b and c beyond it, every roll failing", CHAIN, 2, 30)
-    plan.check("rolls failing: b and c each take one weak hit, paralysed 0.8 s; no bolt anywhere; far nothing", function(player, ctx)
+    plan.check("rolls failing: b and c each take one weak hit, paralysed 0.5 s; no bolt anywhere; far nothing", function(player, ctx)
         local w, b, text = chainTally(player, ctx, bolt(player))
-        local freeze = ConchBlessing.mjolnir.data.weakFreeze
+        local freeze = 15 -- half a second at 30 updates/s
         return w.a == 0 and w.b == 1 and w.c == 1 and w.far == 0 and b.a + b.b + b.c + b.far == 0
             and ctx.frozen.b == freeze and ctx.frozen.c == freeze and ctx.rolled == 3, text
     end)
@@ -469,6 +499,185 @@ S.add("MJOLNIR", "ladder", { core = true }, function(plan, id)
         return b.a == 1 and w.b + w.c + w.far + b.b + b.c + b.far == 0, text
     end)
 end)
+
+-- Compare the vanilla tear to real hammer swings on identical dry targets.
+-- The laser is the extra damage source in both cases. HP detects an automatic
+-- arc on top of a controlled one even if both report the player as owner.
+S.add("MJOLNIR", "ladder_native", { probe = true }, function(plan, id)
+    requireApi(plan)
+    arm(plan)
+    plan.require("dry room for isolated electric damage", function()
+        return not Game():GetRoom():HasWater() or nil, "dry room required"
+    end)
+    plan.act(function(player)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_JACOBS_LADDER, 0, false)
+        place(player)
+    end)
+    plan.wait(10)
+    for _, sample in ipairs({
+        { "tear", 2, 80 }, { "tear", 7, 60 }, { "tear", 3, 150 },
+        { "swing", 2, 80 }, { "swing", 7, 60 }, { "swing", 3, 150 },
+        -- Range also grows the swing itself. Check a single initial hit
+        -- before giving the range item, then separate the targets further.
+        { "bolts", 7, 60 }, { "swing", 2, 230 }, { "range up", 2, 230 },
+        { "water", 3, 150 },
+    }) do
+        local kind, n, gap = sample[1], sample[2], sample[3]
+        local label = string.format("%s x%d gap%d", kind, n, gap)
+        local vanilla, wet = kind == "tear", kind == "water"
+        local bolts = kind == "bolts" or wet
+        local names = {}
+        for i = 1, n do names[i] = string.char(96 + i) end
+        if wet then
+            plan.require("water API for wet chain", function()
+                local room = Game():GetRoom()
+                return type(room.SetWaterAmount) == "function" and type(room.GetWaterAmount) == "function" or nil
+            end)
+        end
+        plan.act(function(player, ctx)
+            if not vanilla then give(player, id, 1) end
+            if kind == "range up" then player:AddCollectible(CollectibleType.COLLECTIBLE_MOMS_LIPSTICK, 0, false) end
+            if wet then
+                local room = Game():GetRoom()
+                local was, serial = room:GetWaterAmount(), ctx.rooms
+                table.insert(ctx.cleanupFns, function()
+                    if ctx.rooms == serial then Game():GetRoom():SetWaterAmount(was) end
+                end)
+                room:SetWaterAmount(1)
+            end
+            place(player)
+            for _, old in pairs(ctx.enemies or {}) do if old.ptr.Ref then old.ptr.Ref:Remove() end end
+            ctx.enemies, rig.tracked, rig.hits = {}, {}, {}
+            for i, name in ipairs(names) do enemy(player, ctx, name, Vector(36 + (i - 1) * gap, 0)) end
+        end)
+        plan.wait(10)
+        ready(plan, names)
+        rollsAnswer(plan, nil) -- observe the real rolls at deterministic luck values
+        plan.act(function(player, ctx)
+            player.Luck = bolts and 20 or -10
+            ctx.hp, ctx.from = {}, Game():GetFrameCount()
+            for _, name in ipairs(names) do ctx.hp[name] = npcOf(ctx, name).HitPoints end
+            if vanilla then player:FireTear(player.Position, Vector(10, 0), false, true, false, player, 1) end
+        end)
+        if vanilla then
+            plan.waitUntil(function(player, ctx)
+                hold(player, ctx, names)
+                return Game():GetFrameCount() - ctx.from >= 44
+            end, 48, label)
+        else
+            swing(plan, label, names, 2, 48)
+        end
+        plan.check(label, function(player, ctx)
+            local reached = n
+            if vanilla then reached = gap > 120 and 1 or math.min(5, n)
+            elseif kind == "swing" and gap == 230 then reached = 1 end
+            local ok, out = ctx.rolled == (vanilla and 0 or reached) and Game():GetRoom():HasWater() == wet, {}
+            local first
+            for i, name in ipairs(names) do
+                local list = hitsOn(name, ctx.from)
+                local npc = npcOf(ctx, name)
+                local lost = ctx.hp[name] - npc.HitPoints
+                local expected = i <= reached and player.Damage * ((i == 1 and 1 or 0.5) + (bolts and 3 or 0)) or 0
+                if wet then expected = expected + n * player.Damage * 0.3 end
+                local arcs, shocks, trace = 0, 0, {}
+                for _, hit in ipairs(list) do
+                    first = first or hit.frame
+                    local electric = hit.extra == "7.10.0"
+                    if electric then
+                        arcs = arcs + 1
+                        ok = ok and hit.frame - first == i - 1
+                        if not vanilla then
+                            ok = ok and hit.ignoresArmor and ctx.frozen[name] == 15
+                                and H.near(hit.amount, player.Damage * 0.5)
+                        end
+                    elseif hit.ignoresArmor and H.near(hit.amount, player.Damage * 0.3) then
+                        shocks = shocks + 1
+                    end
+                    trace[#trace + 1] = string.format("%s@%d=%.2f%s", hit.extra, hit.frame - first,
+                        hit.amount, hit.ignoresArmor and "*" or "")
+                end
+                ok = ok and math.abs(lost - expected) < 0.03 and arcs == (i > 1 and i <= reached and 1 or 0)
+                    and shocks == (wet and n or 0) and ownHits(list, player.Damage * 3) == (bolts and 1 or 0)
+                    and #list == (i <= reached and (bolts and 2 or 1) or 0) + shocks
+                out[i] = string.format("%s %.2f[%s]", name, lost, table.concat(trace, ","))
+            end
+            return ok, string.format("damage=%.2f range=%.0f rolls=%d %s", player.Damage, player.TearRange, ctx.rolled, table.concat(out, " "))
+        end)
+    end
+end)
+S.rows[#S.rows].manual = true
+
+
+-- Keep Jacob's automatic arcs on flying clubs. Incubus's own swing uses
+-- the controlled chain at its familiar share, even far from the player.
+S.add("MJOLNIR", "ladder_sources", { probe = true }, function(plan, id)
+    setup(plan, id)
+    local pair = { "start", "next" }
+    plan.act(function(player, ctx)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_JACOBS_LADDER, 0, false)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_INCUBUS, 0, false)
+        enemy(player, ctx, "start", Vector(176, 0))
+        enemy(player, ctx, "next", Vector(256, 0))
+    end)
+    plan.wait(20)
+    ready(plan, pair)
+    plan.act(function(player, ctx)
+        player.Luck = -10
+        ctx.t, ctx.from = 0, Game():GetFrameCount()
+    end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        place(player)
+        hold(player, ctx, pair)
+        for _, f in ipairs(Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.INCUBUS)) do
+            f.Position, f.Velocity = player.Position + Vector(140, 0), Vector.Zero
+        end
+        rig.hold = ctx.t >= 4 and ctx.t < 6 and RIGHT or nil
+        return ctx.t >= 30
+    end, 32, "Incubus alone swings at the pair")
+    plan.check("Incubus chains at half its own swing damage", function(player, ctx)
+        local a, b = hitsOn("start", ctx.from), hitsOn("next", ctx.from)
+        return #a == 1 and #b == 1 and b[1].arc and b[1].ignoresArmor and H.near(b[1].amount, a[1].amount * 0.5),
+            describe(a) .. " -> " .. describe(b)
+    end)
+    plan.act(function(player, ctx)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_INCUBUS)
+        ctx.t, rig.hold = 0, RIGHT
+    end)
+    local function automatic(label, from)
+        plan.check(label .. " keeps the native electric arc", function(_, ctx)
+            local hits = hitsOn("next", ctx[from])
+            local native, controlled = 0, 0
+            for _, hit in ipairs(hits) do
+                if hit.arc then controlled = controlled + 1
+                elseif hit.extra == "7.10.0" then native = native + 1 end
+            end
+            return native > 0 and controlled == 0, describe(hits)
+        end)
+    end
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        if ctx.t == 20 then
+            ctx.spinFrom = Game():GetFrameCount()
+            ctx.enemies.start.offset, ctx.enemies.next.offset = Vector(0, 32), Vector(0, 112)
+        end
+        hold(player, ctx, pair)
+        return ctx.t >= 65
+    end, 67, "spin through the first enemy")
+    automatic("spin", "spinFrom")
+    plan.act(function(_, ctx)
+        ctx.enemies.start.offset, ctx.enemies.next.offset = Vector(120, 0), Vector(120, 80)
+        ctx.launch = Game():GetFrameCount()
+    end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        hold(player, ctx, pair)
+        if ctx.t == 90 then rig.hold = nil end
+        return ctx.t > 90 and state(player).phase == "planted"
+    end, 90, "throw through the first enemy")
+    automatic("throw", "launch")
+end)
+S.rows[#S.rows].manual = true
 
 -- In a large room the camera scrolls; the strap is drawn at the held club's
 -- ring all the same (user: "큰방에서 좀 깨지는경우가 많음"). Each draw of the
@@ -733,16 +942,17 @@ S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
         local npc = npcOf(ctx, "field")
         if not npc then return false, "enemy gone" end
         local list = hitsOn("field", ctx.fieldFrom)
-        return ctx.heldMoved <= 2 and ctx.heldFor >= 20 and #list == 1 and count(list, weak(player)) == 1,
+        return ctx.heldMoved <= 2 and ctx.heldFor == 15 and #list == 1 and count(list, weak(player)) == 1,
             string.format("moved %.1f in %d paralysed updates, %d hits in 30 updates (weak %.2f) %s", ctx.heldMoved,
                 ctx.heldFor, #list, weak(player), describe(list))
     end)
-    plan.check("the weak hit paralysed the field enemy for 0.8 s", function(player, ctx)
+    plan.check("the weak hit paralysed the field enemy for 0.5 s", function(player, ctx)
         local npc = npcOf(ctx, "field")
         local row = npc and state(player).paralysed and state(player).paralysed[GetPtrHash(npc)]
-        local left = row and row.till - Game():GetFrameCount() or -1
-        return row ~= nil and left > 0 and left <= ConchBlessing.mjolnir.data.weakFreeze,
-            string.format("paralysed for %d more updates (weakFreeze %d)", left, ConchBlessing.mjolnir.data.weakFreeze)
+        local list = hitsOn("field", ctx.fieldFrom)
+        local duration = row and list[1] and row.till - list[1].frame or -1
+        ctx.lastWeak = list[1] and list[1].frame
+        return duration == 15, string.format("paralysis %d updates from the weak hit", duration)
     end)
     -- Every weak hit rolls the strong bolt (user: "영역에서 약한 번개는 항상 때리고
     -- 때릴때마다 확률"): at luck 50 (220%) each brings one.
@@ -751,12 +961,15 @@ S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
         ctx.t = ctx.t + 1
         player.Velocity = Vector.Zero
         hold(player, ctx, { "path", "side" })
+        watchHeld(player, ctx, "field")
         return ctx.t >= 30
     end, 31, "a second planted at luck 50")
     plan.check("luck 50: the field's weak hit brings a 3x bolt with it", function(player, ctx)
         local list = hitsOn("field", ctx.fieldFrom)
-        return #list == 2 and count(list, weak(player)) == 1 and count(list, bolt(player)) == 1,
-            string.format("%d hits in 30 updates (weak %.2f bolt %.2f) %s", #list, weak(player), bolt(player), describe(list))
+        local interval = list[1] and ctx.lastWeak and list[1].frame - ctx.lastWeak or -1
+        return interval == 30 and #list == 2 and list[1].ignoresArmor and list[2].ignoresArmor
+            and count(list, weak(player)) == 1 and count(list, bolt(player)) == 1,
+            string.format("interval=%d updates, %d hits (weak %.2f bolt %.2f) %s", interval, #list, weak(player), bolt(player), describe(list))
     end)
     plan.act(function(player) player.Luck = -10 end)
     plan.act(function(_, ctx)
@@ -796,6 +1009,279 @@ S.add("MJOLNIR", "throw", { core = true }, function(plan, id)
         return #list == 0, describe(list)
     end)
 end)
+
+-- Measure changes on one real planted hammer, independently of throw damage.
+local function fieldSetup(plan, id)
+    setup(plan, id)
+    plan.require("dry room with no field modifiers", function(player)
+        return not Game():GetRoom():HasWater() and not player:HasCollectible(CollectibleType.COLLECTIBLE_9_VOLT)
+            and not player:HasCollectible(CollectibleType.COLLECTIBLE_LUMP_OF_COAL)
+            and not player:HasCollectible(CollectibleType.COLLECTIBLE_STRANGE_ATTRACTOR), "isolated damage window"
+    end)
+    plan.act(function(player, ctx) ctx.origin = Vector(player.Position.X, player.Position.Y) end)
+    plan.act(function(_, ctx) ctx.t, rig.hold = 0, RIGHT end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        player.Velocity = Vector.Zero
+        if ctx.t == 90 then rig.hold = nil end
+        local st = state(player)
+        return ctx.t > 90 and st and st.phase == "planted"
+    end, 170, "hammer planted")
+    plan.act(function(player, ctx)
+        enemy(player, ctx, "field", Vector(0, -100))
+    end)
+    ready(plan, { "field" })
+end
+
+-- Native Continuum consumes 100 extra units beyond each wall. At full
+-- charge from 80 units in, 158 units should remain inside the other edge.
+S.add("MJOLNIR", "continuum", { core = true }, function(plan, id)
+    setup(plan, id)
+    local names = { "exit", "middle" }
+    plan.act(function(player, ctx)
+        give(player, CollectibleType.COLLECTIBLE_CONTINUUM, 1)
+        place(player)
+        player.Luck = -10
+        local room = Game():GetRoom()
+        ctx.left, ctx.right = room:GetTopLeftPos().X, room:GetBottomRightPos().X
+        enemy(player, ctx, "exit", Vector(ctx.right - 60 - player.Position.X, 0))
+        enemy(player, ctx, "middle", Vector(130, 0))
+    end)
+    ready(plan, names)
+    plan.require("an unobstructed throw across the left wall", function(player, ctx)
+        local distance = player.Position.X - ctx.left
+        return math.abs(distance - 80) < 2 and ctx.right - ctx.left >= 510
+            and npcOf(ctx, "exit").Position.X > npcOf(ctx, "middle").Position.X + 200, "start offset " .. distance
+    end)
+    plan.act(function(player, ctx)
+        ctx.hp, ctx.control = npcOf(ctx, "exit").HitPoints, npcOf(ctx, "middle").HitPoints
+        ctx.t, ctx.from, rig.hold = 0, Game():GetFrameCount(), LEFT
+    end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        hold(player, ctx, names)
+        player.Velocity = Vector.Zero
+        if ctx.t == 84 then rig.hold = nil end
+        local st = state(player)
+        local h = hammersOf(st, "out")[1]
+        local k = h and h.knife and h.knife.Ref
+        if k and k:Exists() then
+            local x = k.Position.X
+            if ctx.last and ctx.last < ctx.left + 30 and x > ctx.right - 30 then ctx.crossed = true end
+            if x < ctx.left - 1 or x > ctx.right + 1 then ctx.outside = true end
+            ctx.last = x
+        end
+        return plantedSpot(st) ~= nil
+    end, 145, "wrap and plant")
+    plan.check("the club spends only its remaining range on the other side", function(player, ctx)
+        local spot = plantedSpot(state(player))
+        local travel = player.Position.X - ctx.left + ctx.right - spot.X
+        return ctx.crossed == true and not ctx.outside and math.abs(travel - 238) < 6,
+            ("landing %.1f travel %.1f crossed=%s outside=%s"):format(spot.X, travel, tostring(ctx.crossed), tostring(ctx.outside))
+    end)
+    plan.check("the actual club marks and strikes the exit enemy without hitting the middle", function(player, ctx)
+        local hits = hitsOn("exit", ctx.from)
+        local at, middle = npcOf(ctx, "exit"), npcOf(ctx, "middle")
+        return at ~= nil and middle ~= nil and at.HitPoints < ctx.hp and middle.HitPoints == ctx.control
+            and count(hits, player.Damage) == 1 and count(hits, bolt(player)) == 1 and #hitsOn("middle", ctx.from) == 0,
+            "exit " .. describe(hits) .. " middle " .. describe(hitsOn("middle", ctx.from))
+    end)
+    plan.act(function() rig.hold = RIGHT end)
+    plan.wait(2)
+    plan.act(function() rig.hold = nil end)
+    plan.waitUntil(function(player) return state(player).phase == "hand" end, 50, "ordinary recall")
+    plan.check("the recall travels straight home", function()
+        return #hitsOn("middle") > 0, describe(hitsOn("middle"))
+    end)
+end, { "continuum" })
+
+S.add("MJOLNIR", "lost_contact", { core = true }, function(plan, id)
+    fieldSetup(plan, id)
+    local item = CollectibleType.COLLECTIBLE_LOST_CONTACT
+    local function alive(ptr)
+        local e = ptr and ptr.Ref
+        return e ~= nil and e:Exists() and not e:IsDead()
+    end
+    local function shots(player, ctx)
+        local at, radius = plantedSpot(state(player)), fieldOf(player)
+        local function shot(dx, dy, friendly)
+            local e = Isaac.Spawn(EntityType.ENTITY_PROJECTILE, 0, 0, at + Vector(dx, dy),
+                Vector.Zero, npcOf(ctx, "field")):ToProjectile()
+            -- Projectile gravity adds 0.1 to FallingAccel every update.
+            e.FallingSpeed, e.FallingAccel, e.Height = 0, -0.1, -20
+            if friendly then e:AddProjectileFlags(ProjectileFlags.CANT_HIT_PLAYER) end
+            return EntityPtr(e)
+        end
+        ctx.shots = { shot(0, 20), shot(0, -35), shot(0, radius + 35), shot(-25, 0, true) }
+        ctx.gravity = shot(-20, radius + 35)
+        ctx.gravity.Ref:ToProjectile().FallingAccel = 0
+    end
+    local function mask(ctx)
+        local out = {}
+        for i, ptr in ipairs(ctx.shots) do out[i] = alive(ptr) and "1" or "0" end
+        return table.concat(out)
+    end
+    plan.act(function(player, ctx)
+        player.Luck = -10
+        local npc = npcOf(ctx, "field")
+        ctx.pos = plantedSpot(state(player)) + Vector(25, 0)
+        ctx.enemies.field.offset = ctx.pos - player.Position
+        ctx.hp = npc.HitPoints
+        shots(player, ctx)
+        ctx.from = Game():GetFrameCount()
+    end)
+    plan.waitUntil(function(player, ctx)
+        hold(player, ctx, { "field" })
+        return #hitsOn("field", ctx.from) > 0
+    end, 12, "unshielded hit")
+    plan.require("two hostile shots, an outside shot and a reflected shot survive without Lost Contact", function(_, ctx)
+        ctx.first = hitsOn("field", ctx.from)[1].frame
+        return mask(ctx) == "1111" and npcOf(ctx, "field").HitPoints < ctx.hp, mask(ctx)
+    end)
+    plan.act(function(player) give(player, item, 1) end)
+    plan.waitUntil(function(player, ctx)
+        hold(player, ctx, { "field" })
+        player.Luck = -10
+        return Game():GetFrameCount() >= ctx.first + 26
+    end, 35, "between hits")
+    plan.note("shot lifetime control", function(_, ctx)
+        local shot = ctx.shots[1].Ref
+        return ("normal gravity alive=%s suspended height=%s"):format(tostring(alive(ctx.gravity)),
+            tostring(shot and shot:ToProjectile().Height))
+    end)
+    plan.require("control shots remain in the air between hits", function(_, ctx)
+        return alive(ctx.shots[3]) and alive(ctx.shots[4]), mask(ctx)
+    end)
+    plan.check("no continuous projectile erasure", function(_, ctx) return mask(ctx) == "1111", mask(ctx) end)
+    plan.wait(7)
+    plan.check("all and only hostile shots inside the damaging field disappear", function(_, ctx)
+        local hits = hitsOn("field", ctx.from)
+        return mask(ctx) == "0011" and #hits == 2 and hits[2].frame - ctx.first == 30,
+            mask(ctx) .. " " .. describe(hits)
+    end)
+    plan.act(function(player, ctx)
+        player:RemoveCollectible(item)
+        shots(player, ctx)
+    end)
+    plan.waitUntil(function(player, ctx)
+        hold(player, ctx, { "field" })
+        return Game():GetFrameCount() >= ctx.first + 63
+    end, 40, "field hit after item loss")
+    plan.check("removing Lost Contact keeps the field but ends its shield", function(_, ctx)
+        local hits = hitsOn("field", ctx.from)
+        return mask(ctx) == "1111" and #hits == 3, mask(ctx) .. " " .. describe(hits)
+    end)
+end, { "lost_contact" })
+
+S.add("MJOLNIR", "coal", { core = true }, function(plan, id)
+    fieldSetup(plan, id)
+    local battery, coal = CollectibleType.COLLECTIBLE_9_VOLT, CollectibleType.COLLECTIBLE_LUMP_OF_COAL
+    plan.act(function(player, ctx)
+        local npc = npcOf(ctx, "field")
+        ctx.distance = ctx.origin:Distance(plantedSpot(state(player)))
+        ctx.hp, ctx.from, ctx.freezes = npc.HitPoints, Game():GetFrameCount(), {}
+        ctx.spot = plantedSpot(state(player)) + Vector(0, 24)
+        player.Luck = 20
+        npc.Position, npc.Velocity = ctx.spot, Vector.Zero
+    end)
+    plan.waitUntil(function(player, ctx)
+        local npc = npcOf(ctx, "field")
+        if not npc then return false, "field target missing" end
+        npc.Position, npc.Velocity = ctx.spot, Vector.Zero
+        local first = rig.hits[1]
+        if not first then return false, "no field hit" end
+        local age = Game():GetFrameCount() - first.frame
+        if age == 5 then
+            player:AddCollectible(battery, 0, false)
+            ctx.battery = player:HasCollectible(battery)
+        elseif age == 35 then
+            player:AddCollectible(coal, 0, false)
+            player.Position = player.Position + Vector(50, 0)
+            ctx.gained = player:HasCollectible(coal)
+        elseif age == 95 then
+            player:RemoveCollectible(coal)
+            player:RemoveCollectible(battery)
+            ctx.lost = not player:HasCollectible(coal) and not player:HasCollectible(battery)
+        end
+        player.Luck = 20
+        if age % 15 == 7 then
+            ctx.freezes[#ctx.freezes + 1] = npc:HasEntityFlags(EntityFlag.FLAG_FREEZE) and "1" or "0"
+        end
+        return age >= 127
+    end, 150, "observe the same field without, with and after Coal")
+    plan.check("Coal adds 0.6 per tile only to the current, 9 Volt leaves one hit per second", function(player, ctx)
+        local hits = hitsOn("field", ctx.from)
+        local bonus = ctx.distance * 0.6 / 40
+        local ok = ctx.battery and ctx.gained and ctx.lost and #hits == 10 and bonus > 0
+        local ticks = {}
+        for i, hit in ipairs(hits) do
+            local time = hit.frame - hits[1].frame
+            local added = (time == 60 or time == 90) and bonus or 0
+            local expected = i % 2 == 1 and player.Damage * 0.5 + added or player.Damage * 3
+            ok = ok and time == (i - 1) // 2 * 30 and hit.ignoresArmor and H.near(hit.amount, expected)
+            ticks[i] = string.format("%d@%.2f", time, hit.amount)
+        end
+        local loss = ctx.hp - npcOf(ctx, "field").HitPoints
+        local wanted = player.Damage * 3.5 * 5 + bonus * 2
+        return ok and H.near(loss, wanted), string.format("distance %.2f, HP lost %.2f expected %.2f, hits %s",
+            ctx.distance, loss, wanted, table.concat(ticks, " "))
+    end)
+    plan.check("paralysis remains half a second per second", function(_, ctx)
+        local samples = table.concat(ctx.freezes)
+        return samples == "101010101", "freeze flag every half second from update 7: " .. samples
+    end)
+end, { "lump_of_coal" })
+
+S.add("MJOLNIR", "attractor", { core = true }, function(plan, id)
+    fieldSetup(plan, id)
+    local magnet = CollectibleType.COLLECTIBLE_STRANGE_ATTRACTOR
+    plan.act(function(player, ctx)
+        local npc = npcOf(ctx, "field")
+        ctx.center = plantedSpot(state(player))
+        ctx.edge = player.TearRange * 0.15 / 0.65 + npc.Size
+        ctx.outside = ctx.center + Vector(ctx.edge + 20, 0)
+        ctx.hp, ctx.age = npc.HitPoints, 0
+        rig.drift = EntityPtr(npc)
+        player.Luck = -10
+        npc.Position, npc.Velocity = ctx.outside, Vector.Zero
+    end)
+    plan.waitUntil(function(player, ctx)
+        local npc = npcOf(ctx, "field")
+        if not npc then return false, "missing target" end
+        ctx.age = ctx.age + 1
+        if ctx.age == 5 then
+            ctx.control = ctx.center:Distance(npc.Position)
+            player:AddCollectible(magnet, 0, false)
+            npc.Position, npc.Velocity = ctx.outside, Vector.Zero
+        end
+        player.Luck = -10
+        return #rig.hits > 0
+    end, 40, "an enemy outside the damage radius is drawn inside")
+    plan.wait(2)
+    plan.check("pulled into the field before taking the first hit", function(player, ctx)
+        local npc = npcOf(ctx, "field")
+        local hits = hitsOn("field")
+        local now, loss = ctx.center:Distance(npc.Position), ctx.hp - npc.HitPoints
+        return ctx.control and math.abs(ctx.control - ctx.edge - 20) < 0.1 and ctx.age > 5 and now <= ctx.edge + 0.1
+            and #hits == 1 and H.near(loss, player.Damage / 2),
+            string.format("edge %.1f distance %.1f -> %.1f, age %d, HP lost %.2f",
+                ctx.edge, ctx.control or -1, now, ctx.age, loss)
+    end)
+    plan.act(function(player) player:RemoveCollectible(magnet) end)
+    plan.wait(17)
+    plan.act(function(_, ctx)
+        local npc = npcOf(ctx, "field")
+        npc.Position, npc.Velocity = ctx.outside, Vector.Zero
+        ctx.since = Game():GetFrameCount()
+    end)
+    plan.wait(8)
+    plan.check("after removal the outside enemy stays out", function(player, ctx)
+        local npc = npcOf(ctx, "field")
+        local now = ctx.center:Distance(npc.Position)
+        return not player:HasCollectible(magnet) and math.abs(now - ctx.edge - 20) < 0.1 and #hitsOn("field", ctx.since) == 0,
+            string.format("edge %.1f, distance %.1f", ctx.edge, now)
+    end)
+end, { "strange_attractor" })
 
 -- With 파동 (user: "박힌 망치에 wave 지속적으로 발사되게해주고 초당 내 데미지 절반으로
 -- 마비해줘. 마비 시간은 0.5초로 하고 기본 wave 발사되는것들은 tech 먹은 파동 기준으로해줘",
@@ -1141,17 +1627,58 @@ S.add("MJOLNIR", "orbs", { core = true }, function(plan, id)
         player:AddCollectible(CollectibleType.COLLECTIBLE_LUDOVICO_TECHNIQUE, 0, false)
     end)
     plan.wait(20)
-    plan.check("Ludovico: the holder's tear is an electric orb", function(player)
+    plan.check("Ludovico keeps its ordinary tear until Thor", function(player, ctx)
         for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_TEAR)) do
             local tear = e:ToTear()
             if tear and tear:HasTearFlags(TearFlags.TEAR_LUDOVICO) and tear.SpawnerEntity
-                and GetPtrHash(tear.SpawnerEntity) == GetPtrHash(player) then return orbState(tear) end
+                and GetPtrHash(tear.SpawnerEntity) == GetPtrHash(player) then
+                ctx.ball = EntityPtr(tear)
+                return not tear:GetData().cbMjolnirOrb, tostring(tear:GetData().cbMjolnirOrb)
+            end
         end
         return false, "no Ludovico tear"
     end)
-    plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_LUDOVICO_TECHNIQUE) end)
-    plan.wait(40)
-    plan.act(function(player) player:RemoveCollectible(CollectibleType.COLLECTIBLE_MONSTROS_LUNG) end)
+    plan.act(function(player, ctx)
+        give(player, ConchBlessing.ItemData.MEGINGJORD.id, 1)
+        give(player, ConchBlessing.ItemData.JARNGREIPR.id, 1)
+        place(player)
+        enemy(player,ctx,"volt",Vector(280,0))
+    end)
+    ready(plan, {"volt"})
+    plan.wait(12)
+    plan.check("the same tear gains the orb with Thor", function(_,ctx)
+        local t = ctx.ball and ctx.ball.Ref
+        if not t then return false, "lost tear" end
+        return orbState(t:ToTear())
+    end)
+    plan.act(function(player,ctx)
+        ctx.start = Game():GetFrameCount()
+        ctx.spot = player.Position + Vector(220,0)
+        local t = Isaac.Spawn(EntityType.ENTITY_TEAR,TearVariant.BLUE,0,ctx.spot,Vector.Zero,player):ToTear()
+        t.Height, t.FallingSpeed, t.FallingAcceleration = -25, 0, 0
+        t.CollisionDamage = player.Damage
+        ctx.shot = EntityPtr(t)
+    end)
+    plan.waitUntil(function(player,ctx)
+        hold(player,ctx,{"volt"})
+        return Game():GetFrameCount() >= ctx.start + 21
+    end,25,"stationary tear without contact")
+    plan.check("tear discharges at 75% every six updates without calling bolts", function(player,ctx)
+        local hits = hitsOn("volt",ctx.start)
+        local ok = #hits >= 3 and #hits <= 4
+        for i,h in ipairs(hits) do
+            ok = ok and h.arc and h.ignoresArmor and math.abs(h.amount-player.Damage*.75)<.01
+                and (i == 1 or h.frame-hits[i-1].frame == 6)
+        end
+        return ok, ("damage %.2f "):format(player.Damage)..describe(hits)
+    end)
+    plan.act(function(player) player:RemoveCollectible(ConchBlessing.ItemData.JARNGREIPR.id) end)
+    plan.wait(12)
+    plan.check("breaking the set restores the original tear and stops discharges",function(_,ctx)
+        local t = ctx.ball and ctx.ball.Ref
+        return t~=nil and not t:GetData().cbMjolnirOrb and not t:GetData().cbMjolnirZap
+            and #hitsOn("volt",Game():GetFrameCount()-7)==0,describe(hitsOn("volt"))
+    end)
 end, { "ludovico_technique" })
 
 -- Epic Fetus: the charged hammer is lobbed along the rocket's arc, the rocket
@@ -1239,7 +1766,7 @@ S.add("MJOLNIR", "epic", { core = true }, function(plan, id)
         local npc = npcOf(ctx, "landed")
         if not npc then return false, "enemy gone" end
         local list = hitsOn("landed", ctx.from)
-        return ctx.heldMoved <= 2 and ctx.heldFor >= 20 and #list == 1 and count(list, weak(player)) == 1,
+        return ctx.heldMoved <= 2 and ctx.heldFor == 15 and #list == 1 and count(list, weak(player)) == 1,
             string.format("moved %.1f in %d paralysed updates, %d hits in 30 updates (weak %.2f) %s", ctx.heldMoved,
                 ctx.heldFor, #list, weak(player), describe(list))
     end)
@@ -1360,7 +1887,7 @@ S.add("MJOLNIR", "multishot", { core = true }, function(plan, id)
             if npc.Position:Distance(planted.spot) <= fieldOf(player) + npc.Size then fields = fields + 1 end
         end
         local list = hitsOn("extra", ctx.from)
-        return ctx.heldMoved <= 2 and ctx.heldFor >= 20 and fields >= 1 and #list == fields
+        return ctx.heldMoved <= 2 and ctx.heldFor == 15 and fields >= 1 and #list == fields
             and count(list, weak(player)) == fields,
             string.format("moved %.1f in %d paralysed updates, in %d fields, %d hits in 30 updates (weak %.2f) %s", ctx.heldMoved,
                 ctx.heldFor, fields, #list, weak(player), describe(list))
@@ -2645,7 +3172,7 @@ end)
 local MATRIX = {
     { "NOTHING" }, { "BRIMSTONE" }, { "TECHNOLOGY" }, { "TECH_X" }, { "TECHNOLOGY_2" }, { "TECHNOLOGY_ZERO" },
     { "MOMS_KNIFE" }, { "EPIC_FETUS" }, { "DR_FETUS" }, { "IPECAC" }, { "LUDOVICO_TECHNIQUE" }, { "MONSTROS_LUNG" },
-    { "CHOCOLATE_MILK" }, { "CURSED_EYE" }, { "JACOBS_LADDER" }, { "HAEMOLACRIA" }, { "C_SECTION" },
+    { "CHOCOLATE_MILK" }, { "CURSED_EYE" }, { "JACOBS_LADDER" }, { "HAEMOLACRIA" },
     { "SPIRIT_SWORD" }, { "TRACTOR_BEAM" }, { "NEPTUNUS" }, { "INNER_EYE" }, { "MUTANT_SPIDER" },
     { "own:WAVE" }, { "own:LANDMINE" },
     { "BRIMSTONE", "own:WAVE" }, { "BRIMSTONE", "EPIC_FETUS" }, { "BRIMSTONE", "TECHNOLOGY" },
@@ -2656,7 +3183,7 @@ local MATRIX = {
     { "own:WAVE", "MOMS_KNIFE" }, { "own:WAVE", "LUDOVICO_TECHNIQUE" },
     { "EPIC_FETUS", "LUDOVICO_TECHNIQUE", "BRIMSTONE" }, { "own:WAVE", "BRIMSTONE", "INNER_EYE" },
     { "MONSTROS_LUNG", "own:WAVE" }, { "CURSED_EYE", "own:WAVE" }, { "EPIC_FETUS", "MONSTROS_LUNG" },
-    { "MONSTROS_LUNG", "INNER_EYE" }, { "C_SECTION", "own:WAVE" },
+    { "MONSTROS_LUNG", "INNER_EYE" },
 }
 local function matrixItem(name)
     local own = name:match("^own:(.+)$")
@@ -3962,6 +4489,60 @@ S.add("MJOLNIR", "clubspawn", { probe = true }, function(plan, id)
     end)
 end)
 
+-- Measure the actual parented circle throughout the hold, flight, plant
+-- and recall. Release time is counted from the input, not the weapon's data.
+S.add("MJOLNIR", "techcharge", {}, function(plan, id)
+    setup(plan, id)
+    local c = CollectibleType
+    plan.act(function(p) p:AddCollectible(c.COLLECTIBLE_TECH_X, 0, false) end)
+    plan.wait(10)
+    for _, fraction in ipairs({0, 0.5, 1}) do
+        local label = "Tech X charge " .. fraction
+        plan.act(function(p, ctx)
+            place(p)
+            ctx.t, ctx.count, ctx.maxError, ctx.rows = 0, {}, 0, {}
+            ctx.delay = math.max(1, p.MaxFireDelay * 3)
+            ctx.holdFor = 12 + math.floor(fraction * ctx.delay + 0.5) + (fraction == 1 and 5 or 0)
+            ctx.expected = 40 + 40 * math.min(1, (ctx.holdFor - 12) / ctx.delay)
+            ctx.launch, ctx.recalled = nil, nil
+            LaserAudit.start(p, ctx, true, false)
+            ctx.laserAudit.charge = true
+        end)
+        plan.waitUntil(function(p,ctx)
+            ctx.t = ctx.t + 1
+            p.Velocity = Vector.Zero
+            local st = state(p)
+            local phase = st and (st.spinLinks and "spin" or st.phase)
+            if phase == "planted" and not ctx.recalled then ctx.recalled = ctx.t + 6 end
+            rig.hold = (ctx.t <= ctx.holdFor or ctx.t == ctx.recalled) and RIGHT or nil
+            if phase == "out" then ctx.launch = true end
+            if phase and phase ~= "hand" then
+                for _,e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
+                    local l = e:ToLaser()
+                    if l and l:Exists() and l:IsCircleLaser() and l.Timeout > 0 and (l:GetData().cbMjolnirKept
+                            or l.Parent and l.Parent.Type == EntityType.ENTITY_KNIFE and l.Parent:Exists()) then
+                        local expected = phase == "spin" and 40+40*math.min(1,math.max(0,ctx.t-13)/ctx.delay) or ctx.expected
+                        local err = math.abs(l.Radius - expected)
+                        ctx.maxError = math.max(ctx.maxError, err)
+                        ctx.count[phase] = (ctx.count[phase] or 0) + 1
+                        ctx.rows[#ctx.rows+1] = ("%d:%s %.1f/%.1f"):format(ctx.t,phase,l.Radius,expected)
+                    end
+                end
+            end
+            return ctx.launch and phase == "hand"
+        end, 240, label)
+        plan.note(label, function(_,ctx) return table.concat(ctx.rows," "):sub(1,1500) end)
+        plan.check(label .. " follows the charge then locks", function(_,ctx)
+            local n = ctx.count
+            return (n.spin and n.out and n.planted and n.back) ~= nil and ctx.maxError <= 0.1,
+                ("hold=%d target=%.2f worst=%.2f spin=%d out=%d planted=%d back=%d"):format(
+                    ctx.holdFor,ctx.expected,ctx.maxError,n.spin or 0,n.out or 0,n.planted or 0,n.back or 0)
+        end)
+        plan.check(label .. " keeps a visible circle at the charged radius", LaserAudit.check)
+        plan.wait(12)
+    end
+end)
+
 -- The lasers the engine gives the thrown bone, on every drawn hammer too (user:
 -- "테크 시너지로 테크가 연결될 때, 몬스트로폐는 안되던데 망치는 공통코드아님?"): with
 -- Technology, then Tech X, a plain throw held 40, flying, planted and called
@@ -3981,9 +4562,12 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
         { "Technology + Brimstone + Incubus", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_BRIMSTONE, C.COLLECTIBLE_INCUBUS }, "beam" },
         { "Technology + Monstro's Lung", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_MONSTROS_LUNG }, "beam" },
         { "Tech X + Monstro's Lung", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_MONSTROS_LUNG }, "ring" },
-        { "Tech X + Thor", { C.COLLECTIBLE_TECH_X, ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id }, "ring" } }) do
+        { "Tech X + Thor", { C.COLLECTIBLE_TECH_X, ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id }, "ring", true },
+        { "Tech X + Thor + Brimstone", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_BRIMSTONE,
+            ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id }, "ring", true } }) do
         local label, drawnKind = row[1], row[3]
         local brimLink = drawnKind == "beam" and label:find("Brimstone", 1, true) ~= nil
+        local audit = drawnKind == "ring" or (brimLink and #row[2] == 2)
         local function combined(laser)
             return laser and laser:Exists() and (laser.Variant == LaserVariant.BRIM_TECH
                 or laser.Variant == LaserVariant.THICKER_BRIM_TECH or laser.Variant == LaserVariant.GIANT_BRIM_TECH)
@@ -3994,12 +4578,13 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
             ctx.t, ctx.rows = 0, {}
             ctx.spots, ctx.lasers, ctx.matched = nil, nil, nil
             ctx.plantedSpots, ctx.plantedLasers, ctx.plantedMatched = nil, nil, nil
-            ctx.spinBrim, ctx.outBrim, ctx.plantedBrim, ctx.returnBrim, ctx.ringError, ctx.outNative = false, 0, 0, false, 0, 0
+            ctx.spinBrim, ctx.outBrim, ctx.plantedBrim, ctx.returnBrim, ctx.outNative = false, 0, 0, false, 0
+            if audit then LaserAudit.start(player, ctx, drawnKind == "ring", row[4] == true, combined) end
         end)
         plan.wait(20)
         plan.waitUntil(function(player, ctx)
             ctx.t = ctx.t + 1
-            player.Velocity = Vector.Zero
+            player.Velocity = row[4] and ctx.t > 70 and ctx.t < 81 and Vector(0, 3) or Vector.Zero
             rig.hold = (ctx.t <= 40 or (ctx.t >= 90 and ctx.t <= 91)) and RIGHT or nil
             local st = state(player)
             if brimLink and st and st.spinLinks then
@@ -4044,15 +4629,6 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
                     spots[#spots + 1] = h.spot
                     local beam = h.keptLasers and h.keptLasers.beam1
                     if combined(beam and beam.Ref) then ctx.plantedBrim = ctx.plantedBrim + 1 end
-                    if drawnKind == "ring" then
-                        local ring = h.keptLasers and h.keptLasers.ring1
-                        local l = ring and ring.Ref
-                        if l then
-                            local expected = ConchBlessing.mjolnir.plantedHeadOffset(player, h, (st.scale or 1) * h.size)
-                            local actual = Isaac.WorldToScreenDistance(l.PositionOffset)
-                            ctx.ringError = math.max(ctx.ringError, actual:Distance(expected))
-                        else ctx.ringError = math.huge end
-                    end
                 end
                 for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_LASER)) do
                     local l = e:ToLaser()
@@ -4117,10 +4693,10 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
                     string.format("spin=%s out=%d/%s native=%d planted=%d/%s return=%s", tostring(ctx.spinBrim), ctx.outBrim,
                         tostring(ctx.spots), ctx.outNative, ctx.plantedBrim, tostring(ctx.plantedSpots), tostring(ctx.returnBrim))
             end)
-        elseif drawnKind == "ring" then
-            plan.check(label .. ": the planted ring is centered on the rendered hammer head", function(_, ctx)
-                return ctx.ringError <= 1, string.format("maximum screen error %.2f pixels", ctx.ringError)
-            end)
+        end
+        if audit then
+            plan.check(label .. (brimLink and ": one blue tether across every transition"
+                or ": every drawn hammer head, ring and field align"), LaserAudit.check)
         end
         plan.act(function(player) for _, item in ipairs(row[2]) do player:RemoveCollectible(item) end end)
         plan.wait(10)
@@ -4489,8 +5065,7 @@ end)
 
 -- Probe: the matrix's rows that once left the item's own attack behind.
 S.add("MJOLNIR", "strays", { probe = true }, function(plan, id)
-    matrixPlan(plan, id, { { "own:WAVE" }, { "HAEMOLACRIA" }, { "EPIC_FETUS", "MONSTROS_LUNG" }, { "BRIMSTONE", "EPIC_FETUS" },
-        { "C_SECTION", "own:WAVE" } })
+    matrixPlan(plan, id, { { "own:WAVE" }, { "HAEMOLACRIA" }, { "EPIC_FETUS", "MONSTROS_LUNG" }, { "BRIMSTONE", "EPIC_FETUS" } })
 end)
 
 -- Probe: how a hold reads before the bone would throw, per item (charge each
@@ -4630,7 +5205,7 @@ end)
 S.add("MJOLNIR", "chargethrow", { core = true }, function(plan, id)
     setup(plan, id)
     for _, set in ipairs({ { "BRIMSTONE" }, { "MONSTROS_LUNG" }, { "CURSED_EYE" }, { "CHOCOLATE_MILK" },
-        { "C_SECTION" }, { "BRIMSTONE", "INNER_EYE" } }) do
+        { "BRIMSTONE", "INNER_EYE" } }) do
         local label = table.concat(set, "+")
         -- one hammer a shot: Inner Eye's 3, Monstro's Lung's shotgun (`lungShots`)
         local function wanted()
@@ -4809,6 +5384,72 @@ if ModCallbacks.MC_EVALUATE_CACHE then
         if forcedRange and flag == CacheFlag.CACHE_RANGE then player.TearRange = forcedRange end
     end)
 end
+-- Compare what the swing draws (club and trail are separate knives) with
+-- actual damage frames. Keep a target on the attack axis, no lightning.
+S.add("MJOLNIR", "swingtrace", { core = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(_, ctx)
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        table.insert(ctx.cleanupFns, function() forcedRange, rig.drift = nil, nil end)
+    end)
+    for _, spec in ipairs({
+        { "ACTION_SHOOTRIGHT", 1, 0 }, { "ACTION_SHOOTDOWN", 0, 1 },
+        { "ACTION_SHOOTLEFT", -1, 0 }, { "ACTION_SHOOTUP", 0, -1 },
+    }) do
+        for _, range in ipairs({ 260, 700 }) do
+            local distance = range == 260 and 64 or 120
+            local title = string.format("axis %d,%d range %d target %d", spec[2], spec[3], range, distance)
+            plan.act(function(player, ctx)
+                forcedRange = range
+                player:AddCacheFlags(CacheFlag.CACHE_RANGE)
+                player:EvaluateItems()
+                player.Position, player.Velocity = Game():GetRoom():GetCenterPos(), Vector.Zero
+                rig.hits, rig.tracked, ctx.enemies = {}, {}, {}
+                enemy(player, ctx, "trace", Vector(spec[2], spec[3]) * distance)
+            end)
+            ready(plan, { "trace" })
+            plan.act(function(player, ctx)
+                local npc = npcOf(ctx, "trace")
+                rig.drift, ctx.hp, ctx.traceSize = EntityPtr(npc), npc.HitPoints, npc.Size
+                ctx.trace, ctx.first, ctx.t = {}, nil, 0
+                player.Luck, rig.hold = -10, ButtonAction[spec[1]]
+            end)
+            plan.waitUntil(function(player, ctx)
+                ctx.t = ctx.t + 1
+                player.Velocity, player.Luck = Vector.Zero, -10
+                hold(player, ctx, { "trace" })
+                local main, boxes = clubs(player)
+                local club, box = main[1], boxes[1]
+                local frame = Game():GetFrameCount()
+                if box and club then
+                    rig.hold = nil
+                    ctx.first = ctx.first or frame
+                    local cs, bs = club:GetSprite(), box:GetSprite()
+                    ctx.trace[#ctx.trace+1] = string.format("%d:%s.%d/%d scale%.2f/%.2f dist%.1f/%.1f",
+                        frame-ctx.first, cs:GetAnimation(), cs:GetFrame(), bs:GetFrame(),
+                        club.SpriteScale.X, box.SpriteScale.X, club.Position:Distance(player.Position),
+                        box.Position:Distance(player.Position))
+                end
+                return ctx.first and frame - ctx.first >= 14 or ctx.t > 55
+            end, 60, title)
+            plan.check(title, function(player, ctx)
+                rig.drift, rig.hold = nil, nil
+                local npc = npcOf(ctx, "trace")
+                local hp = npc and ctx.hp - npc.HitPoints or -1
+                local hits = hitsOn("trace")
+                local at = hits[1] and ctx.first and hits[1].frame - ctx.first or -99
+                if npc then npc:Remove() end
+                return ctx.first ~= nil and #hits == 1 and H.near(hp, player.Damage),
+                    string.format("hit@%d lost %.2f size %.1f | %s", at, hp, ctx.traceSize or 0, table.concat(ctx.trace, " "))
+            end)
+        end
+    end
+    plan.act(function(player)
+        forcedRange = nil
+        player:AddCacheFlags(CacheFlag.CACHE_RANGE)
+        player:EvaluateItems()
+    end)
+end)
 S.add("MJOLNIR", "swingrange", { probe = true }, function(plan, id)
     setup(plan, id)
     plan.act(function(_, ctx) ctx.cleanupFns = ctx.cleanupFns or {}; table.insert(ctx.cleanupFns, function() forcedRange = nil end) end)
@@ -5919,6 +6560,348 @@ S.add("MJOLNIR", "field", { probe = true }, function(plan, id)
     end
     plan.act(function() for _, e in ipairs(Isaac.GetRoomEntities()) do if e:IsActiveEnemy(false) then e:Remove() end end end)
 end)
+
+S.add("MJOLNIR", "spiral", { core = true }, function(plan, id)
+    setup(plan,id)
+    plan.act(function(player,ctx)
+        give(player,ConchBlessing.ItemData.WAVE.id,1)
+        player.Luck = -10
+        place(player)
+        rig.hold = RIGHT
+    end)
+    plan.waitUntil(function(player)
+        return state(player).spirals ~= nil
+    end,60,"spin starts a continuous wave")
+    plan.wait(32)
+    plan.act(function(player,ctx)
+        enemy(player,ctx,"crest",Vector(180,-60))
+        ctx.start = Game():GetFrameCount()
+    end)
+    ready(plan,{"crest"})
+    plan.waitUntil(function(player,ctx)
+        hold(player,ctx,{"crest"})
+        return Game():GetFrameCount() >= ctx.start+54
+    end,65,"several turns")
+    plan.check("a distant target takes half damage once per passing crest",function(player,ctx)
+        local hits=hitsOn("crest")
+        local row=state(player).spirals and state(player).spirals[1]
+        local ok=row and #row.points>6 and #hits>=2
+        local times={}
+        for i,h in ipairs(hits) do
+            times[i]=h.frame-ctx.start
+            ok=ok and math.abs(h.amount-player.Damage*.5)<.01 and (i==1 or h.frame-hits[i-1].frame>3)
+        end
+        return ok, table.concat(times,",").." "..describe(hits)
+    end)
+    plan.act(function() rig.hold=nil end)
+    plan.wait(3)
+    plan.check("the trail coasts after release",function(player)
+        local st=state(player)
+        return st.spirals~=nil and not st.spinAt, st.phase
+    end)
+    plan.wait(35)
+    plan.check("the trail expires",function(player) return not state(player).spirals end)
+end, {"wave"})
+
+S.add("MJOLNIR", "fetus", { core = true }, function(plan,id)
+    setup(plan,id)
+    plan.act(function(player,ctx)
+        give(player,CollectibleType.COLLECTIBLE_C_SECTION,1)
+        place(player)
+        player.Luck=-10
+        enemy(player,ctx,"child",Vector(295,0))
+    end)
+    ready(plan,{"child"})
+    plan.act(function(player,ctx)
+        rig.hold=RIGHT
+        ctx.age,ctx.report=0,{}
+    end)
+    plan.waitUntil(function(player,ctx)
+        hold(player,ctx,{"child"})
+        local st=state(player)
+        if st.hammers or st.spinAt or clubs(player)[1] then ctx.playerAttacked=true end
+        for _,child in pairs(ConchBlessing.mjolnir.fetus.active) do
+            ctx.child=child.home
+            rig.hold=nil
+            return true
+        end
+        return false
+    end,100,"real shooting input emits a C Section fetus")
+    plan.check("only C Section handles the attack",function(player,ctx)
+        return ctx.child~=nil and not ctx.playerAttacked and player:HasWeaponType(WeaponType.WEAPON_FETUS),
+            weaponsOn(player).." direct attack="..tostring(ctx.playerAttacked)
+    end)
+    plan.waitUntil(function(player,ctx)
+        ctx.age=ctx.age+1
+        local t=ctx.child and ctx.child.Ref
+        local child=ConchBlessing.mjolnir.fetus.of(t)
+        if not child then return true end
+        local k=child.club and child.club.Ref
+        if k and k:Exists() and sheetOf(k:ToKnife()):lower():find(HAMMER,1,true) then ctx.dressed=true end
+        if ctx.phase~=child.phase then
+            ctx.report[#ctx.report+1]=child.phase.."@"..ctx.age
+            ctx.phase=child.phase
+        end
+        local h=child.hammers and child.hammers[1]
+        if h and h.state=="out" and h.home.Ref and GetPtrHash(h.home.Ref)==GetPtrHash(t) then ctx.out=true end
+        if h and h.state=="back" then ctx.back=true end
+        if ctx.back and child.phase=="hand" then ctx.caught=true end
+        hold(player,ctx,{"child"})
+        if ctx.age>=20 then
+            local npc=npcOf(ctx,"child")
+            if npc then npc.Position=t.Position+Vector(48,0) end
+        end
+        if ctx.age%12==0 then ctx.report[#ctx.report+1]=("near=%s d=%.0f"):format(tostring(child.near),t.Position:Distance(player.Position)) end
+        return ctx.age>=86
+    end,95,"follow a real fetus")
+    plan.check("the fetus throws and recalls its own dressed hammer",function(player,ctx)
+        return ctx.dressed and ctx.out and ctx.back and ctx.caught and state(player).phase=="hand",
+            ("age=%d dressed=%s "):format(ctx.age,tostring(ctx.dressed))..table.concat(ctx.report,",")
+    end)
+    plan.check("the fetus swings for full damage before touching",function(player)
+        local hits=hitsOn("child")
+        for _,h in ipairs(hits) do
+            if h.source=="2.50.0" and h.extra=="8.1.4" and math.abs(h.amount-player.Damage)<.01 then return true,describe(hits) end
+        end
+        return false,describe(hits)
+    end)
+    plan.act(function(_,ctx)
+        local t=ctx.child and ctx.child.Ref
+        if t and t:Exists() then t:Remove() end
+    end)
+    plan.wait(3)
+    plan.check("the fetus leaves no weapon behind",function()
+        return not next(ConchBlessing.mjolnir.fetus.active)
+    end)
+    plan.act(function(player)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_C_SECTION)
+    end)
+    plan.wait(6)
+    plan.check("removing C Section hands the hammer back",function(player)
+        return clubs(player)[1]~=nil and player:CanShoot() and player:HasWeaponType(WeaponType.WEAPON_BONE),weaponsOn(player)
+    end)
+end, {"c_section"})
+
+S.add("MJOLNIR", "fetus_wave", { core=true }, function(plan,id)
+    setup(plan,id)
+    plan.act(function(player,ctx)
+        give(player,ConchBlessing.ItemData.WAVE.id,1)
+        give(player,ConchBlessing.ItemData.MEGINGJORD.id,1)
+        give(player,ConchBlessing.ItemData.JARNGREIPR.id,1)
+        give(player,CollectibleType.COLLECTIBLE_C_SECTION,1)
+        give(player,CollectibleType.COLLECTIBLE_INNER_EYE,1)
+        place(player)
+        enemy(player,ctx,"section",Vector(350,0))
+    end)
+    ready(plan,{"section"})
+    plan.wait(10)
+    plan.act(function(player,ctx)
+        rig.hold=RIGHT
+        ctx.first=ConchBlessing.wave._test.evidence().fired or 0
+        ctx.tick,ctx.count,ctx.volley,ctx.triples=0,0,0,0
+    end)
+    plan.waitUntil(function(player,ctx)
+        hold(player,ctx,{"section"})
+        ctx.tick=ctx.tick+1
+        local count,triples=0,0
+        for _,child in pairs(ConchBlessing.mjolnir.fetus.active) do
+            local t=child.home.Ref
+            if t and t:Exists() and t.Visible and not t:GetData()[ConchBlessing.wave.CARRIER] then
+                count=count+1
+                ctx.born=ctx.born or ctx.tick
+                local n = #(child.hammers or {})
+                if n==3 then triples=triples+1 end
+                ctx.volley=math.max(ctx.volley,n)
+                rig.hold=nil
+                if t:GetData().cbMjolnirOrb and t:GetData().cbMjolnirZap then ctx.zap=true end
+            end
+        end
+        ctx.count=math.max(count,ctx.count)
+        ctx.triples=math.max(triples,ctx.triples)
+        if state(player).hammers or state(player).spinAt or clubs(player)[1] then ctx.direct=true end
+        return ctx.born and ctx.tick>=ctx.born+57
+    end,220,"native fetus volley with Wave and Thor")
+    plan.check("three real fetuses, each throwing a triple hammer, no player attack",function(player,ctx)
+        return not ctx.direct and ctx.count==3 and ctx.volley==3 and ctx.triples==3,
+            ("children=%d hammers=%d triples=%d direct=%s weapon=%s"):format(ctx.count,ctx.volley,ctx.triples,tostring(ctx.direct),weaponsOn(player))
+    end)
+    plan.check("the fetuses themselves discharge and the hammers send waves",function(player,ctx)
+        local n=(ConchBlessing.wave._test.evidence().fired or 0)-ctx.first
+        local arcs=0
+        for _,h in ipairs(hitsOn("section")) do
+            if h.volt and math.abs(h.amount-player.Damage*.75)<.01 then arcs=arcs+1 end
+        end
+        return ctx.zap==true and arcs>0 and n>0, ("zap=%s arcs=%d waves=%d"):format(tostring(ctx.zap),arcs,n)
+    end)
+end, {"c_section","wave"})
+
+-- Native control for tear electricity and C Section projectiles.
+S.add("MJOLNIR", "volt_native", { probe = true }, function(plan, id)
+    requireApi(plan)
+    arm(plan)
+    local names = { "near", "other", "beyond" }
+    plan.act(function(player, ctx)
+        player.Position = Game():GetRoom():GetCenterPos()
+        enemy(player, ctx, "near", Vector(55, 0))
+        enemy(player, ctx, "other", Vector(0, 68))
+        enemy(player, ctx, "beyond", Vector(125, 0))
+    end)
+    ready(plan,names)
+    plan.act(function(player,ctx)
+        ctx.tick, ctx.from = 0, Game():GetFrameCount()
+        player:AddCollectible(CollectibleType.COLLECTIBLE_120_VOLT, 0, false)
+    end)
+    plan.waitUntil(function(player,ctx)
+        hold(player,ctx,names)
+        ctx.tick = ctx.tick + 1
+        return ctx.tick == 40
+    end,45,"vanilla 120 Volt")
+    plan.note("native discharge", function(player,ctx)
+        local rows = {}
+        for _, h in ipairs(rig.hits) do
+            rows[#rows+1] = ("%s@%d %.2f/%s"):format(h.target,h.frame-ctx.from,h.amount,h.extra)
+        end
+        return ("damage %.2f "):format(player.Damage)..table.concat(rows,",")
+    end)
+    plan.act(function(player,ctx)
+        player:RemoveCollectible(CollectibleType.COLLECTIBLE_120_VOLT)
+        player:AddCollectible(id,0,false)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_C_SECTION,0,false)
+        place(player)
+        for _,name in ipairs(names) do npcOf(ctx,name):Remove() end
+        enemy(player,ctx,"dummy",Vector(190,0))
+    end)
+    plan.wait(10)
+    for _, kind in ipairs({"fire", "spawn"}) do
+        plan.act(function(player,ctx)
+            local tear
+            if kind == "fire" then
+                tear = player:FireTear(player.Position,Vector(10,0),false,true,false)
+            else
+                tear = Isaac.Spawn(EntityType.ENTITY_TEAR,TearVariant.FETUS,0,player.Position,Vector(10,0),player):ToTear()
+            end
+            ctx.base = ("variant %d hasFetus %s hasBone %s"):format(tear.Variant,
+                tostring(tear:HasTearFlags(TearFlags.TEAR_FETUS)),tostring(tear:HasTearFlags(TearFlags.TEAR_FETUS_BONE)))
+            if tear.Variant ~= TearVariant.FETUS then tear:ChangeVariant(TearVariant.FETUS) end
+            for _,flag in ipairs({TearFlags.TEAR_FETUS,TearFlags.TEAR_FETUS_BONE,TearFlags.TEAR_HOMING,
+                TearFlags.TEAR_PIERCING,TearFlags.TEAR_SPECTRAL}) do tear:AddTearFlags(flag) end
+            ctx.child = EntityPtr(tear)
+            ctx.age,ctx.log,ctx.seen=0,{},{}
+        end)
+        plan.waitUntil(function(player,ctx)
+            ctx.age=ctx.age+1
+            hold(player,ctx,{"dummy"})
+            local t=ctx.child.Ref
+            if not t or not t:Exists() then return true end
+            if ctx.age==1 or ctx.age%15==0 then
+                ctx.log[#ctx.log+1]=("%d:d%.0f h%.1f v%d"):format(ctx.age,t.Position:Distance(player.Position),t:ToTear().Height,t.Variant)
+            end
+            for _,e in ipairs(Isaac.FindByType(EntityType.ENTITY_KNIFE)) do
+                if e.Parent and GetPtrHash(e.Parent)==GetPtrHash(t) and not ctx.seen[e.InitSeed] then
+                    ctx.seen[e.InitSeed]=true
+                    ctx.log[#ctx.log+1]=("knife%d.%d@%d"):format(e.Variant,e.SubType,ctx.age)
+                end
+            end
+            return ctx.age>=68
+        end,70,"fetus "..kind)
+        plan.note(kind, function(_,ctx)
+            local t=ctx.child.Ref
+            if t and t:Exists() then t:Remove() end
+            return ctx.base.." end="..ctx.age.." "..table.concat(ctx.log," ")
+        end)
+    end
+end)
+S.rows[#S.rows].manual = true
+
+-- Named measurement only: let the native charged bone fire one C Section
+-- fetus. Identify its own weapons by parent or spawner before body contact.
+S.add("MJOLNIR", "fetus_fire", { probe = true }, function(plan, id)
+    setup(plan, id)
+    plan.act(function(player, ctx)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_C_SECTION, 0, false)
+        table.insert(ctx.cleanupFns, function() ConchBlessing.mjolnir._test.setRawHold(false) end)
+        ConchBlessing.mjolnir._test.setRawHold(true)
+    end)
+    for _, tech in ipairs({ false, true }) do
+        local label = tech and "bone + Technology" or "bone"
+        plan.act(function(player, ctx)
+            clearShots(player)
+            if tech then player:AddCollectible(CollectibleType.COLLECTIBLE_TECHNOLOGY, 0, false) end
+            place(player)
+            enemy(player, ctx, "dummy", Vector(185, 0))
+        end)
+        ready(plan, { "dummy" })
+        plan.act(function(player, ctx)
+            local npc = npcOf(ctx, "dummy")
+            rig.drift, player.Luck, rig.hold = EntityPtr(npc), -10, RIGHT
+            ctx.before, ctx.time, ctx.born, ctx.touch = npc.HitPoints, 0, nil, nil
+            ctx.log, ctx.seen, ctx.swings, ctx.frontal, ctx.lasers, ctx.fetuses = {}, {}, 0, 0, 0, 0
+            ctx.early, ctx.otherTears = 0, 0
+        end)
+        plan.waitUntil(function(player, ctx)
+            ctx.time = ctx.time + 1
+            player.Velocity = Vector.Zero
+            hold(player, ctx, { "dummy" })
+            local npc = npcOf(ctx, "dummy")
+            local function fetal(e)
+                return e and e.Type == EntityType.ENTITY_TEAR and e.Variant == TearVariant.FETUS
+            end
+            local function kind(e) return e and e.Type .. "." .. e.Variant .. "." .. e.SubType or "-" end
+            local function note(line)
+                if #ctx.log < 24 then ctx.log[#ctx.log+1] = ctx.time .. " " .. line end
+            end
+            for _, e in ipairs(Isaac.FindByType(EntityType.ENTITY_TEAR, TearVariant.FETUS)) do
+                if e:Exists() then
+                    rig.hold = nil
+                    ctx.born = ctx.born or ctx.time
+                    local d = npc.Position:Distance(e.Position)
+                    if d <= e.Size + npc.Size then ctx.touch = ctx.touch or ctx.time end
+                    if not ctx.seen[e.InitSeed] then
+                        ctx.fetuses = ctx.fetuses + 1
+                        ctx.seen[e.InitSeed] = true
+                        local t = e:ToTear()
+                        note(("fetus bone=%s tech=%s"):format(tostring(t:HasTearFlags(TearFlags.TEAR_FETUS_BONE)),
+                            tostring(t:HasTearFlags(TearFlags.TEAR_FETUS_TECH))))
+                    end
+                end
+            end
+            for _, e in ipairs(Isaac.GetRoomEntities()) do
+                if (e.Type == EntityType.ENTITY_KNIFE or e.Type == EntityType.ENTITY_LASER or e.Type == EntityType.ENTITY_TEAR)
+                    and not fetal(e) and e:Exists() and not ctx.seen[e.InitSeed] then
+                    ctx.seen[e.InitSeed] = true
+                    local parent, source = e.Parent, e.SpawnerEntity
+                    local owner = fetal(parent) and parent or (fetal(source) and source)
+                    if owner or e.Type ~= EntityType.ENTITY_KNIFE then
+                        local gap = owner and owner.Position:Distance(npc.Position) - owner.Size - npc.Size or -1
+                        note(("%s p%s s%s gap%.1f"):format(kind(e), kind(parent), kind(source), gap))
+                        if owner and e.Type == EntityType.ENTITY_KNIFE and e.SubType == HITBOX then
+                            ctx.swings = ctx.swings + 1
+                            if not ctx.touch and gap > 0 then ctx.early = ctx.early + 1 end
+                        end
+                        if e.Type == EntityType.ENTITY_TEAR and not ctx.touch then ctx.otherTears = ctx.otherTears + 1 end
+                        if owner and not ctx.touch and gap > 0 then
+                            if e.Type == EntityType.ENTITY_TEAR then ctx.frontal = ctx.frontal + 1 end
+                            if e.Type == EntityType.ENTITY_LASER then ctx.lasers = ctx.lasers + 1 end
+                        end
+                    end
+                end
+            end
+            if ctx.time >= 105 then rig.hold = nil end
+            return ctx.time >= 155 or (ctx.born and ctx.time >= ctx.born + 70)
+        end, 160, label)
+        plan.check(label .. " fired a native fetus", function(_, ctx)
+            local npc = npcOf(ctx, "dummy")
+            local info = ("fetuses=%d swings=%d before contact=%d non-fetus tears=%d fetus-owned tears=%d fetus-owned lasers=%d touch=%s hpLost=%.2f | %s"):format(
+                ctx.fetuses, ctx.swings, ctx.early, ctx.otherTears, ctx.frontal, ctx.lasers, tostring(ctx.touch),
+                ctx.before - npc.HitPoints, table.concat(ctx.log, " / "))
+            rig.drift, rig.hold = nil, nil
+            npc:Remove()
+            return ctx.fetuses > 0 and ctx.swings > 0, info
+        end)
+    end
+    plan.act(function() ConchBlessing.mjolnir._test.setRawHold(false) end)
+end)
+S.rows[#S.rows].manual = true
 
 -- Probe: C Section's charge with the hammer (user: "섹션은 차징이 이상하다"): per
 -- hold, the charge and lock over time, the phases, and the fetuses it made.

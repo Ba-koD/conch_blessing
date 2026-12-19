@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>묠니르 × 기계장치 0 | 전기장 비교</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0d1520;color:#eff6ff;font:15px/1.62 "Malgun Gothic",sans-serif;word-break:keep-all}
+main{width:min(1000px,94%);margin:28px auto 60px}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-1px}
+h2{font-size:20px;margin:24px 0 10px}h3{font-size:18px}p,small{color:#b4c6d8}small{font-size:13px}
+strong,output{color:#91e0ff}.status{color:#fbd68a;font-size:13px;font-weight:700;letter-spacing:1px}
+.controls,.key{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
+button{background:#1b2b40;border:1px solid #344962;border-radius:7px;color:inherit;font:inherit;cursor:pointer;padding:5px 13px}
+button[aria-pressed=true]{color:#101c2e;background:#94defa;font-weight:bold}button:hover{border-color:#acebff}
+button:focus-visible,svg:focus-visible,input:focus-visible{outline:3px solid #fff;outline-offset:3px}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+article,.panel{background:#182435;border:1px solid #33475f;border-radius:15px;padding:16px}
+article.b{border-color:#689da9}article h3{display:flex;justify-content:space-between;gap:4px;align-items:center}
+article h3 small{font-weight:normal;color:#99eac8}svg{display:block;background:#0a111d;width:100%;border-radius:8px;cursor:crosshair;margin:12px 0}
+.key{gap:10px 18px;margin-top:12px;font-size:14px}.key span:before{content:"";display:inline-block;width:11px;height:11px;border-radius:3px;background:#3d7acd;margin-right:7px}
+.key span:nth-child(2):before{background:#55d6ad}.key span:nth-child(3):before{background:#ffb854;border-radius:50%}
+.result{font-size:14px;color:#fcce7c;font-weight:bold;margin-bottom:5px}
+.panel{display:grid;grid-template-columns:1fr 1fr;gap:15px 24px}
+label{cursor:pointer}input{accent-color:#85d9fc;vertical-align:middle}input[type=range]{width:100%;display:block;margin:8px 0}
+output{float:right;font-weight:bold}.note{margin:12px 0 0;color:#b2c9dc}.number{font-size:23px;display:block;font-variant-numeric:tabular-nums}
+@media(max-width:690px){.pair,.panel{grid-template-columns:1fr}article,.panel{padding:13px}.controls{gap:6px}.controls button{padding:5px 10px}}
+</style>
+</head>
+<body>
+<main>
+<div class="status">설계 비교 · 게임 미적용</div>
+<h1>묠니르 × 기계장치 0</h1>
+<p>같은 사람이 박은 망치가 두 개 이상일 때, 전기장이 닿지 않는 틈을 어떻게 메울까요?</p>
+<div class="controls" role="group" aria-label="망치 배치">
+<button data-layout="one" aria-pressed="false">1개</button>
+<button data-layout="pair" aria-pressed="true">2개</button>
+<button data-layout="fan" aria-pressed="false">3개 부채꼴</button>
+<button data-layout="many" aria-pressed="false">5개 분산</button>
+<button id="reset">표적 초기화</button>
+</div>
+<div class="pair">
+<article>
+<h3>A　전기선</h3>
+<svg id="line" viewBox="0 0 420 240" tabindex="0" role="img" aria-label="가는 전기선 방식. 클릭 또는 방향키로 적 이동"></svg>
+<div class="result" id="lineHit" aria-live="polite"></div>
+<p>가까운 망치 머리끼리 가는 전기선으로 잇습니다. 선에 몸이 닿은 적만 추가로 맞습니다.</p>
+</article>
+<article class="b">
+<h3>B　파동식 전기장 <small>추천</small></h3>
+<svg id="band" viewBox="0 0 420 240" tabindex="0" role="img" aria-label="전기장 사이를 채우는 방식. 클릭 또는 방향키로 적 이동"></svg>
+<div class="result" id="bandHit" aria-live="polite"></div>
+<p>두 원 사이를 원의 지름만큼 넓은 띠로 채웁니다. 사거리가 늘면 띠도 넓어집니다.</p>
+</article>
+</div>
+<div class="key"><span>기존 전기장</span><span>새로 닿는 영역</span><span>적</span><small>그림을 클릭하거나 방향키로 적을 옮겨 보세요.</small></div>
+<h2>두 안에 공통으로 제안하는 규칙</h2>
+<p>모든 망치가 이어지도록 가장 짧은 연결부터 고릅니다. 망치가 하나면 연결이 생기지 않고, 회수하면 즉시 끊깁니다. 파동 아이템 없이도 작동합니다.</p>
+<p class="note">기존 원 안에서는 원래 타격과 낙뢰 판정만 유지합니다. 새 영역에서는 파동의 기계장치 0처럼 2프레임마다 공격력의 30%를 줍니다. 여러 연결이 겹쳐도 한 번만 맞으며 마비, 낙뢰, 물방 추가 피해는 발생하지 않습니다.</p>
+<h2>피해량 비교</h2>
+<div class="panel" id="stats">
+<label>내 공격력<output id="powerValue">3.5</output><input type="range" id="power" min="0.5" max="30" value="3.5" step="0.5"></label>
+<label>투척 거리<output id="tilesValue">6칸</output><input type="range" id="tiles" min="0" max="16" value="6" step="0.5"></label>
+<div>현재 전기장 · 낙뢰 제외<strong class="number" id="coal"></strong><p id="normal"></p></div>
+<div>기계장치 0 · 새 영역 가정<strong class="number" id="link"></strong><p id="each"></p></div>
+</div>
+<p class="note">망치 한 개 분량의 기본 피해와 별도 연결 영역의 피해를 비교합니다. 파동과 같은 수치를 계속 적용하면 새 영역의 초당 피해가 높아집니다. 위치와 범위는 설명용입니다.</p>
+<h2>현재 게임에 반영한 내용</h2>
+<p><strong>이상한 끌개</strong>　원 밖 한 칸까지 적을 가장 가까운 망치로 끌어옵니다. 전기장에 들어오면 피해를 받습니다.</p>
+<p><strong>석탄 한 덩이</strong>　투척 거리 한 칸당 전기장 자체 피해가 0.6씩 증가합니다. 낙뢰는 그대로입니다.</p>
+<p><strong>기본 주기</strong>　9볼트 효과를 제거했습니다. 1초마다 타격과 낙뢰 판정이 한 번씩 발생하고 마비는 0.5초간 유지됩니다.</p>
+<p class="note"><a style="color:#8ddcff" href="spin.html">회전 파동 세 가지 동작 비교</a></p>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const layouts = {
+  one: [[210,120]],
+  pair: [[84,120],[336,120]],
+  fan: [[104,59],[307,120],[104,181]],
+  many: [[63,62],[184,107],[105,179],[290,55],[353,174]]
+};
+let preset = "pair", target = [210,87];
+const radius = 49, enemy = 8;
+const dist = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
+const clamp = (x,a,b) => Math.min(b,Math.max(a,x));
+// Connect the nearest remaining hammer to the group already linked.
+function links(points) {
+  const joined=[points[0]], rest=points.slice(1), edges=[];
+  while(rest.length){
+    let best=Infinity, a, k;
+    for(const start of joined) rest.forEach((end,i)=>{
+      const d=dist(start,end);
+      if(d<best){best=d; a=start; k=i;}
+    });
+    const b=rest.splice(k,1)[0];
+    edges.push([a,b]); joined.push(b);
+  }
+  return edges;
+}
+function distanceTo(p,[a,b]){
+  const x=b[0]-a[0], y=b[1]-a[1];
+  const t=clamp(((p[0]-a[0])*x+(p[1]-a[1])*y)/(x*x+y*y||1),0,1);
+  return dist(p,[a[0]+t*x,a[1]+t*y]);
+}
+function hit(p,points,edges,r){
+  if(points.some(a=>dist(a,p)<=radius+enemy))return "기존 전기장";
+  return edges.some(e=>distanceTo(p,e)<=r+enemy) ? "연결 영역 적중" : "범위 밖";
+}
+function paint(id,r){
+  const points=layouts[preset], edges=links(points);
+  const result=hit(target,points,edges,r);
+  let html='<defs><pattern id="grid'+id+'" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" stroke="#1d2b40" fill="none"/></pattern></defs>'+
+    '<rect width="420" height="240" fill="url(#grid'+id+')"/>';
+  for(const [a,b] of edges){
+    const route='M'+a+'L'+b;
+    html+='<path d="'+route+'" stroke="'+(r===radius?'#14574f':'#4fdbb1')+'" stroke-width="'+(r*2)+'" stroke-linecap="round"/>';
+  }
+  for(const [a,b] of edges){
+    const dx=b[0]-a[0],dy=b[1]-a[1],n=dist(a,b);
+    const zig=Array.from({length:15},(_,i)=>{
+      const s=Math.sin(i*5.4)*Math.sin(i*Math.PI/14)*(r===radius?7:2);
+      return [a[0]+dx*i/14-dy*s/n,a[1]+dy*i/14+dx*s/n].join(",");
+    }).join(" ");
+    html+='<polyline points="'+zig+'" stroke="#9bfcdd" stroke-width="1.8" fill="none"/>';
+  }
+  for(const [x,y] of points){
+    html+='<circle cx="'+x+'" cy="'+y+'" r="'+radius+'" fill="#163967" stroke="#65bfff" stroke-width="1.6"/>';
+  }
+  for(const [x,y] of points){
+    html+='<g transform="translate('+x+' '+y+') rotate(22)"><path d="M0 0V23" stroke="#b28e62" stroke-width="5"/><rect x="-14" y="-8" width="28" height="16" fill="#d9f1ff" stroke="#09243e" stroke-width="2" rx="4"/><path d="M-9 -4H8" stroke="white" stroke-width="2"/></g>';
+  }
+  html+='<circle cx="'+target[0]+'" cy="'+target[1]+'" r="8" fill="#ffb854" stroke="#421f09" stroke-width="2"/>';
+  el(id).innerHTML=html;
+  el(id+"Hit").textContent="표적 판정　"+result;
+}
+function redraw(){paint("line",2);paint("band",radius);}
+function move(x,y){target=[clamp(x,8,412),clamp(y,8,232)];redraw();}
+for(const id of ["line","band"]){
+  const svg=el(id);
+  svg.addEventListener("click",e=>{
+    const p=svg.createSVGPoint();
+    p.x=e.clientX; p.y=e.clientY;
+    const world=p.matrixTransform(svg.getScreenCTM().inverse());
+    move(world.x,world.y);
+  });
+  svg.addEventListener("keydown",e=>{
+    const delta={ArrowLeft:[-5,0],ArrowRight:[5,0],ArrowUp:[0,-5],ArrowDown:[0,5]}[e.key];
+    if(delta){e.preventDefault();move(target[0]+delta[0],target[1]+delta[1]);}
+  });
+}
+const presets=document.querySelectorAll("[data-layout]");
+for(const button of presets) button.addEventListener("click",()=>{
+  preset=button.dataset.layout;
+  for(const choice of presets) choice.setAttribute("aria-pressed",String(choice===button));
+  redraw();
+});
+el("reset").addEventListener("click",()=>move(210,87));
+function refresh(){
+  const damage=Number(el("power").value), tiles=Number(el("tiles").value);
+  el("powerValue").textContent=damage.toFixed(1);
+  el("tilesValue").textContent=tiles+"칸";
+  el("normal").textContent="석탄 없이 초당 "+(damage*.5).toFixed(2)+" · 1초마다 한 번";
+  el("coal").textContent="석탄 보유 시 초당 "+(damage*.5+tiles*.6).toFixed(2);
+  el("link").textContent="초당 "+(damage*.3*15).toFixed(2);
+  el("each").textContent="한 번에 "+(damage*.3).toFixed(2)+" · 초당 15회";
+}
+el("stats").addEventListener("input",refresh);
+redraw(); refresh();
+</script>
+</body>
+</html>

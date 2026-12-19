@@ -856,9 +856,11 @@ case("xl_floor", function(plan, penny)
     end)
     plan.act(function(_, ctx)
         local seeds = Game():GetSeeds()
+        ctx.floorCurseMask = LevelCurse.CURSE_OF_LABYRINTH
         seeds:AddSeedEffect(SeedEffect.SEED_PERMANENT_CURSE_LABYRINTH)
         ctx.cleanupFns[#ctx.cleanupFns + 1] = function()
             Game():GetSeeds():RemoveSeedEffect(SeedEffect.SEED_PERMANENT_CURSE_LABYRINTH)
+            ctx.floorCurseMask = nil
         end
     end)
     S.newFloor(plan, 3)

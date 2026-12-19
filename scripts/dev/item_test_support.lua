@@ -757,19 +757,19 @@ function H.playerDamage(target)
     return total
 end
 local dragonHitCallback = ModCallbacks and (ModCallbacks.MC_POST_ENTITY_TAKE_DMG or ModCallbacks.MC_ENTITY_TAKE_DMG)
-if dragonHitCallback then ConchBlessing:AddCallback(dragonHitCallback, function(_, entity, amount, _, source)
+if dragonHitCallback then ConchBlessing:AddCallback(dragonHitCallback, function(_, entity, amount, flags, source)
     if amount <= 0 then return end
     local from = source and source.Entity
     if not from then return end
     if playerHits.on and from.Type == EntityType.ENTITY_PLAYER then
-        playerHits.list[#playerHits.list + 1] = { hash = GetPtrHash(entity), amount = amount, frame = Game():GetFrameCount() }
+        playerHits.list[#playerHits.list + 1] = { hash = GetPtrHash(entity), amount = amount, flags = flags, frame = Game():GetFrameCount() }
     end
     if not dragonHits.on then return end
     local item = ConchBlessing.ItemData.AZURE_DRAGON
     local variant = item and item.entity and item.entity.variant
     if variant and from.Type == EntityType.ENTITY_FAMILIAR and from.Variant == variant then
         dragonHits.list[#dragonHits.list + 1] = { hash = GetPtrHash(entity), amount = amount, frame = Game():GetFrameCount(),
-            dragon = GetPtrHash(from) }
+            flags = flags, dragon = GetPtrHash(from) }
     end
 end) end
 

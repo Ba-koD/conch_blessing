@@ -25,6 +25,8 @@ local cache={}
 calls={}
 cache['scripts.lib.sound_volume']={volume=function(v) return v end}
 cache['scripts.lib.damage_provenance']={
+    getEligiblePlayerAttack=function(src,extra) return extra.Entity,src.Entity,{procChain={}} end,
+    markTriggeredAttack=function(e,key,snapshot) e.procKey=key; e.inherited=snapshot end,
     withTriggeredSource=function(_,key,_,_,fn) calls[#calls+1]=key; return fn() end,
     hasAppliedDamageCallback=function() return true end}
 function ConchBlessingRequire(name)
@@ -55,7 +57,8 @@ Input={IsActionPressed=function(action,index) return pressed[action]==true end}
 WeaponType={WEAPON_TEARS=1,WEAPON_BRIMSTONE=2,WEAPON_LASER=3,WEAPON_KNIFE=4,WEAPON_BOMBS=5,WEAPON_ROCKETS=6,
     WEAPON_MONSTROS_LUNGS=7,WEAPON_LUDOVICO_TECHNIQUE=8,WEAPON_TECH_X=9,WEAPON_BONE=10,WEAPON_NOTCHED_AXE=11,
     WEAPON_URN_OF_SOULS=12,WEAPON_SPIRIT_SWORD=13,WEAPON_FETUS=14,WEAPON_UMBILICAL_WHIP=15}
-EntityType={ENTITY_PLAYER=1,ENTITY_FAMILIAR=3,ENTITY_KNIFE=8,ENTITY_EFFECT=1000}
+EntityType={ENTITY_PLAYER=1,ENTITY_FAMILIAR=3,ENTITY_LASER=7,ENTITY_KNIFE=8,ENTITY_EFFECT=1000}
+TearFlags={TEAR_JACOBS=1<<55}
 EffectVariant={BOMB_CRATER=18,LASER_IMPACT=50,HAEMO_TRAIL=111,BRIMSTONE_BALL=113}
 TearVariant={BLOOD=1,FETUS=50}
 spawned={}
@@ -237,9 +240,10 @@ function enemy(x,y)
     function e:ToPlayer() return nil end
     function e:IsDead() return false end
     function e:IsVulnerableEnemy() return true end
+    function e:IsActiveEnemy() return true end
     function e:HasEntityFlags() return false end
     function e:TakeDamage(n) self.taken[#self.taken+1]=n end
-    function e:AddFreeze() self.frozen=self.frozen+1 end
+    function e:AddFreeze(_,duration) self.frozen=self.frozen+1; self.freezeTicks=duration end
     function e:SetColor() end
     function e:AddVelocity(v) self.Velocity=self.Velocity+v end
     enemies[#enemies+1]=e
@@ -409,8 +413,14 @@ class MjolnirTests(unittest.TestCase):
 
     def test_a_swing_hit_rolls_lightning_per_enemy_and_strikes_on_the_update(self):
         got = self.run_lua('''
+            DamageFlag={DAMAGE_IGNORE_ARMOR=1<<30}
             local p=player(1); local k=club(p); local hb=hitbox(k)
             local a,b=enemy(130,300),enemy(130,320)
+            local damage=a.TakeDamage
+            function a:TakeDamage(amount,flags,source)
+                assert(flags==1<<30 and source.Entity==p)
+                damage(self,amount)
+            end
             p.rolls={0.1,0.5}
             M.onPostEntityTakeDamage(nil,a,4,0,EntityRef(p),0,EntityRef(hb))
             M.onPostEntityTakeDamage(nil,b,4,0,EntityRef(p),0,EntityRef(hb))
@@ -418,6 +428,28 @@ class MjolnirTests(unittest.TestCase):
             tick()
             return before, a.taken[1], #b.taken, calls[1]''')
         self.assertEqual(tuple(got), (0, 12, 0, 'mjolnir_bolt'))   # lightning 3x (user: "번개 데미지는 일괄적으로 3배로 올려")
+
+    def test_current_and_thor_bolts_bypass_armor_but_recall_shockwave_does_not(self):
+        self.run_lua('''
+            DamageFlag={DAMAGE_IGNORE_ARMOR=1<<30}
+            local p=player(1)
+            local e=enemy(p.Position.X+20,p.Position.Y)
+            local hits={}
+            function e:TakeDamage(amount,flags,source)
+                assert(source.Entity==p)
+                hits[#hits+1]={amount,flags}
+            end
+            ConchBlessing.thor.active=function() return true end
+            ConchBlessing.thor.gaugeFull=function() return 320 end
+            M.weakHit(p,e,1)
+            M.strike(p,e,1,true)
+            M.strike(p,e,1,nil,true)
+            M.thunderRing(p,1)
+            assert(#hits==5)
+            for i,amount in ipairs({2,20,20,20,4}) do
+                assert(hits[i][1]==amount and hits[i][2]==(i==5 and 0 or 1<<30))
+            end
+        ''')
 
     def test_a_swing_hit_knocks_the_enemy_away_from_the_swinger(self):
         # User: "기본넉백 넣어줘 평타에".
@@ -615,7 +647,7 @@ class MjolnirTests(unittest.TestCase):
         self.assertAlmostEqual(got[4], 100 + 3.78 * 63, places=3)   # the farthest throw
         self.assertEqual(got[5], 12)         # the mark struck (3x) as it lands
         self.assertEqual(got[6], 1)          # hit as it is reached, again only after a second
-        self.assertEqual(got[7], 1)          # paralysed for that second
+        self.assertEqual(got[7], 1)          # paralysed once that second
         self.assertEqual(got[8], 0)          # outside the field
         self.assertTrue(got[9])              # it stays where it stopped
         self.assertEqual(tuple(got[10:13]), ('back', 20, 'hand'))   # called back: home at 20 an update
@@ -684,6 +716,7 @@ class MjolnirTests(unittest.TestCase):
             local stranger=player(0); local theirs=rocketOf(stranger)
             for i=1,5 do tick() end
             local held = T.state(p).phase=='hand' and k.flying==false and k.Visible~=false and p:CanShoot()
+            p.Position=Vector(120,300) -- move while holding the rocket
             local second=rocketOf(p, 320) -- multishot: another rocket at the release
             rocket.PositionOffset=Vector(0,-64); rocket.Position=Vector(150,300)
             second.PositionOffset=Vector(0,-64); second.Position=Vector(150,320)
@@ -706,6 +739,7 @@ class MjolnirTests(unittest.TestCase):
             second.removed=true; tick()
             local craters=0 for _,x in ipairs(spawned) do if x.Variant==18 and not x.removed then craters=craters+1 end end
             local down=hammers(p,'planted')
+            assert(down[1].distance==210 and math.abs(down[2].distance-math.sqrt(180^2+50^2))<0.001)
             local planted = st.phase=='planted' and #down==2 and down[2].spot.X==300 and down[2].spot.Y==350
                 and k.Visible==false and not k.flying and not p:CanShoot() and down[1].knife==nil
             local e=enemy(220,300) -- on the first hammer's way home
@@ -1409,18 +1443,18 @@ class MjolnirTests(unittest.TestCase):
             end
             p.aim=Vector(1,0); for i=1,40 do tick() end; p.aim=Vector(0,0); tick()
             local flying = #made                                      -- flying, the engine's own: none of ours
-            land(p); tick()
+            land(p) -- the landing render must already have its replacement pair
             local h=hammers(p)[1]
             local spot=h.spot
             local r,b
             for _,l in ipairs(made) do if l.kind=='ring' then r=l elseif l.kind=='beam' then b=l end end
-            local planted = #made==2 and r~=nil and b~=nil
+            local planted = #made==2 and r~=nil and b~=nil and ring.removed and beam.removed
                 and r.Position:Distance(spot)<1e-6 and r.Radius==33 and r.CollisionDamage==1.75 and r.data.cbMjolnirKept==true
                 and math.abs(b.MaxDistance-(spot-p.Position):Length())<1e-6 and b.CollisionDamage==3.5 and r.sound~=nil
             for i=1,30 do tick() end
             local held = #made==2 and not r.removed and r.Timeout==10 and b.Timeout==10
                 and b:GetEndPoint():Distance(spot)<1e-6                -- set short by what it went past: on the hammer
-                and math.abs(r.PositionOffset.Y*0.65-M.plantedHeadOffset(p,h,1).Y)<1e-6
+                and r.PositionOffset:Length()<1e-6
             p.aim=Vector(1,0); tick(); p.aim=Vector(0,0); tick()      -- called back
             local back = h.state=='back' and r.Position:Distance(h.at)<1e-6 and b:GetEndPoint():Distance(h.at)<1e-6
                 and r.PositionOffset.Y==-20
@@ -1432,6 +1466,176 @@ class MjolnirTests(unittest.TestCase):
         self.assertTrue(got[2])        # kept alive while it stays, not made again, the beam ending on it
         self.assertTrue(got[3])        # flying home they go with it
         self.assertTrue(got[4])        # and go when it is home
+
+    def test_laser_audit_rejects_one_bad_render_even_between_successful_frames(self):
+        self.run_lua('''
+            local A=ConchBlessingRequire('scripts.dev.mjolnir_laser_audit')
+            LaserVariant={THIN_RED=2}
+            local p=player(1); club(p); tick()
+            local st=T.state(p)
+            local observe
+            function ConchBlessing:AddCallback(_,fn) observe=fn end
+            function ConchBlessing:RemoveCallback(_,fn) assert(fn==observe); observe=nil end
+            Isaac.WorldToScreenDistance=function(v) return v*0.65 end
+            local pos=Vector(300,250)
+            local sprite={n=1,GetAnimation=function() return 'Laser0' end, GetFrame=function(s) return s.n end}
+            local ring={Position=pos,PositionOffset=Vector.Zero,SpriteOffset=Vector.Zero,Variant=2,Visible=true,Timeout=10}
+            function ring:Exists() return true end
+            function ring:IsCircleLaser() return true end
+            function ring:ToLaser() return self end
+            function ring:GetSprite() return sprite end
+            local blue={A=1,GetColorize=function() return {R=3,B=5,A=1} end}
+            local red={A=1,GetColorize=function() return {R=1,B=0,A=1} end}
+            ring.Radius,ring.Color=80,blue
+            function ring:GetNonOptimizedSamples()
+                local r=self.measured
+                if not r then return {} end
+                local list={pos+Vector(r,0),pos+Vector(0,r),pos-Vector(r,0),pos-Vector(0,r)}
+                function list:Get(i) return self[i+1] end
+                return list
+            end
+            local h={landedAt=1,spot=pos,keptLasers={ring1=EntityPtr(ring)},state='planted'}
+            st.hammers={h}; st.phase='planted'
+            for _,fault in ipairs({'ok','ring','field','wrong-head','dim','missing','hidden','stale','no-render','shrink','skip-path','sprite-red'}) do
+                local ctx={cleanupFns={}}
+                A.start(p,ctx,true,true)
+                for n=1,10 do
+                    frame=n
+                    local bad=n==6 and fault or ''
+                    local y=n==1 and -4 or 0
+                    ring.PositionOffset=Vector(0,(bad=='ring' and -12 or y)/0.65)
+                    ring.Visible=bad~='hidden'; sprite.n=bad=='dim' and 2 or 1
+                    sprite.Color=bad=='sprite-red' and red or blue
+                    ring.measured=bad~='skip-path' and (bad=='shrink' and 44 or 80) or nil
+                    h.keptLasers.ring1=bad~='missing' and EntityPtr(ring) or nil
+                    if bad~='stale' then
+                        M.tracePlant(h,'rim',pos+Vector(bad=='field' and 3 or 0,0))
+                        M.tracePlant(h,'storm',pos+Vector(1,30+y+(bad=='wrong-head' and 4 or 0)),Vector(2,2))
+                    end
+                    if fault~='no-render' then observe() end
+                end
+                local passed,why=A.check(nil,ctx)
+                assert((passed==true)==(fault=='ok'),fault..' '..why)
+                assert(not observe and not M.tracePlant)
+            end
+            local function beam()
+                local l={Type=7,Visible=true,Variant=9,InitSeed=3,PositionOffset=Vector(0,-8)}
+                l.Color={A=1,GetColorize=function() return {R=3,B=5,A=1} end}
+                function l:ToLaser() return self end
+                function l:GetSprite() return {Color=blue} end
+                function l:IsCircleLaser() return false end
+                return l
+            end
+            for _,fault in ipairs({'ok','gap','duplicate','red','jump','replaced','impact'}) do
+                local ctx={cleanupFns={}}
+                A.start(p,ctx,false,false,function(l) return l.Variant==9 end)
+                for n,phase in ipairs({'spin','out','planted','back'}) do
+                    local l=beam(); local list={l}
+                    st.phase=phase; st.spinLinks=phase=='spin' and {} or nil
+                    if phase=='out' then
+                        if fault=='gap' then list={}
+                        elseif fault=='duplicate' then list[2]=beam()
+                        elseif fault=='red' then l.Color.GetColorize=function() return {R=1,B=0,A=1} end
+                        elseif fault=='jump' then l.PositionOffset=Vector(0,-23)
+                        elseif fault=='replaced' then l.InitSeed=4
+                        elseif fault=='impact' then list[2]={Type=1000,Variant=50,Visible=true,Parent={Type=7,Variant=2}} end
+                    end
+                    Isaac.GetRoomEntities=function() return list end
+                    observe()
+                end
+                local passed,why=A.check(nil,ctx)
+                assert((passed==true)==(fault=='ok'),fault..' '..why)
+            end
+        ''')
+
+    def test_tech_x_scales_only_the_parented_ring_and_freezes_release_size(self):
+        self.run_lua('''
+            local L=ConchBlessingRequire('scripts.items.collectibles.mjolnir_lasers')
+            local p=player(1)
+            for _,delay in ipairs({0,2,10,21,32}) do
+                p.MaxFireDelay=delay
+                local full=math.max(1,3*delay)
+                for hold=0,full+24 do
+                    local expected=40+40*math.min(1,math.max(0,hold-12)/full)
+                    assert(math.abs(M.techRadius(p,{hold=hold})-expected)<1e-6)
+                end
+                assert(M.techRadius(p,{home=EntityPtr(p)})==80)
+                assert(M.techRadius(p,{hold=1,autoOn=true})==40)
+                assert(M.techRadius(p,{hold=1+full,autoOn=true})==80)
+            end
+            p.MaxFireDelay=10
+            local parent=club(p)
+            local data=parent:GetData()
+            local function ring(owner)
+                local l={Parent=owner,Variant=2,SubType=3,Radius=80,CollisionDamage=3.5,hash=9204}
+                function l:ToLaser() return self end
+                function l:IsCircleLaser() return true end
+                function l:Exists() return true end
+                function l:GetData() return {} end
+                function l:GetSprite() return {GetAnimation=function() return 'Laser0' end,GetFrame=function() return 1 end} end
+                return l
+            end
+            local mine,other=ring(parent),ring(p)
+            Isaac.FindByType=function() return {mine,other} end
+            local h={home=EntityPtr(p)}
+            for _,hold in ipairs({12,18,27}) do
+                data.cbMjolnirRingRadius=M.techRadius(p,{hold=hold})
+                L.watch(p,{{hammer=h,club=parent}},false)
+                assert(mine.Radius==40+40*(hold-12)/30 and mine.CollisionDamage==3.5)
+                assert(other.Radius==80)
+            end
+            p.MaxFireDelay=1
+            assert(h.engineLasers.ring1.radius==60 and h.engineLasers.ring1.damage==3.5)
+            local l=ring(parent)
+            L.fitRing(l,nil); assert(l.Radius==80)
+            l.Variant=1; L.fitRing(l,40); assert(l.Radius==80)
+            l.Variant=2; l.IsCircleLaser=function() return false end
+            L.fitRing(l,40); assert(l.Radius==80)
+        ''')
+
+    def test_charge_hides_the_stale_full_circle_only_until_the_real_path_is_ready(self):
+        self.run_lua('''
+            local L=ConchBlessingRequire('scripts.items.collectibles.mjolnir_lasers')
+            local l={Variant=2,Visible=true,Radius=80,FrameCount=0,hash=1297,data={}}
+            local sampled=80
+            function l:ToLaser() return self end
+            function l:GetData() return self.data end
+            function l:IsCircleLaser() return true end
+            function l:Exists() return true end
+            function l:GetSprite() return {GetAnimation=function() return 'Laser0' end,GetFrame=function() return 1 end} end
+            function l:GetNonOptimizedSamples()
+                local p={1,2,3,4,5}
+                function p:Get(i) return Vector(50+sampled*math.cos(math.pi*i/2),20+sampled*math.sin(math.pi*i/2)) end
+                return p
+            end
+            L.fitRing(l,40)
+            assert(l.Radius==40 and not l.Visible)
+            L.showReady(); assert(not l.Visible)
+            sampled=40; L.showReady(); assert(l.Visible)
+            L.fitRing(l,55); assert(not l.Visible)
+            L.showReady(true); assert(l.Visible)
+            l.GetNonOptimizedSamples=nil; L.fitRing(l,58)
+            assert(l.Radius==58 and l.Visible)
+        ''')
+
+    def test_only_a_technology_circle_on_a_hammer_holds_steady_exposure(self):
+        self.run_lua('''
+            local L=ConchBlessingRequire('scripts.items.collectibles.mjolnir_lasers')
+            for _,variant in ipairs({1,2,9}) do
+                for _,circle in ipairs({true,false}) do
+                    for _,anim in ipairs({'Laser0','Laser1','Laser0Fade','LargeRedLaser'}) do
+                        local s={GetAnimation=function() return anim end,GetFrame=function(t) return t.n end}
+                        function s:SetFrame(name,n) assert(name==anim); self.n=n end
+                        local laser={Variant=variant,IsCircleLaser=function() return circle end,GetSprite=function() return s end}
+                        for n=0,2 do
+                            s.n=n; L.steadyRing(laser)
+                            local steady=variant==2 and circle and (anim=='Laser0' or anim=='Laser1')
+                            assert(s.n==(steady and 1 or n))
+                        end
+                    end
+                end
+            end
+        ''')
 
     def test_a_brimstone_tether_replaces_only_its_own_native_beam_and_stays_with_the_hammer(self):
         got = self.run_lua('''
@@ -1456,6 +1660,7 @@ class MjolnirTests(unittest.TestCase):
                 return l
             end
             local native=beam(p,2,k.Position)
+            native.Child={Type=EntityType.ENTITY_EFFECT,Variant=50,Visible=true}
             local foreign=beam(other,2,k.Position)
             function p:FireBrimstone(dir,source)
                 assert(source==p); local l=beam(source,9,k.Position); created[#created+1]=l; return l end
@@ -1465,7 +1670,8 @@ class MjolnirTests(unittest.TestCase):
                 return out end
             L.watch(p,{{hammer=h,club=k}},true)
             local l=created[1]
-            local first=native.removed and not foreign.removed and l and l.Variant==9 and l.CollisionDamage==3.5
+            local first=native.removed and not native.Visible and not native.Child.Visible and not foreign.removed
+                and l and l.Variant==9 and l.CollisionDamage==3.5
             k.Position=Vector(250,300)
             L.watch(p,{{hammer=h,club=k}},true)
             local flight=#created==1 and l:GetEndPoint():Distance(k.Position)<1e-6
@@ -1968,8 +2174,8 @@ class MjolnirTests(unittest.TestCase):
         self.assertEqual(got[5], 1)          # the next, a second on, rolled one
 
     def test_the_field_hits_with_weak_lightning_each_second_and_each_hit_rolls_the_strong_bolt(self):
-        # User: "약한 번개는 영역 내에 있으면 항상 연결된상태고, 내 데미지의 50%로
-        # 1초마다 적을 0.8초 마비시켜", "영역에서 약한 번개는 항상 때리고 때릴때마다 확률".
+        # User: "약한 번개는 영역 내에 있으면 항상 연결된상태고, 내 데미지의 50%로"
+        # "연쇄번개도 0.5초로 공유하고", "영역에서 약한 번개는 항상 때리고 때릴때마다 확률".
         got = self.run_lua('''
             local p=player(1); local k=club(p)
             tick()
@@ -1979,13 +2185,222 @@ class MjolnirTests(unittest.TestCase):
             local e=enemy(h.spot.X, h.spot.Y+20)
             tick()
             local first={#e.taken, e.taken[1], e.frozen, T.state(p).paralysed[GetPtrHash(e)].till-frame, #T.state(p).held}
-            for i=1,29 do tick() end
+            assert(e.freezeTicks==15)
+            for i=1,29 do
+                tick()
+                assert((T.state(p).paralysed[GetPtrHash(e)]~=nil)==(i<15))
+            end
             local early=#e.taken
             tick()
             return first[1], first[2], first[3], first[4], first[5], early, #e.taken, e.taken[2], e.taken[3], e.frozen''')
-        self.assertEqual(tuple(got[0:5]), (1, 2, 1, 24, 1))  # at once: half of 4, paralysed 24 updates, the current on it
+        self.assertEqual(tuple(got[0:5]), (1, 2, 1, 15, 1))  # at once: half of 4, paralysed 15 updates, the current on it
         self.assertEqual(got[5], 1)                          # nothing more inside the second
         self.assertEqual(tuple(got[6:10]), (3, 2, 12, 2))    # a second on: half again, its roll's 3x bolt, paralysed again
+
+    def test_continuum_projects_overshoot_through_each_edge_and_inside_corner(self):
+        self.run_lua('''
+            local room={GetTopLeftPos=function() return Vector(60,80) end,
+                GetBottomRightPos=function() return Vector(580,360) end}
+            function room:IsPositionInRoom(v)
+                return v.X>=60 and v.X<=580 and v.Y>=80 and v.Y<=360
+                    and not (self.cut and v.X>320 and v.Y<220)
+            end
+            local function check(ox,oy,x,y,ex,ey)
+                local p=M.projectiles.project(room,Vector(ox,oy),Vector(x,y))
+                assert(room:IsPositionInRoom(p) and p:Distance(Vector(ex,ey))<.1,
+                    ('got %.2f,%.2f expected %.2f,%.2f'):format(p.X,p.Y,ex,ey))
+            end
+            check(75,105,49,105,569,105)
+            check(575,300,599,303,79,303)
+            check(200,84,210,65,210,345)
+            check(225,350,225,370,225,90)
+            check(575,352,589,365,69,85)
+            check(100,250,287,250,287,250)
+            room.cut=true
+            check(305,170,333,170,73,170)
+            check(65,124,43,120,303,120)
+            check(420,235,421,207,421,347)
+            check(420,352,420,368,420,228)
+            check(577,274,590,273,70,273)
+            room.IsPositionInRoom=nil
+            assert(M.projectiles.project(room,Vector(575,270),Vector(592,270)).X==72)
+        ''')
+
+    def test_continuum_uses_real_throw_flags_and_splits_terrain_at_the_wall(self):
+        self.run_lua('''
+            local p=player(1); club(p); tick()
+            local game=Game()
+            local room=game:GetRoom()
+            room.GetTopLeftPos=function() return Vector(60,100) end
+            room.GetBottomRightPos=function() return Vector(580,400) end
+            game.GetRoom=function() return room end
+            Game=function() return game end
+            TearFlags.TEAR_CONTINUUM=4
+            TearFlags.TEAR_ROCK=2
+            local widths={}
+            M.terrain.hit=function(_,terrain,a,b)
+                if terrain then widths[#widths+1]=a:Distance(b) end
+            end
+            local launch=p.FireKnife
+            function p:FireKnife(...)
+                local k=launch(self,...)
+                k.TearFlags=6
+                function k:HasTearFlags(flag) return self.TearFlags & flag ~= 0 end
+                function k:ClearTearFlags(flag) self.TearFlags=self.TearFlags & ~flag end
+                return k
+            end
+            local advance=engine
+            function engine()
+                advance()
+                for _,k in ipairs(knives) do
+                    if k.flying and not k.removed then M.onKnifeUpdate(nil,k) end
+                end
+            end
+            throw(p,75,Vector(-1,0))
+            local hammer=hammers(p)[1]
+            local k=hammer.knife.Ref
+            for i=1,5 do tick() end
+            assert(k.TearFlags==2 and k.Position.X>400 and k.Position.X<580)
+            assert(hammer.knife.Ref==k and k:IsFlying())
+            land(p)
+            assert(math.abs(hammer.spot.X-(100+520-238.14))<1)
+            assert(#widths>5)
+            for _,width in ipairs(widths) do assert(width<32,'terrain sweep crossed the room') end
+        ''')
+
+    def test_lost_contact_triggers_only_on_a_damaging_field_and_preserves_friendly_shots(self):
+        self.run_lua('''
+            local p=player(1); club(p); tick()
+            local other=player(1); club(other)
+            EntityType.ENTITY_PROJECTILE=9
+            TearFlags.TEAR_SHIELDED=2
+            ProjectileFlags={CANT_HIT_PLAYER=1<<31}
+            other.TearFlags=2
+            throw(p,75); land(p)
+            local center=hammers(p)[1].spot
+            local shots={}
+            local find=Isaac.FindByType
+            Isaac.FindByType=function(kind,...)
+                if kind==9 then return shots end
+                return find(kind,...)
+            end
+            local function shot(x,friendly,reflected)
+                local e={Position=center+Vector(x,0),Size=4}
+                function e:Exists() return true end
+                function e:ToProjectile() return self end
+                function e:IsDead() return self.dead end
+                function e:Die() self.dead=true end
+                function e:HasProjectileFlags(flag) return reflected and flag==1<<31 end
+                function e:HasEntityFlags(flag) return friendly and flag==EntityFlag.FLAG_FRIENDLY end
+                shots[#shots+1]=e
+                return e
+            end
+            local one,two,far,returned,friend=shot(0),shot(63),shot(65),shot(22,false,true),shot(-18,true)
+            local e=enemy(center.X+10,center.Y)
+            p.Luck=-10
+            tick()
+            assert(#e.taken==1 and not one.dead and not two.dead)
+            p.TearFlags=2
+            for i=1,29 do tick() end
+            assert(not one.dead)
+            tick()
+            assert(one.dead and two.dead and not far.dead and not returned.dead and not friend.dead)
+            local third=shot(20)
+            e.TakeDamage=function() return false end
+            for i=1,30 do tick() end
+            assert(not third.dead)
+            e.removed=true
+            for i=1,31 do tick() end
+            assert(not third.dead)
+        ''')
+
+    def test_coal_boosts_only_field_damage_by_throw_distance_and_battery_has_no_effect(self):
+        self.run_lua('''
+            CollectibleType={COLLECTIBLE_9_VOLT=116,COLLECTIBLE_LUMP_OF_COAL=132}
+            local p=player(1); club(p); tick()
+            function p:HasCollectible(id) return id==116 or id==132 and self.coal end
+            local start=p.Position
+            throw(p,75); land(p)
+            local spot=hammers(p)[1].spot
+            p.Position=Vector(200,380)
+            local e=enemy(spot.X,spot.Y+20)
+            p.rolls={0,0,0,0}
+            for t=0,90 do
+                if t==5 then p.coal=true end
+                if t==76 then p.coal=false end
+                local before=#e.taken
+                tick()
+                assert(#e.taken-before==(t%30==0 and 2 or 0),'field tick '..t)
+                if t%30==0 then
+                    local bonus=p.coal and start:Distance(spot)/40*0.6 or 0
+                    assert(math.abs(e.taken[before+1]-2-bonus)<0.001 and e.taken[before+2]==12)
+                end
+                assert(e.frozen==1+t//30 and e.freezeTicks==15)
+                assert((T.state(p).paralysed[GetPtrHash(e)]~=nil)==(t%30<15),'hold '..t)
+            end
+            assert(#p.rolls==0)
+        ''')
+
+    def test_coal_is_per_owner_and_per_field_and_keeps_wave_timing(self):
+        self.run_lua('''
+            CollectibleType={COLLECTIBLE_LUMP_OF_COAL=132}
+            local p,other=player(1),player(1)
+            other.Position=Vector(100,800)
+            function p:HasCollectible(id) return id==132 end
+            p.shots=3
+            club(p); club(other); tick()
+            throw(p,75); land(p)
+            throw(other,75); land(other)
+            local a,b=hammers(p)[2].spot,hammers(other)[1].spot
+            local overlap=enemy(a.X,a.Y)
+            local normal=enemy(b.X,b.Y)
+            local pulses=0
+            ConchBlessing.wave={fireRing=function(owner,_,_,opts)
+                if owner==p then pulses=pulses+1; assert(opts.damage==2) end end}
+            local late
+            for t=0,29 do
+                if t==10 then late=enemy(a.X,a.Y+4) end
+                tick()
+                assert(#overlap.taken==3 and normal.taken[1]==2)
+                if late then assert(#late.taken==3) end
+                assert(#normal.taken==1 and normal.frozen==1)
+            end
+            for i,h in ipairs(hammers(p)) do
+                assert(math.abs(overlap.taken[i]-2-p.Position:Distance(h.spot)*0.6/40)<0.001)
+            end
+            assert(overlap.frozen==3 and late.frozen==3 and pulses==3)
+        ''')
+
+    def test_attractor_only_moves_nearby_hostiles_once_towards_the_closest_hammer(self):
+        self.run_lua('''
+            CollectibleType={COLLECTIBLE_STRANGE_ATTRACTOR=315}
+            EntityFlag.FLAG_NO_KNOCKBACK=2
+            local p=player(1); p.shots=3
+            function p:HasCollectible(id) return id==315 and self.pull end
+            club(p); tick(); throw(p,75); land(p)
+            local spot=hammers(p)[2].spot
+            local function dummy(x,y)
+                local e=enemy(spot.X+x,spot.Y+y)
+                e.Velocity=Vector.Zero
+                return e
+            end
+            local e=dummy(85,0)
+            local far=dummy(111,0)
+            local rim=dummy(110,0)
+            local anchored=dummy(90,0)
+            function anchored:HasEntityFlags(flag) return flag==2 end
+            local friendly=dummy(85,0)
+            function friendly:HasEntityFlags(flag) return flag==EntityFlag.FLAG_FRIENDLY end
+            local loot=pickup(spot.X+85,spot.Y)
+            tick(); assert(e.Velocity:Length()==0)
+            p.pull=true; tick()
+            assert(e.Velocity.X==-1.5 and math.abs(e.Velocity.Y)<0.0001 and #e.taken==0)
+            assert(rim.Velocity.X==-1.5 and far.Velocity:Length()==0)
+            assert(anchored.Velocity:Length()==0 and friendly.Velocity:Length()==0 and loot.Velocity:Length()==0)
+            e.Position=spot+Vector(50,0); tick()
+            assert(#e.taken>0 and e.Velocity:Length()==0)
+            p.pull=false; rim.Velocity=Vector.Zero; tick(); assert(rim.Velocity:Length()==0)
+        ''')
 
     def test_with_jacobs_ladder_a_swing_hit_hops_weak_lightning_on_each_enemy_once(self):
         # User: "야곱의 사다리 + 묠니르는 연쇄번개 가능한거고", "야곱의 사다리
@@ -2018,6 +2433,7 @@ class MjolnirTests(unittest.TestCase):
             for i=1,30 do tick() end
             local h1, h2 = M.hops[1], M.hops[2]
             local drawn = h1.source.Ref==a and h1.ptr.Ref==b and h2.source.Ref==b and h2.ptr.Ref==c
+            assert(b.freezeTicks==15 and c.freezeTicks==15)
             return without, started, #a.taken, b.taken[1], #b.taken, b.frozen, c.taken[1], c.taken[2], #c.taken, #far.taken,
                 drawn, shown''')
         self.assertEqual(got[0], 0)                  # without it, a failed roll: nothing anywhere
@@ -2027,7 +2443,192 @@ class MjolnirTests(unittest.TestCase):
         self.assertEqual(tuple(got[6:9]), (2, 12, 3))  # c: half, its roll's 3x bolt, then half again
         self.assertEqual(got[9], 0)                  # out of every one's reach
         self.assertTrue(got[10])                     # the current drawn a -> b, then b -> c
-        self.assertEqual(got[11], 24)                # each shown while its enemy is paralysed
+        self.assertEqual(got[11], 15)                # each shown while its enemy is paralysed
+
+    def enable_arc_lasers(self):
+        self.run_lua('''
+            DamageFlag={DAMAGE_IGNORE_ARMOR=1<<30}
+            arcs={}
+            EntityLaser={ShootAngle=function(variant,from,angle,timeout,offset,owner)
+                assert(variant==10)
+                local l={data={},Type=7,Variant=variant,Position=from,SpawnerEntity=owner,angle=angle}
+                function l:GetData() return self.data end
+                function l:Exists() return not self.removed end
+                function l:Remove() self.removed=true end
+                function l:SetMaxDistance(d) self.distance=d end
+                function l:SetOneHit(v) self.once=v end
+                function l:ClearTearFlags(f) self.cleared=f end
+                arcs[#arcs+1]=l
+                return l
+            end}
+            function attempt(laser,target)
+                return M.onEntityTakeDamage(nil,target,laser.CollisionDamage,2,
+                    EntityRef(laser.SpawnerEntity),0,EntityRef(laser))
+            end
+            function accepted(laser,target)
+                local info=attempt(laser,target)
+                assert(info and info.DamageFlags==(2 | (1<<30)))
+                target:TakeDamage(laser.CollisionDamage)
+                M.onPostEntityTakeDamage(nil,target,laser.CollisionDamage,info.DamageFlags,
+                    EntityRef(laser.SpawnerEntity),0,EntityRef(laser))
+                assert(attempt(laser,target)==false)
+            end
+            function ladderOwner()
+                local p=player(1); local k=club(p)
+                function p:HasCollectible(id) return id==494 end
+                tick()
+                return p,k
+            end
+        ''')
+
+    def test_thor_volt_has_a_separate_interval_and_four_hits_without_bolts(self):
+        self.enable_arc_lasers()
+        self.run_lua('''
+            local p=ladderOwner()
+            local storm=true
+            ConchBlessing.thor.active=function(who) return storm and who==p end
+            local shot={Position=Vector(300,300)}
+            local targets={}
+            for i=1,5 do targets[i]=enemy(355+(i-1)*125,300) end
+            local data={}
+            local start=frame
+            M.chain.discharge(p,shot,data)
+            assert(#arcs==1 and arcs[1].Position.X==300 and data.cbMjolnirZap==start+6)
+            for i=1,4 do
+                assert(#arcs==i and arcs[i].CollisionDamage==3)
+                accepted(arcs[i],targets[i])
+                tick()
+                M.chain.discharge(p,shot,data)
+                assert(#targets[i].taken==1 and targets[i].frozen==0)
+            end
+            assert(#arcs==4 and #targets[5].taken==0)
+            tick(); M.chain.discharge(p,shot,data); assert(#arcs==4)
+            tick(); M.chain.discharge(p,shot,data); assert(#arcs==5)
+            storm=false
+            assert(attempt(arcs[5],targets[1])==false)
+            tick(); assert(#M.chain._test.links()==0)
+        ''')
+
+    def test_spiral_contact_requires_separation_and_uses_its_emission_point(self):
+        self.run_lua('''
+            local p=player(1)
+            local st={}
+            Isaac.GetRoomEntities=function() return enemies end
+            ConchBlessing.wave={spinProfile=function() return 260 end}
+            local target=enemy(200,300)
+            local bolts=0
+            local opts={speed=1,width=12,damage=2,reach=100,onStrike=function(n)
+                assert(n==target); bolts=bolts+1
+            end}
+            for f=1,5 do
+                M.spiral.emit(st,'one',p.Position,0,100,f,opts)
+                if f==3 then target.Position=Vector(600,300) else target.Position=Vector(200,300) end
+                M.spiral.update(st,p,f,M.lightning.isTarget)
+            end
+            assert(#target.taken==2 and target.taken[1]==2 and bolts==2)
+            p.Position=Vector(300,300)
+            M.spiral.update(st,p,16,M.lightning.isTarget)
+            assert(st.spirals[1].points[1].px<220 and not st.spirals[1].tip)
+            M.spiral.update(st,p,110,M.lightning.isTarget)
+            assert(not st.spirals)
+        ''')
+
+    def test_c_section_owns_the_weapon_and_chooses_by_the_edge_of_the_target(self):
+        self.run_lua('''
+            local p=player(1)
+            CollectibleType={COLLECTIBLE_C_SECTION=678}
+            TearFlags.TEAR_FETUS_BONE=1
+            function p:HasCollectible(id) return id==678 and self.section end
+            p.section=true
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            assert(not p.enabled[WeaponType.WEAPON_BONE] and p.enabled[WeaponType.WEAPON_FETUS])
+            Isaac.GetRoomEntities=function() return enemies end
+            local home={Position=Vector(300,200)}
+            local child={}
+            local near=enemy(374,200)
+            local far=enemy(180,200)
+            M.fetus.aim(child,home,64,enemies,M.lightning.isTarget)
+            assert(child.near and child.aim.X==1)
+            near.Position=Vector(475,200)
+            M.fetus.aim(child,home,64,enemies,M.lightning.isTarget)
+            assert(not child.near and child.aim.X==-1)
+            p.section=false
+            M.onEvaluateCache(nil,p,CacheFlag.CACHE_WEAPON)
+            assert(p.enabled[WeaponType.WEAPON_BONE] and not p.enabled[WeaponType.WEAPON_FETUS])
+        ''')
+
+    def test_real_arc_only_damages_its_endpoint_once_and_chains_past_four(self):
+        self.enable_arc_lasers()
+        self.run_lua('''
+            local p,k=ladderOwner()
+            local targets={}
+            for i=1,13 do targets[i]=enemy(i*160,300) end
+            local rolls=0
+            M.rollLightning=function(owner) assert(owner==p); rolls=rolls+1; return true end
+            M.onPostEntityTakeDamage(nil,targets[1],4,0,EntityRef(p),0,EntityRef(hitbox(k)))
+            tick()
+            local start=frame
+            for i=2,13 do
+                assert(#arcs==i-1 and frame-start==i-2, 'expected one new laser per update')
+                local beam=arcs[i-1]
+                assert(beam and beam.SpawnerEntity==p and beam.once and beam.cleared==TearFlags.TEAR_JACOBS)
+                assert(beam.procKey=='mjolnir_current' and beam.inherited.procChain)
+                assert(beam.CollisionDamage==2 and beam.distance==160 and beam.Position.X==(i-1)*160)
+                assert(attempt(beam,targets[i-1])==false)
+                accepted(beam,targets[i])
+                tick()
+                assert(attempt(beam,targets[i])==false and attempt(beam,targets[i+1] or targets[1])==false)
+                assert(targets[i].freezeTicks==15 and targets[i].taken[1]==2 and targets[i].taken[2]==12)
+            end
+            for i=1,15 do tick() end
+            assert(#arcs==12 and rolls==13 and #M.hops==0 and #M.chain._test.links()==0)
+            assert(#targets[1].taken==1 and targets[1].taken[1]==12)
+            for i=2,13 do assert(#targets[i].taken==2) end
+        ''')
+
+    def test_arc_cancellation_owner_loss_and_reset_do_not_trigger_bolts(self):
+        self.enable_arc_lasers()
+        self.run_lua('''
+            local p=ladderOwner()
+            local a,b=enemy(100,300),enemy(330,300)
+            local rolls=0
+            M.rollLightning=function() rolls=rolls+1; return true end
+            local function start()
+                M.chain.start(p,a,0.5)
+                tick()
+            end
+            start(); assert(#arcs==0)
+            p.TearRange=410; start()
+            assert(arcs[1].CollisionDamage==1 and attempt(arcs[1],b))
+            tick() -- no applied callback
+            assert(attempt(arcs[1],b)==false)
+            start(); p.dead=true
+            assert(attempt(arcs[2],b)==false)
+            tick(); p.dead=false
+            start(); M.chain.reset()
+            assert(arcs[3].removed and #M.chain._test.links()==0)
+            assert(rolls==0 and b.frozen==0 and #b.taken==0)
+        ''')
+
+    def test_swing_replaces_jacobs_flag_only_on_the_hitbox(self):
+        self.enable_arc_lasers()
+        self.run_lua('''
+            local p,k=ladderOwner()
+            local hb=hitbox(k)
+            local flag=TearFlags.TEAR_JACOBS
+            for _,e in ipairs({k,hb}) do
+                e.TearFlags=flag|4
+                function e:HasTearFlags(f) return self.TearFlags & f~=0 end
+                function e:ClearTearFlags(f) self.TearFlags=self.TearFlags & ~f end
+                function e:AddTearFlags(f) self.TearFlags=self.TearFlags|f end
+            end
+            M.onKnifeUpdate(nil,k); M.onKnifeUpdate(nil,hb)
+            assert(hb.TearFlags==4 and k.TearFlags==(flag|4))
+            M.chain.restore(hb)
+            assert(hb.TearFlags==(flag|4))
+            k.flying=true; M.onKnifeUpdate(nil,hb)
+            assert(hb.TearFlags==(flag|4))
+        ''')
 
     def test_the_planted_hammer_sends_a_ring_wave_as_it_lands_and_every_second(self):
         # User: "망치 박히면 wave 원형으로 쏘게해줘", then "박힌 망치에 wave 지속적으로
@@ -2127,7 +2728,7 @@ class MjolnirTests(unittest.TestCase):
         self.assertEqual(got[5], 2)    # with Brimstone (which never throws) a tap's charge still makes it a swing
         self.assertEqual(got[6], 0)    # a charged throw without it sends none
 
-    def test_the_brimstone_ball_and_the_holders_tears_are_electric_orbs(self):
+    def test_the_ball_stays_electric_and_only_thor_electrifies_tears(self):
         # User: "혈사구체 ... 그냥 전기구체로 보이게 색깔이랑 지직거리는 이펙트",
         # "루도비코 ... 전기구체로 보이게", Monstro's Lung: "눈물만 전기로 꾸밈";
         # concept C "구전" picked, "여기에 전기 이펙트까지 추가해봐".
@@ -2174,19 +2775,25 @@ class MjolnirTests(unittest.TestCase):
             local blood=ent({Type=2,Variant=1,SpawnerEntity=p,Position=Vector(170,200),FrameCount=0})
             local tooth=ent({Type=2,Variant=2,SpawnerEntity=p,Position=Vector(190,200),FrameCount=0})
             local fetus=ent({Type=2,Variant=50,SpawnerEntity=p,Position=Vector(160,200),FrameCount=0})
+            ConchBlessing.thor.active=function(owner) return owner==p and p.thor end
+            for _,t in ipairs({tear,blood,tooth,fetus}) do
+                M.onTearUpdate(nil,t)
+                assert(not t.data.cbMjolnirOrb and t.Color[1]=='orig' and t.sprite.sheet=='gfx/bulletatlas.png')
+            end
+            p.thor=true
             for _,t in ipairs({tear,blood,tooth,fetus}) do M.onTearUpdate(nil,t) end
             local sheets = tear.sprite.sheet=='gfx/effects/conch_mjolnir_orb_tears.png'
                 and blood.sprite.sheet=='gfx/effects/conch_mjolnir_orb_tears.png' and tear.Color.colorize==nil
             local toothTint = tooth.sprite.sheet=='gfx/bulletatlas.png' and tooth.Color.colorize~=nil
-            local fetusPlain = fetus.Color.colorize==nil and fetus.sprite.sheet=='gfx/bulletatlas.png'
+            local fetusTint = fetus.Color.colorize~=nil and fetus.sprite.sheet=='gfx/bulletatlas.png'
             tear.sprite.sheet='gfx/bulletatlas.png'; tear.FrameCount=5; M.onTearUpdate(nil,tear)   -- the engine reloads it
             local redressed = tear.sprite.sheet=='gfx/effects/conch_mjolnir_orb_tears.png'
             frame=7; renders={}; M.onRoomRender(); local arcs=#renders
-            p.copies=0; tear.FrameCount=30; M.onTearUpdate(nil,tear)
+            p.thor=false; tear.FrameCount=30; M.onTearUpdate(nil,tear)
             local back=tear.Color[1]=='orig' and tear.sprite.sheet=='gfx/bulletatlas.png' and tear.data.cbMjolnirOrb==false
             M.onModUnload()
             return ballDressed, other.sprite.loads==0 and other.Color.colorize==nil, trail.Color.colorize~=nil,
-                farTrail.Color.colorize==nil, sheets, toothTint, fetusPlain, redressed, arcs, back,
+                farTrail.Color.colorize==nil, sheets, toothTint, fetusTint, redressed, arcs, back,
                 ball.Color==orig and ball.sprite.file=='gfx/1000.113_brimstone ball.anm2', flash, after, plain''')
         self.assertTrue(got[0])               # the holder's ball: the vanilla art in white (user: "색깔만 바꾸는것도")
         self.assertTrue(got[1])               # another player's ball keeps its own
@@ -2194,10 +2801,10 @@ class MjolnirTests(unittest.TestCase):
         self.assertTrue(got[3])               # ...but not a trail elsewhere
         self.assertTrue(got[4])               # plain and blood tears take the orb sheet
         self.assertTrue(got[5])               # a tear without one (a tooth) is tinted instead
-        self.assertTrue(got[6])               # C Section's fetuses keep their look
+        self.assertTrue(got[6])               # a fetus keeps its own sheet and gains crackle
         self.assertTrue(got[7])               # the sheet goes back on when the engine reloads the sprite
         self.assertGreaterEqual(got[8], 4 * 2 * 3 * 3)   # ball and 3 tears: 3 arcs of 3 strokes, glow and core, and more
-        self.assertTrue(got[9])               # without the hammer the tear's own look comes back
+        self.assertTrue(got[9])               # losing the set restores the original tear
         self.assertTrue(got[10])              # the mod unloading restores the ball's animation and colour
         self.assertEqual(tuple(got[11:14]), (0.35, 0.15, 0))   # a flash every 12 updates
 
@@ -2265,6 +2872,7 @@ class MjolnirTests(unittest.TestCase):
         got = self.run_lua('''
             function Color(...) local c={...}; function c:SetColorize() end; return c end
             local p=player(1); club(p); tick()
+            ConchBlessing.thor.active=function(owner) return p==owner end
             local t={Type=2,Variant=2,SpawnerEntity=p,Position=Vector(150,200),FrameCount=0,Size=10,Visible=true,
                 Color={}, data={}, hash=20001}
             function t:GetData() return self.data end
@@ -2449,9 +3057,46 @@ class MjolnirTests(unittest.TestCase):
         row = re.search(r'\n    MJOLNIR = \{(.*?)\n    \},', text, re.S)[1]
         for needle in ('Isaac.GetItemIdByName("Mjolnir")', 'pool = { RoomType.ROOM_ANGEL }', 'quality = 4,',
                        'shopprice = 40,', 'CollectibleType.COLLECTIBLE_HOLY_LIGHT', 'flag = "neutral"',
-                       'cache = "firedelay weapon"', 'stackable = true'):
+                       'cache = "firedelay weapon"', 'stackable = true',
+                       'CollectibleType.COLLECTIBLE_STRANGE_ATTRACTOR, type = "collectible" }] = "strange_attractor"',
+                       'CollectibleType.COLLECTIBLE_LUMP_OF_COAL, type = "collectible" }] = "lump_of_coal"'):
             self.assertIn(needle, row)
+        self.assertNotIn('COLLECTIBLE_9_VOLT', row)
         self.assertLess(text.index('\n    MJOLNIR = {'), text.index('\n    RAT = {'))
+
+    def test_flooded_room_shocks_per_strike_with_scaled_damage_but_no_recursive_current(self):
+        self.run_lua("""
+            local p=player(1)
+            local near,far=enemy(80,100),enemy(400,300)
+            local g=Game()
+            local room={wet=false,HasWater=function(r) return r.wet end}
+            g.GetRoom=function() return room end
+            Game=function() return g end
+            Isaac.GetRoomEntities=function() return enemies end
+            local m=ConchBlessing.mjolnir
+            m.strike(p,near,1)
+            assert(#near.taken==1 and #far.taken==0 and near.taken[1]==12)
+            room.wet=true
+            m.strike(p,near,0.75)
+            assert(#near.taken==3 and near.taken[2]==9 and math.abs(near.taken[3]-0.9)<0.0001)
+            assert(#far.taken==1 and math.abs(far.taken[1]-0.9)<0.0001)
+            m.strike(p,nil,1,nil,nil,Vector(1,1))
+            assert(#far.taken==2 and math.abs(far.taken[2]-1.2)<0.0001)
+            p.rolls={0.99}
+            m.weakHit(p,near,1)
+            assert(#near.taken==5 and #far.taken==2)
+            local gauge=0
+            ConchBlessing.thor.active=function() return true end
+            ConchBlessing.thor.struck=function(_,_,_,power) gauge=gauge+power end
+            m.strike(p,near,1)
+            m.strike(p,near,1,true)
+            m.strike(p,near,1,nil,true)
+            assert(gauge==40 and #near.taken==11 and #far.taken==5)
+            for i=3,5 do assert(far.taken[i]==2) end
+            room.wet=false
+            m.strike(p,near,1)
+            assert(gauge==60 and #near.taken==12 and #far.taken==5)
+        """)
 
     def test_eid_text_follows_the_users_wording(self):
         # The compact base description retains the full hammer attack/recall
@@ -2459,25 +3104,28 @@ class MjolnirTests(unittest.TestCase):
         expected = {
             'en': [
                 '1x hammer damage. Swing/spin/field hits: 20% (+4%/luck) for 3x lightning',
-                '#{{Tears}} Tears ×0.5',
+                '#{{Tears}} Tears ×0.5. Electricity and lightning ignore armor',
+                "#{{Room}} {{ColorYellow}}Flooded rooms: +10% of each bolt's damage to all enemies{{CR}}",
                 '#Charge: throw & plant. Press to recall, pulling pickups. Flight hits: lightning on land/catch',
-                '#Planted: 50% damage/s, 0.8s paralysis',
+                '#Planted: 50% damage/s, 0.5s paralysis',
                 '#Catch: 1x damage shockwave & knockback',
                 '%THOR_ISP%', '#{{Warning}} Requires REPENTOGON!',
             ],
             'kr': [
                 '망치 100% 피해, 휘두름·회전·전기장 적중 시 20%(럭당 +4%)로 3배 낙뢰',
-                '#{{Tears}} 연사 ×0.5',
+                '#{{Tears}} 연사 ×0.5, 전기·낙뢰는 방어력 무시',
+                '#{{Room}} {{ColorYellow}}물이 찬 방에서 낙뢰마다 모든 적에게 낙뢰 피해의 10% 추가{{CR}}',
                 '#차징해 던져 박고 재입력 회수(픽업도 끌고 옴). 비행 중 맞힌 적은 착지·회수 때 확정 낙뢰',
-                '#박힘: 매초 50% 피해·0.8초 마비',
+                '#박힘: 매초 50% 피해·0.5초 마비',
                 '#회수 완료: 100% 피해 충격파·넉백',
                 '%THOR_ISP%', '#{{Warning}} REPENTOGON이 필요합니다!',
             ],
             'urimal': [
                 '망치 1배 아픔, 휘두름·돌림·전기장 적중 시 2할(행운마다 4푼 더)로 3배 벼락',
-                '#{{Tears}} 쏘는 빠르기 ×0.5',
+                '#{{Tears}} 쏘는 빠르기 ×0.5, 전기와 벼락은 방어력 무시',
+                '#{{Room}} {{ColorYellow}}물이 찬 방에서 벼락마다 모든 적이 벼락 아픔의 1할만큼 더 다침{{CR}}',
                 '#모아 던져 박고 다시 눌러 돌아옴(주울 것도 끌고 옴). 비행 적중 시 착지·회수 때 반드시 벼락',
-                '#박힘: 1초마다 5할 아픔·0.8초 저림',
+                '#박힘: 1초마다 5할 아픔·0.5초 저림',
                 '#손에 오면: 1배 아픔·밀침 물결',
                 '%THOR_ISP%', '#{{Warning}} 덧붙임 도우미(REPENTOGON)가 있어야 합니다!',
             ],

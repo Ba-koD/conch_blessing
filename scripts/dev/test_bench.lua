@@ -126,6 +126,7 @@ finish = function(run)
     local saved,saveError=pcall(History.record,run)
     if not saved then out(run.def,"ERROR saving test retry history: "..tostring(saveError)) end
     local nextDef = suite and not suite.cancelled and benches[suite.commands[suite.index + 1]]
+    run.restartForNextBench = nextDef ~= nil
     local proven=cleanupOK and not run.cancelled and run.ctx.canReuse==true and run.def.reuseGroup~=nil
     if proven and run.ctx.verifyReuse then
         local ok, clean, reason=pcall(run.ctx.verifyReuse,Isaac.GetPlayer(0))
@@ -198,6 +199,39 @@ record = function(run, passed, label, detail)
     end
 end
 
+-- Inspect after the opening restart, before the first fixture. Never toggle
+-- persistent modifiers on the user's save or remove a scenario's own effects.
+local function baseline(run)
+    if not run.restartAtEnd or not Game then return true end
+    local game = Game()
+    local problems = {}
+    local challenge = type(Isaac.GetChallenge) == "function" and Isaac.GetChallenge() or game.Challenge
+    if challenge and challenge ~= 0 then problems[#problems+1] = "challenge=" .. challenge end
+    local flags = type(game.GetDebugFlags) == "function" and game:GetDebugFlags()
+    if flags and DebugFlag then
+        for _, name in ipairs({"INFINITE_HP","HIGH_DAMAGE","INFINITE_ITEM_CHARGES","HIGH_LUCK","QUICK_KILL"}) do
+            local bit = DebugFlag[name]
+            if bit and flags & bit ~= 0 then problems[#problems+1] = "debug=" .. name end
+        end
+    end
+    local seeds = type(game.GetSeeds) == "function" and game:GetSeeds()
+    if seeds and type(seeds.HasSeedEffect) == "function" and SeedEffect then
+        for name, id in pairs(SeedEffect) do
+            if type(id) == "number" and id > 0 and name:match("^SEED_") and seeds:HasSeedEffect(id) then
+                problems[#problems+1] = name
+            end
+        end
+    end
+    local level = type(game.GetLevel) == "function" and game:GetLevel()
+    if level and type(level.GetCurses) == "function" and level:GetCurses() ~= 0 then
+        problems[#problems+1] = "unexpected curses=" .. level:GetCurses()
+    end
+    out(run.def, string.format("   DIAG baseline difficulty=%s debug=%s seed=%s",
+        tostring(game.Difficulty), tostring(flags), seeds and type(seeds.GetStartSeedString) == "function"
+            and seeds:GetStartSeedString() or "unknown"))
+    return #problems == 0, table.concat(problems, ", ")
+end
+
 local function step(run)
     if not run.ops then return end
     run.updates = (run.updates or 0) + 1
@@ -208,6 +242,16 @@ local function step(run)
     end
     local player = Isaac.GetPlayer(0)
     if not player then return end
+    if not run.baselineChecked then
+        run.baselineChecked = true
+        local ok, clean, reason = pcall(baseline,run)
+        if not ok or not clean then
+            record(run, false, "test environment", ok and reason or tostring(clean))
+            if suite then suite.cancelled = true end
+            finish(run)
+            return
+        end
+    end
     while active == run and run.index <= #run.ops do
         if handleDeadPlayer(run, false) then return end
         local op = run.ops[run.index]
@@ -529,6 +573,45 @@ function TestBench.register(def)
     benches[string.lower(def.command)] = def
 end
 
+-- Resolve seeded curses before they can merge floors or redirect a room visit.
+-- Only isolated test runs opt in. The last clearing restart belongs to the
+-- player. Explicit AddCurse calls made after generation remain observable.
+if ModCallbacks.MC_POST_CURSE_EVAL then
+    local function testCurses(_, rolled)
+        local run = active
+        if not run or not run.restartAtEnd or run.cancelled then return end
+        if run.finished then
+            if run.restartForNextBench then return 0 end
+            return
+        end
+        local ctx = run.ctx.caseCtx or run.ctx
+        local mask = ctx.floorCurseMask or 0
+        local wanted = (rolled & mask) | (ctx.forceFloorCurse or 0)
+        if rolled ~= wanted or wanted ~= 0 then
+            out(run.def, string.format("   DIAG floor curses rolled=%d fixture=%d", rolled, wanted))
+        end
+        return wanted
+    end
+    if type(ConchBlessing.AddPriorityCallback) == "function" then
+        ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_CURSE_EVAL,
+            CallbackPriority and CallbackPriority.LATE or 100, testCurses)
+    else
+        ConchBlessing:AddCallback(ModCallbacks.MC_POST_CURSE_EVAL, testCurses)
+    end
+end
+
+-- Mode sweeps also return to the original difficulty on failure or cancel.
+local function clearRun(run)
+    run.endRestartPending = false
+    run.waitingForEnd = true
+    restartClock = { issued = nowMs() }
+    if run.ctx.restoreDifficulty ~= nil and type(Isaac.StartNewGame) == "function" then
+        Isaac.StartNewGame(PlayerType.PLAYER_ISAAC, Challenge.CHALLENGE_NULL, run.ctx.restoreDifficulty)
+    else
+        Isaac.ExecuteCommand(run.endRestartCommand or "restart")
+    end
+end
+
 ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
     local run = active
     if not run then return end
@@ -540,10 +623,7 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
         return
     end
     if run.endRestartPending then
-        run.endRestartPending = false
-        run.waitingForEnd = true
-        restartClock = { issued = nowMs() }
-        Isaac.ExecuteCommand(run.endRestartCommand or "restart")
+        clearRun(run)
         return
     end
     if handleDeadPlayer(run, false) then return end
@@ -557,10 +637,7 @@ if ModCallbacks.MC_POST_RENDER then
         handleDeadPlayer(run, true)
         renderProgress(run)
         if run.endRestartPending then
-            run.endRestartPending = false
-            run.waitingForEnd = true
-            restartClock = { issued = nowMs() }
-        Isaac.ExecuteCommand(run.endRestartCommand or "restart")
+            clearRun(run)
         end
     end)
 end

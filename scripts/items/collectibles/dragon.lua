@@ -11,7 +11,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- A bolt is aimed at a random enemy and catches it as often as the holder's
 -- luck allows (50% at luck 0, 5 points more per luck, always from luck 10);
 -- a miss lands just past its reach, where it may still catch another enemy.
--- It hurts every enemy around where it lands for the holder's damage. Each
+-- It deals the holder's damage near impact and, even on a miss, separately
+-- shocks all vulnerable enemies in a wet room for 10% of that bolt. Each
 -- bolt rolls as a quiet small thunder; a full thunderclap, which lights the
 -- room for a moment, comes only every few seconds, and a quiet distant rumble
 -- rolls now and then for as long as it is held. With two or more copies a bolt may rise as a
@@ -20,6 +21,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- The long dragon familiar this item once summoned is the console-only Azure
 -- Dragon (azure_dragon.lua).
 local DamageProvenance = require("scripts.lib.damage_provenance")
+local Lightning = require("scripts.lib.lightning")
+local Locale = require("scripts.locale.init")
 local Sound = require("scripts.lib.sound_volume")
 
 ConchBlessing.dragon = {}
@@ -221,10 +224,7 @@ local function boltLook(index)
 end
 
 -- ------------------------------------------------------------------ enemies
-local function isTarget(entity)
-    return entity and entity:Exists() and entity:IsVulnerableEnemy() and entity:IsActiveEnemy(false)
-        and not entity:IsDead() and not entity:HasEntityFlags(EntityFlag.FLAG_FRIENDLY)
-end
+local isTarget = Lightning.isTarget
 
 -- One room scan per update, shared by every holder and twister.
 local function roomEnemies()
@@ -300,12 +300,16 @@ local function bolt(player, position, enemies, aimed)
     local hit = 0
     DamageProvenance.withTriggeredSource(player, BOLT_PROC_KEY, nil, BOLT_PROC_KEY, function()
         for _, enemy in ipairs(enemies) do
-            local limit = d.boltRadius + (enemy.Size or 0)
-            if enemy:Exists() and position:DistanceSquared(enemy.Position) <= limit * limit then
-                enemy:TakeDamage(damage, 0, EntityRef(player), 0)
-                hit = hit + 1
+            if isTarget(enemy) then
+                local limit = d.boltRadius + (enemy.Size or 0)
+                local direct = position:DistanceSquared(enemy.Position) <= limit * limit
+                if direct then
+                    Lightning.hit(enemy, damage, player)
+                    hit = hit + 1
+                end
             end
         end
+        Lightning.discharge(damage, player, enemies)
     end)
     local at = Vector(position.X, position.Y)
     local bolts = ConchBlessing.dragon._bolts
@@ -398,6 +402,43 @@ local function updateRumble(held)
     debugLog("distant thunder (next in %d updates)", rumble.wait)
 end
 
+-- Flood the live room without setting the permanent Flush flag or changing
+-- the backdrop. The engine loads the next room's own water on entry.
+local waterBeforeRain
+local function supportsWater(room)
+    return room and type(room.GetWaterAmount) == "function" and type(room.SetWaterAmount) == "function"
+end
+
+ConchBlessing.EIDDynamicTokens = ConchBlessing.EIDDynamicTokens or {}
+ConchBlessing.EIDDynamicTokens.DRAGON_WATER = function()
+    return Locale.text(supportsWater(Game():GetRoom()) and "ui.eid.dragon_water" or "ui.eid.dragon_rain")
+end
+
+local function updateWater(held)
+    if not held and waterBeforeRain == nil then return end
+    local room = Game():GetRoom()
+    if not supportsWater(room) then return end -- keep the drawn weather
+    -- The water pass hides side-view platforms. Leave the crawlspace's own
+    -- water alone, including water supplied by other effects.
+    if RoomType and room:GetType() == RoomType.ROOM_DUNGEON then
+        waterBeforeRain = nil
+        return
+    end
+    local level = room:GetWaterAmount()
+    if type(level) ~= "number" then return end
+    if held then
+        if level < 1 then
+            waterBeforeRain = level
+            room:SetWaterAmount(1)
+        elseif level > 1 then
+            waterBeforeRain = nil -- a higher tide belongs to another effect
+        end
+    else
+        if level == 1 then room:SetWaterAmount(waterBeforeRain) end
+        waterBeforeRain = nil
+    end
+end
+
 -- ------------------------------------------------------------------ rain sound
 -- The rain loop plays while anyone holds it, across rooms, and stops when
 -- nobody does or the game is left. The sound is this item's own, so stopping
@@ -469,6 +510,7 @@ ConchBlessing.dragon.onUpdate = function()
         local count = copies(player)
         local key = GetPtrHash(player)
         if count > 0 then
+            if not held then updateWater(true) end
             held = true
             enemies = enemies or roomEnemies()
             if #enemies == 0 or not isActingPlayer(player) then
@@ -490,6 +532,7 @@ ConchBlessing.dragon.onUpdate = function()
     if held and not ModCallbacks.MC_POST_ROOM_RENDER_ENTITIES and type(game.Darken) == "function" then
         game:Darken(d.overcast, 2)
     end
+    if not held then updateWater(false) end
     updateRumble(held)
     updateRainSound(held)
     local twisters = ConchBlessing.dragon._twisters
@@ -659,6 +702,10 @@ end
 -- REPENTOGON draws the weather after the room's entities and before the HUD:
 -- the dark veil, then strikes and rain, which stay bright through it.
 ConchBlessing.dragon.onRoomRender = function()
+    -- The weather is an overlay, never part of the water's reflection.
+    local room = Game():GetRoom()
+    if RenderMode and room and type(room.GetRenderMode) == "function"
+        and room:GetRenderMode() == RenderMode.RENDER_WATER_REFLECT then return end
     local held = anyHolder()
     if held then drawVeil() end
     drawStrikes()
@@ -674,6 +721,7 @@ ConchBlessing.dragon.onRender = function()
 end
 
 local function clearEffects()
+    waterBeforeRain = nil
     ConchBlessing.dragon._bolts = {}
     ConchBlessing.dragon._scorches = {}
     ConchBlessing.dragon._twisters = {}
@@ -698,7 +746,14 @@ ConchBlessing.dragon.raiseTwister = function(player, position, color, ticks)
 end
 
 ConchBlessing.dragon.onPreGameExit = function()
+    updateWater(false)
     stopRainSound()
+end
+
+ConchBlessing.dragon.onModUnload = function(_, mod)
+    if mod == ConchBlessing or (ConchBlessing.originalMod and mod == ConchBlessing.originalMod) then
+        ConchBlessing.dragon.onPreGameExit()
+    end
 end
 
 ConchBlessing.dragon.onGameStarted = function()

@@ -3,7 +3,8 @@
 Expected values come from the item's design: rain and a dimmed room while held;
 while enemies are present tears stat / 5 x copies held bolts a second, on their
 own (tears 5 with one copy: once a second), each landing close to a random enemy
-and hitting enemies within about 1.5 tiles for 1x damage; a quiet small thunder per bolt with a
+and hitting enemies within about 1.5 tiles for 1x damage plus a separate 10% shock
+on every enemy in the room even on a miss; a quiet small thunder per bolt with a
 full thunderclap at most every five seconds and a quiet distant rumble; with two
 or more copies a bolt has a 5% chance to rise as a twister instead (at most 5 at
 once) that stays 5 seconds, pulls enemies in and hits what it touches for 5% of
@@ -40,6 +41,7 @@ class DragonWeatherContracts(unittest.TestCase):
             package=nil
             frame=0; renderFrame=0; players={}; entities={}; sounds={}; darken={}; logs={}; errors={}; scans=0
             EntityFlag={FLAG_FRIENDLY=1}
+            DamageFlag={DAMAGE_IGNORE_ARMOR=1<<30}
             SoundEffect={SOUND_HUSH_CHARGE=425,SOUND_THUNDER=472}
             ModCallbacks={}
             function Color(r,g,b,a) return {R=r,G=g,B=b,A=a} end
@@ -47,6 +49,7 @@ class DragonWeatherContracts(unittest.TestCase):
             function EntityPtr(e) return setmetatable({},{__index=function(_,k) if k=='Ref' and e.alive~=false then return e end end}) end
             function GetPtrHash(e) return tostring(e) end
             room={GetTopLeftPos=function() return Vector(60,140) end,GetBottomRightPos=function() return Vector(580,420) end,
+                HasWater=function(r) return r.water==nil or r.water>=1 end,
                 GetCenterPos=function() return Vector(320,280) end,
                 IsPositionInRoom=function(_,pos) return not inVoid or not inVoid(pos) end}
             game={GetFrameCount=function() return frame end,GetNumPlayers=function() return #players end,
@@ -113,7 +116,9 @@ class DragonWeatherContracts(unittest.TestCase):
                 function e:IsDead() return false end
                 function e:HasEntityFlags() return false end
                 function e:IsBoss() return self.boss==true end
-                function e:TakeDamage(amount,flags,source) self.hits[#self.hits+1]={amount=amount,source=source.Entity,frame=frame} end
+                function e:TakeDamage(amount,flags,source)
+                    self.hits[#self.hits+1]={amount=amount,flags=flags,source=source.Entity,frame=frame}
+                end
                 entities[#entities+1]=e
                 return e
             end
@@ -168,8 +173,14 @@ class DragonWeatherContracts(unittest.TestCase):
             local anchor=enemy(320,280)
             local inside=enemy(320+65,280,{size=10}); local edge=enemy(320,280+70,{size=10}); local out=enemy(320+75,280,{size=10})
             for i=1,15 do tick() end
-            assert(#anchor.hits>=1 and #inside.hits>=1 and #edge.hits>=1 and #out.hits==0, 'reach is 60 plus the enemy size')
-            near(anchor.hits[1].amount,7); assert(anchor.hits[1].source==p, 'the holder is the damage source')
+            for _,e in ipairs({anchor,inside,edge,out}) do
+                assert(#e.hits==(e==out and 3 or 6), 'one shock per bolt plus direct hits within 60 + size')
+                for i,h in ipairs(e.hits) do
+                    near(h.amount,(e==out or i%2==0) and 0.7 or 7)
+                    assert(h.frame==5*math.ceil(i/(e==out and 1 or 2)))
+                    assert(h.source==p and h.flags==1<<30)
+                end
+            end
             assert(DamageProvenanceCalls[1]=='dragon_bolt', 'bolts carry their own proc key')
             assert(#D._bolts>=1 and #D._scorches>=1, 'the bolt is drawn and leaves a burn')
         ''')
@@ -222,10 +233,10 @@ class DragonWeatherContracts(unittest.TestCase):
             local p=makePlayer({delay=0,luck=0,rolls={0,0,0,0.6,0.9, 0,0,0,0.3,0.9}})
             local target=enemy(320,280,{size=13}); local beside=enemy(320+60+13+4,280,{size=10})
             for i=1,5 do tick() end
-            assert(#target.hits==0, 'a 0.6 roll at luck 0 (50%) misses its enemy')
-            assert(#beside.hits==1, 'but catches the enemy standing where it lands')
+            assert(#target.hits==1 and target.hits[1].amount==1, 'a miss still shocks its enemy')
+            assert(#beside.hits==2 and beside.hits[1].amount==10 and beside.hits[2].amount==1)
             for i=1,5 do tick() end
-            assert(#target.hits==1, 'a 0.3 roll hits')
+            assert(#target.hits==3 and target.hits[2].amount==10 and target.hits[3].amount==1)
         ''')
 
     def test_a_miss_turns_away_from_a_wall(self):
@@ -238,7 +249,58 @@ class DragonWeatherContracts(unittest.TestCase):
             for i=1,5 do tick() end
             local x
             for _,l in ipairs(logs) do x=x or tonumber(l:match('%[Dragon%] bolt at (%-?%d+),')) end
-            assert(x and x<320-60-13 and #target.hits==0, 'landed at '..tostring(x))
+            assert(x and x<320-60-13 and #target.hits==1 and target.hits[1].amount==1, 'landed at '..tostring(x))
+        ''')
+
+    def test_shock_depends_on_real_water_and_final_bolt_damage_even_on_first_rain_frame(self):
+        self.run_lua('''
+            local p=makePlayer({damage=8,delay=0})
+            local e=enemy(320,280)
+            D.data.boltDamageMultiplier=2
+            room.water=0
+            for i=1,5 do tick() end
+            assert(#e.hits==1 and e.hits[1].amount==16)
+            room.HasWater=nil
+            for i=1,5 do tick() end
+            assert(#e.hits==2)
+            function room:HasWater() return self.water>0 end
+            for i=1,4 do tick() end
+            function room:GetWaterAmount() return self.water end
+            function room:SetWaterAmount(v) self.water=v end
+            tick()
+            assert(room.water==1 and #e.hits==4)
+            near(e.hits[4].amount,1.6)
+        ''')
+
+    def test_shock_excludes_allies_and_invulnerable_targets_and_keeps_each_owner(self):
+        self.run_lua('''
+            local a,b=makePlayer({damage=8,delay=0}),makePlayer({damage=14,delay=0})
+            local boss=enemy(320,280,{boss=true})
+            local ally,hidden,dead=enemy(0,0),enemy(0,0),enemy(0,0)
+            function ally:HasEntityFlags() return true end
+            function hidden:IsVulnerableEnemy() return false end
+            function dead:IsDead() return true end
+            for i=1,5 do tick() end
+            assert(#boss.hits==4 and #ally.hits+#hidden.hits+#dead.hits==0)
+            for i,h in ipairs(boss.hits) do
+                local owner=i<=2 and a or b
+                assert(h.source==owner and h.flags==1<<30)
+                near(h.amount,owner.Damage*(i%2==0 and 0.1 or 1))
+            end
+            assert(scans==5)
+        ''')
+
+    def test_damage_fallback_and_removed_target_during_a_direct_hit(self):
+        self.run_lua('''
+            DamageFlag=nil
+            makePlayer({delay=0,rolls={0,0,0,0,0.9}})
+            local dying,far=enemy(320,280),enemy(10,10)
+            function dying:TakeDamage(amount,flags)
+                assert(self.alive and flags==0 and amount==10)
+                self.alive=false
+            end
+            for i=1,5 do tick() end
+            assert(not dying.alive and #far.hits==1 and far.hits[1].flags==0 and far.hits[1].amount==1)
         ''')
 
     def test_bolts_land_close_to_a_random_enemy(self):
@@ -308,6 +370,7 @@ class DragonWeatherContracts(unittest.TestCase):
             local far=enemy(320,280+200,{size=10})
             for i=1,40 do tick(); if #D._twisters>0 then break end end
             assert(#D._twisters==1, 'a twister rose')
+            assert(#far.hits==0 and #anchor.hits==1 and anchor.hits[1].flags==0, 'twisters never shock the room')
             local tw=D._twisters[1]; assert(tw.position.X==320 and tw.position.Y==280)
             pulled.Velocity=Vector(0,0); boss.Velocity=Vector(0,0); far.Velocity=Vector(0,0)
             local before=#near1.hits
@@ -359,6 +422,110 @@ class DragonWeatherContracts(unittest.TestCase):
             p.alive=false; p.MaxFireDelay=1e9
             local hits=#e.hits; tick()
             assert(#e.hits==hits, 'no owner, no damage')
+        ''')
+
+    def test_water_is_room_local_and_shared_until_the_last_holder_leaves(self):
+        self.run_lua('''
+            local a,b=makePlayer({items=2}),makePlayer()
+            local function enter(level)
+                room.water,room.writes=level,0
+                function room:GetWaterAmount() return self.water end
+                function room:SetWaterAmount(n) self.water=n; self.writes=self.writes+1 end
+                D.onNewRoom()
+                tick()
+            end
+            enter(0)
+            a.items=0; tick()
+            assert(room.water==1 and room.writes==1)
+            b.items=0; tick(); tick()
+            assert(room.water==0 and room.writes==2)
+            b.items=1; tick(); assert(room.water==1)
+            enter(1); b.items=0; tick()
+            assert(room.water==1 and room.writes==0, 'do not drain a naturally flooded room')
+            b.items=1; enter(0.375); assert(room.water==1)
+            D.onPreGameExit(); near(room.water,0.375)
+            tick(); D.onModUnload(nil,{}); near(room.water,1)
+            D.onModUnload(nil,ConchBlessing); near(room.water,0.375)
+            enter(1.25); assert(room.water==1.25 and room.writes==0)
+            enter(0); room.water=0.5; b.items=0; tick()
+            near(room.water,0.5)
+            b.items=1; tick(); assert(room.water==1)
+            room.water=1.5; tick(); b.items=0; tick(); near(room.water,1.5)
+        ''')
+
+    def test_crawlspaces_stay_dry_without_losing_rain_or_draining_foreign_water(self):
+        self.run_lua('''
+            RoomType={ROOM_DEFAULT=1,ROOM_DUNGEON=16,ROOM_BLACK_MARKET=22}
+            local player=makePlayer({items=2,delay=0,damage=10})
+            local writes=0
+            function room:GetType() return self.kind end
+            function room:GetWaterAmount() return self.water end
+            function room:SetWaterAmount(v) self.water=v; writes=writes+1 end
+            local function visit(kind,water)
+                room.kind,room.water=kind,water
+                D.onNewRoom()
+                tick()
+            end
+            visit(1,0)
+            assert(room.water==1 and writes==1)
+            player.items=1
+            local target=enemy(320,280)
+            visit(16,0)
+            for i=1,4 do tick() end
+            assert(room.water==0 and writes==1 and playing[RAIN])
+            assert(#target.hits==1 and target.hits[1].amount==10, 'dry strike keeps only the direct hit')
+            visit(16,0.375)
+            D.onPreGameExit()
+            assert(room.water==0.375 and writes==1)
+            visit(16,1)
+            player.items=0; tick()
+            assert(room.water==1 and writes==1)
+            player.items=1; visit(22,0)
+            assert(room.water==1 and writes==2)
+            player.items=0; tick()
+            assert(room.water==0 and writes==3)
+        ''')
+
+    def test_water_requires_both_apis_and_weather_skips_the_reflection(self):
+        self.run_lua('''
+            makePlayer()
+            function room:SetWaterAmount(_) error('no restorable baseline') end
+            tick()
+            function room:GetWaterAmount() return nil end
+            tick()
+            room.SetWaterAmount=nil
+            function room:GetWaterAmount() return 0 end
+            tick(); assert(playing[RAIN])
+            RenderMode={RENDER_WATER_REFLECT=5,RENDER_WATER_ABOVE=3}
+            function room:GetRenderMode() return self.mode end
+            room.mode=5; D.onRoomRender(); assert(#spriteLog==0)
+            room.mode=3; D.onRoomRender(); assert(#spriteLog>0)
+        ''')
+
+    def test_water_description_only_appears_with_native_water_support(self):
+        self.run_lua('''
+            local token=ConchBlessing.EIDDynamicTokens.DRAGON_WATER
+            assert(token()=='Rain darkens the room.')
+            function room:GetWaterAmount() return 0 end
+            assert(token()=='Rain darkens the room.')
+            function room:SetWaterAmount() error('EID must be read only') end
+            assert(token()=='Rain darkens and floods the room.',token())
+            local locale=require('scripts.locale.init')
+            assert(locale.textIn('kr','ui.eid.dragon_water')=='비가 내려 방이 어두워지고 방에 물이 찹니다.')
+            for _,lang in ipairs({'en','kr','urimal'}) do
+                local lines=locale.get('items.DRAGON.eid',lang)
+                assert(#lines==6 and lines[1]=='%DRAGON_WATER%')
+                assert(lines[4]:find(lang=='en' and 'ignores armor' or '방어력',1,true))
+                local text=table.concat(lines,'')
+                assert(text:find(({en='10% of its damage',kr='번개 데미지의 10%',urimal='번개가 주는 아픔의 1할'})[lang],1,true))
+                for _,key in ipairs({'DRAGON','AZURE_DRAGON','MJOLNIR'}) do
+                    local desc=table.concat(locale.get('items.'..key..'.eid',lang),'')
+                    local line=desc:match('#{{Room}} {{ColorYellow}}([^#]+){{CR}}')
+                    assert(line and line:find(lang=='urimal' and '1할' or '10%',1,true),desc)
+                end
+                assert(not locale.textIn(lang,'ui.eid.dragon_water'):find('#',1,true))
+                assert(not locale.textIn(lang,'ui.eid.dragon_rain'):find('#',1,true))
+            end
         ''')
 
     def test_dark_veil_and_rain_are_drawn_under_the_hud_while_held(self):
@@ -622,6 +789,7 @@ class DragonWeatherContracts(unittest.TestCase):
         self.assertIn('COLLECTIBLE_TAURUS', block)
         self.assertIn('name = "Dragon" }] = "dragon"', block)
         self.assertIn('postRoomRenderEntities = "dragon.onRoomRender"', block)
+        self.assertIn('preModUnload = "dragon.onModUnload"', block)
         self.assertNotIn('entity =', block)
         # 진 is numbered right after the released zodiac items before it (자, 축, 인, 묘)
         # and before the familiars; the unfinished previews come after them

@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>묠니르 × 파동 | 회전 동작 비교</title>
+<style>
+*{box-sizing:border-box}body{background:#0c141e;color:#edf5ff;font:15px/1.62 "Malgun Gothic",sans-serif;word-break:keep-all;margin:0}
+main{width:min(1220px,95%);margin:25px auto 40px}h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,34px);letter-spacing:-.8px}h2{font-size:18px;padding:12px 15px}
+p{color:#b6c7dc}small{color:#f4c67d;font-size:13px;font-weight:bold;letter-spacing:1px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.buttons,nav{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+button,select{font:inherit;font-size:14px;border:1px solid #3d5469;background:#1d2e42;color:white;padding:6px 11px;border-radius:7px;cursor:pointer}
+button:hover,select:hover{border-color:#92ceff}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #c6f8ff;outline-offset:3px}
+#pause{color:#092238;background:#94dafb;font-weight:bold}output,h2 b{color:#88d8fc}h2 b{padding-right:8px}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:15px 0}
+article,.box{border:1px solid #34475b;background:#182334;border-radius:14px;overflow:hidden}
+article:last-child{border-color:#509cb8}article p{padding:11px 15px;font-size:14px}
+canvas{display:block;width:100%;aspect-ratio:1;image-rendering:auto}
+nav{margin:14px 0}#seek{flex:1;min-width:90px}#readout{min-width:124px;font-variant-numeric:tabular-nums}
+.box{padding:12px 16px;margin-bottom:13px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));align-items:center;gap:14px 24px}
+input{accent-color:#9adfff;vertical-align:middle}.box input{display:block;width:100%;margin:9px 0 0}.box output{float:right;font-weight:bold}
+.info{display:flex;justify-content:space-between;gap:6px 16px;flex-wrap:wrap;border-top:1px solid #33475b;padding:10px 0 0;grid-column:1/-1;font-size:14px}
+a{color:#8fdcff}footer{color:#9cafc4;font-size:13px;margin-top:16px}
+@media(max-width:810px){.box{grid-template-columns:repeat(2,minmax(0,1fr))}.grid{gap:6px}h2{font-size:15px;padding:9px}article p{font-size:13px;padding:9px}}
+@media(max-width:600px){.grid{grid-template-columns:1fr}article canvas{max-height:75vw;object-fit:contain;background:#111a26}.box{padding:12px}nav{position:sticky;top:0;background:#0c141e;padding:9px 0;z-index:1}}
+</style>
+</head>
+<body>
+<main>
+<header>
+ <div><small>동작 시안 · 게임 미적용</small><h1>묠니르 × 파동</h1></div>
+ <div class="buttons">
+ <label>재생 <select id="speed"><option value=".25">0.25배</option><option value=".5" selected>0.5배</option><option value="1">실제 속도</option></select></label>
+ <label>파동 이동 거리 <select id="length"><option value=".25">사거리 25%</option><option value=".5" selected>사거리 50%</option><option value="1">사거리 100%</option></select></label>
+ </div>
+</header>
+<nav>
+ <button id="pause">일시정지</button><button id="start">처음부터</button><button id="release">지금 놓기</button>
+ <input type="range" id="seek" aria-label="동작 시점" min="0" max="3400" step="1" value="0"><output id="readout">회전 중</output>
+</nav>
+<div class="grid">
+ <article><h2><b>A</b>망치에 고정</h2><canvas id="a" width="400" height="400" aria-label="머리 앞을 따라 회전하는 파동"></canvas><p>휘두를 때와 같은 각도의 파동이 망치 머리 바로 앞을 따라 회전합니다. 지나간 자리에는 남지 않습니다.</p></article>
+ <article><h2><b>B</b>발사각마다 한 번</h2><canvas id="b" width="400" height="400" aria-label="발사각 단위로 차례로 퍼져 나가는 부채꼴"></canvas><p>발사각만큼 돌 때마다 그때의 망치 위치에서 부채꼴 하나를 보냅니다. 끝이 조금씩 어긋나며 나선을 그립니다.</p></article>
+ <article><h2><b>C</b>연속 나선</h2><canvas id="c" width="400" height="400" aria-label="망치가 지나간 자리가 이어져 만들어진 나선"></canvas><p>머리 앞의 짧은 파동이 지나간 자리부터 바깥으로 퍼집니다. 손을 놓으면 이미 만들어진 나선만 멀어지며 사라집니다.</p></article>
+</div>
+<div id="controls" class="box">
+<label>공격력<output id="angleValue"></output><input id="damage" type="range" min="0.1" max="15" value="1.4" step=".1"></label>
+<label>눈물 수치<output id="tearsValue"></output><input id="tears" type="range" min="0.25" max="8" value="2.73" step=".01"></label>
+<label>탄속<output id="shotValue"></output><input id="shot" type="range" min=".3" max="2" value="1" step=".05"></label>
+<label>사거리<output id="rangeValue"></output><input id="range" type="range" min="100" max="800" value="520" step="10"></label>
+<div class="info"><span id="rates"></span><span id="spread"></span><button id="defaults">기본값</button></div>
+</div>
+<p>수치는 아이템 효과 반영 후 기준입니다. 2초 동안 망치를 돌리고 손을 놓는 동작을 반복합니다. 회전이 빠르면 나선이 촘촘해지고 탄속이 빠르면 간격이 벌어집니다.</p>
+<footer>모드의 회전 속도, 도달 거리, 파동 각도와 진행 속도를 적용한 동작 모형입니다. 망치 한 개 기준이며 투척과 착지, 피격 판정, 벽 충돌은 생략했습니다.　<a href="index.html">기계장치 0 설계 비교</a></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const TAU=Math.PI*2, clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const views=["a","b","c"].map(id=>$(id).getContext("2d"));
+function model(damage,tears,shot,range,fraction){
+  const angle=20+50*damage/(damage+4);
+  const hz=2.5*Math.max(.25,1.5*Math.sqrt(Math.min(1,tears/7.5)));
+  const radius=8+56*(1+.15/64*Math.max(0,range-260));
+  const velocity=30*Math.max(4,9*shot), reach=Math.max(60,range)*fraction;
+  const scale=172/Math.max(290,radius+reach+12);
+  return {angle,span:angle*Math.PI/180,hz,w:TAU*hz,velocity,reach,life:reach/velocity,radius,scale};
+}
+const css={rim:"#102e5a",body:"#5ec7ff",core:"#d6f3ff"};
+function stroke(g,pts,c,width,alpha=1){
+  if(pts.length<2)return;
+  g.beginPath();g.moveTo(...pts[0]);
+  for(let i=1;i<pts.length;i++)g.lineTo(...pts[i]);
+  g.globalAlpha=alpha;g.strokeStyle=c;g.lineWidth=width;g.stroke();g.globalAlpha=1;
+}
+function circle(g,x,y,r,color,width=0){
+  g.beginPath();g.arc(x,y,r,0,TAU);
+  if(width){g.lineWidth=width;g.strokeStyle=color;g.stroke();}
+  else{g.fillStyle=color;g.fill();}
+}
+function floorTile(g){
+  let seed=371;
+  function rnd(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296;}
+  g.fillStyle="#121d2a";g.fillRect(0,0,400,400);
+  for(let i=0;i<10;i++)for(let j=0;j<10;j++){
+    let x=i*40,y=j*40;
+    g.fillStyle=["#192737","#1a2838","#192635","#182636"][Math.floor(4*rnd())];
+    g.fillRect(x+1,y+1,39,39);
+    g.fillStyle="#263649";g.fillRect(x+1,y+1,38,1);
+    for(let k=0;k<5;k++){g.fillStyle=k%2?"#233245":"#142030";g.fillRect(x+3+Math.floor(33*rnd()),y+4+Math.floor(32*rnd()),2+Math.floor(3*rnd()),1);}
+    if(rnd()<.12)stroke(g,[[x+11,y],[x+17,y+7],[x+14,y+11],[x+24,y+17]],"#101c2b",1);
+  }
+  for(let i=0;i<4;i++){
+    g.fillStyle="#101a28";g.fillRect(0,0,400,9);
+    g.fillStyle="#37495c";g.fillRect(2,8,396,1);
+    for(let j=0;j<10;j++){g.fillStyle="#2c4053";g.fillRect(j*40+1,1,38,5);}
+    g.translate(400,0);g.rotate(Math.PI/2);
+  }
+  for(let x of [13,387])for(let y of [13,387]){
+    g.fillStyle="#0b1422";g.fillRect(x-10,y-10,20,20);
+    g.fillStyle="#4a5a6b";g.fillRect(x-7,y-7,14,14);
+    g.fillStyle="#1c3041";g.fillRect(x-5,y-5,10,10);
+    g.fillStyle="#ac8950";g.fillRect(x-2,y-2,4,4);
+  }
+}
+const base=document.createElement("canvas");base.width=base.height=400;floorTile(base.getContext("2d"));
+const polar=(a,r)=>[Math.cos(a)*r,Math.sin(a)*r];
+const heading=(m,t)=>-Math.PI/2+m.w*t;
+function arc(a,r,span,n){return Array.from({length:n+1},(_,i)=>polar(a+span*(i/n-.5),r));}
+function crest(g,points,alpha,seed){
+  const f=points.map(([x,y],i)=>{
+    const n=i===0||i===points.length-1?0:Math.sin(i*24.97+seed*3.47)*1.7;
+    const a=Math.atan2(y,x);
+    return [x+n*Math.cos(a),y+n*Math.sin(a)];
+  });
+  stroke(g,f,css.rim,6,alpha*.88);
+  stroke(g,f,css.body,3.6,alpha);
+  stroke(g,f,css.core,1.45,alpha);
+  if(seed%3===0 && f.length>4){
+    const [x,y]=f[2],r=Math.atan2(y,x);
+    const tip=polar(r+.05,Math.hypot(x,y)-7);
+    stroke(g,[[x,y],[tip[0]+2,tip[1]-1],tip],css.body,1.3,alpha*.86);
+  }
+}
+function head(g,angle,r,scale){
+  g.save();g.rotate(angle);
+  const h=clamp(scale*1.8,.65,1.12);
+  stroke(g,[[0,0],[r,0]],"#050e19",6);stroke(g,[[0,0],[r,0]],"#b88042",3);
+  g.translate(r,0);g.scale(h,h);
+  for(const [x,y,w,h,c] of [
+    [-23,-3,17,6,"#452d21"],[-22,-2,16,4,"#d09b56"],[-23,-4,4,8,"#ffe497"],
+    [-10,-15,20,30,"#08121c"],[-8,-13,16,26,"#607e9c"],[-7,-12,14,21,"#a8cadd"],
+    [-6,-12,12,2,"#f1fcff"],[-4,-13,8,26,"#d6a04d"],[-2,-12,4,24,"#ffdc84"],
+    [-5,-5,10,10,"#1c344a"],[-3,-3,6,6,"#65caff"],[-2,-2,3,3,"#e3faff"]
+  ]){g.fillStyle=c;g.fillRect(x,y,w,h);}
+  g.restore();
+}
+function paint(g,k,m,t,stop){
+  g.save();g.drawImage(base,0,0);g.translate(200,200);
+  g.lineCap="round";g.lineJoin="round";
+  const held=t<stop, a=heading(m,Math.min(t,stop)), r=m.radius*m.scale;
+  const emit=r+Math.max(14,36*m.scale), frame=Math.floor(t*30);
+  const fade=d=>clamp((1-d/m.life)/.3,0,1);
+  g.setLineDash([2,6]);circle(g,0,0,r,"#698097",1);g.setLineDash([]);
+  if(k===1){
+    const interval=m.span/m.w;
+    for(let i=Math.max(0,Math.ceil((t-m.life)/interval));i*interval<stop && i*interval<=t;i++){
+      const age=t-i*interval, angle=heading(m,i*interval);
+      const radius=emit+age*m.velocity*m.scale;
+      const points=arc(angle,radius,m.span,Math.max(7,Math.ceil(radius*m.span/6)));
+      crest(g,points,fade(age),frame+i);
+    }
+  }
+  if(k===2){
+    const start=Math.max(0,t-m.life),end=Math.min(t,stop);
+    const segments=Math.ceil(Math.max(0,end-start)*m.w/(Math.PI/8));
+    for(let i=0;i<segments;i++){
+      const p=[];
+      for(let j=0;j<=8;j++){
+        const birth=start+(i+j/8)*(end-start)/segments;
+        p.push(polar(heading(m,birth)-m.span/2,emit+(t-birth)*m.velocity*m.scale));
+      }
+      crest(g,p,fade(t-start-(i+.5)*(end-start)/segments),frame+i);
+    }
+  }
+  if(held){
+    if(k!==1){
+      const edge=arc(a,emit,m.span,12);
+      const band=[...edge,...arc(a,r-4,m.span,12).reverse()];
+      g.beginPath();g.moveTo(...band[0]);for(const p of band.slice(1))g.lineTo(...p);
+      g.closePath();g.fillStyle="#59bdff58";g.fill();
+      stroke(g,arc(a,emit-6,m.span*.94,10),css.body,2.1,.88);
+      crest(g,edge,1,frame);
+    }
+    for(let i=0;i<9;i++)stroke(g,arc(a-(i+.5)*.085,r,.085,4),"#f8ce72",3.8,.6*(1-i/9));
+    head(g,a,r,m.scale);
+  }
+  circle(g,0,0,14,"#0a111a");circle(g,0,0,11,"#43566a");circle(g,0,0,10,"#152130");
+  stroke(g,[[-5,0],[0,-6],[5,0],[0,6],[-5,0]],"#f4ce84",2.3);
+  circle(g,0,0,1.9,"#fdf2c0");
+  g.restore();
+}
+let m,time=0,stop=2,playing=!matchMedia("(prefers-reduced-motion: reduce)").matches,previous=null;
+const duration=()=>stop+m.life+.32;
+function draw(){
+  views.forEach((g,i)=>paint(g,i,m,time,stop));
+  $("pause").textContent=playing?"일시정지":"재생";
+  $("seek").max=Math.ceil(duration()*1000);$("seek").value=Math.round(time*1000);
+  $("readout").textContent=(time<stop?"회전 중　":"놓은 뒤　")+(time<stop?time:time-stop).toFixed(2)+"초";
+}
+function update(){
+  const val=id=>Number($(id).value);
+  m=model(val("damage"),val("tears"),val("shot"),val("range"),val("length"));
+  time=Math.min(time,duration());
+  $("angleValue").textContent=val("damage").toFixed(1);
+  $("tearsValue").textContent=val("tears").toFixed(2);
+  $("shotValue").textContent=val("shot").toFixed(2);
+  $("rangeValue").textContent=val("range");
+  $("rates").textContent="발사각 "+m.angle.toFixed(1)+"°　·　초당 "+m.hz.toFixed(2)+"회전";
+  $("spread").textContent="B　초당 "+(m.w/m.span).toFixed(1)+"회　／　C　나선 간격 "+(m.velocity/m.hz/40).toFixed(1)+"칸";
+  draw();
+}
+$("pause").onclick=()=>{playing=!playing;previous=null;draw();};
+$("start").onclick=()=>{time=0;stop=2;playing=true;previous=null;draw();};
+$("release").onclick=()=>{if(time<stop)stop=time;else time=stop;playing=true;previous=null;draw();};
+$("seek").oninput=()=>{playing=false;time=Math.min(duration(),Number($("seek").value)/1000);draw();};
+$("controls").oninput=update;
+$("length").onchange=update;
+$("defaults").onclick=()=>{
+  for(const id of ["damage","tears","shot","range"])$(id).value=$(id).defaultValue;
+  $("length").value=".5";$("speed").value=".5";stop=2;time=0;update();
+};
+function step(now){
+  if(playing && previous!==null){
+    time+=Math.min(.1,(now-previous)/1000)*Number($("speed").value);
+    if(time>duration()){time=0;stop=2;}
+    draw();
+  }
+  previous=now; requestAnimationFrame(step);
+}
+if(!playing)time=1.6;
+update();requestAnimationFrame(step);
+</script>
+</body>
+</html>

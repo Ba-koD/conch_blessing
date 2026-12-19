@@ -225,25 +225,15 @@ end)
 
 -- Bug fix removes the floor's curses: the new floor is given a curse first
 -- (MC_POST_CURSE_EVAL), then the patch lifts it.
-local curseFixture = false
-local curseHooked = false
 S.add("PATCH_NOTES", "bug_fix", { conditions = true }, function(plan, id)
     requireModule(plan)
     plan.act(function(player, ctx)
-        if not curseHooked then
-            curseHooked = true
-            ConchBlessing:AddCallback(ModCallbacks.MC_POST_CURSE_EVAL, function(_, curses)
-                if curseFixture then return curses | LevelCurse.CURSE_OF_DARKNESS end
-            end)
-        end
-        curseFixture = true
-        ctx.cleanupFns = ctx.cleanupFns or {}
-        ctx.cleanupFns[#ctx.cleanupFns + 1] = function() curseFixture = false end
+        ctx.forceFloorCurse = LevelCurse.CURSE_OF_DARKNESS
         give(player, id, 1)
     end)
     plan.wait(2)
     floor(plan, "bug_fix")
-    plan.act(function() curseFixture = false end)
+    plan.act(function(_, ctx) ctx.forceFloorCurse = nil end)
     expectKind(plan, "bug_fix")
     plan.check("bug fix leaves the floor without curses", function()
         local curses = Game():GetLevel():GetCurses()

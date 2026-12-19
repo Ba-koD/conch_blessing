@@ -32,6 +32,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- update rather than relying on the engine to integrate a velocity.
 -- Motion and drawing are cosmetic; damage always goes through
 -- Entity:TakeDamage with the familiar as its source.
+local Lightning = require("scripts.lib.lightning")
 ConchBlessing.azureDragon = {}
 
 local DRAGON_ID = Isaac.GetItemIdByName("Azure Dragon")
@@ -419,10 +420,7 @@ local function snapTo(state, position)
 end
 
 -- ------------------------------------------------------------------ enemies
-local function isTarget(entity)
-    return entity and entity:Exists() and entity:IsVulnerableEnemy() and entity:IsActiveEnemy(false)
-        and not entity:IsDead() and not entity:HasEntityFlags(EntityFlag.FLAG_FRIENDLY)
-end
+local isTarget = Lightning.isTarget
 
 -- One room scan per update, shared by every dragon.
 local function roomEnemies()
@@ -485,7 +483,7 @@ end
 local function strikeEnemy(familiar, player, enemy)
     local isBoss = enemy:IsBoss()
     local damage = lightningDamage(player.Damage, isBoss, hasBffs(player))
-    enemy:TakeDamage(damage, 0, EntityRef(familiar), 0)
+    Lightning.strike(enemy, damage, familiar, roomEnemies())
     local strikes = ConchBlessing.azureDragon._strikes
     strikeCount = strikeCount + 1
     -- Four bolt shapes, either way round; cosmetic, so no gameplay RNG.
