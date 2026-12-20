@@ -272,7 +272,7 @@ function M.finish(plan,key,id,requireClean)
         H.refresh(player)
     end)
     plan.wait(4) -- ordinary callbacks must withdraw effects and deferred caches
-    local check = requireClean and plan.require or plan.check
+    local check = requireClean and plan.require or plan.guard
     local function validate(player,ctx)
         local base=ctx.isolation
         if not player or GetPtrHash(player)~=base.hash then return false,"player identity changed" end

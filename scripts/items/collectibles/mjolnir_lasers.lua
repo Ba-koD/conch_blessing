@@ -16,6 +16,7 @@
 local L = {}
 
 L.data = {
+    bloodTint = { 3.2, 5.35, 7.1 }, -- compensate for the native red layer, including Burning Basement
     near = 24,      -- a laser this close to a club is on it (techlink matched within it)
     hold = 10,      -- updates each kept laser is given, every update
     pastMost = 40,  -- the most a beam is believed to end past its MaxDistance
@@ -49,8 +50,22 @@ end
 -- Shoot creates a parent-following ring with its *old* full-sized path
 -- already sampled at the player. Its first real path on the club comes
 -- during rendering. Do not flash the stale path while the engine catches up.
-local starting = {}
+local starting, blood = {}, {}
+-- The engine clears the sprite tint between updates. Applying it during
+-- both Update and drawing doubles it on every other render. Keep the native
+-- follower throughout and apply the tint only for drawing.
+local function displayBlood(drawing)
+    for key, ptr in pairs(blood) do
+        local e = ptr.Ref
+        if not e or not e:Exists() then blood[key] = nil
+        else
+            local laser = e:ToLaser()
+            laser:GetSprite().Color = drawing and laser.Color or Color(1,1,1,1)
+        end
+    end
+end
 function L.showReady(reset)
+    displayBlood(not reset)
     for key, row in pairs(starting) do
         local e = row.ptr.Ref
         local laser = e and e:Exists() and e:ToLaser()
@@ -112,7 +127,7 @@ end
 -- Removal alone still leaves the beam and its child impact in the render
 -- list until the next update. Retire only this laser and its own impact.
 local function retire(laser)
-    starting[GetPtrHash(laser)] = nil
+    starting[GetPtrHash(laser)], blood[GetPtrHash(laser)] = nil, nil
     laser.Visible = false
     local child = laser.Child
     if child and child.Type == EntityType.ENTITY_EFFECT and child.Variant == EffectVariant.LASER_IMPACT then
@@ -143,15 +158,13 @@ local function make(player, h, row, at)
     data.cbMjolnirKept = true
     -- Fire* writes the engine colour after INIT. Reapply before its first draw.
     if L.tint then L.tint(laser) end
-    -- A projectile restarts the ring's growth. The club's subtype keeps
-    -- Tech X at its real radius, but on a blood ring it randomly clears the
-    -- sprite tint. Use the engine's controlled circle for Brimstone instead.
+    -- Keep the club's circle type. A projectile regrows on release, and a
+    -- controlled circle pushes the centre a full radius inside each wall.
     if row.circle and row.subType then
-        local kind = row.subType
+        laser.SubType = row.subType
         if BRIM_BEAMS[laser.Variant] then
-            kind = LaserSubType and LaserSubType.LASER_SUBTYPE_RING_LUDOVICO
+            blood[GetPtrHash(laser)] = EntityPtr(laser)
         end
-        if kind then laser.SubType = kind end
         if type(laser.RecalculateSamplesNextUpdate) == "function" then laser:RecalculateSamplesNextUpdate() end
     end
     if laser.PositionOffset then data.cbMjolnirDefaultOffset = Vector(laser.PositionOffset.X, laser.PositionOffset.Y) end
@@ -160,15 +173,52 @@ local function make(player, h, row, at)
     return laser
 end
 
+-- The native ring normally samples the previous position and radius
+-- before the club moves. Defer that one engine update until the club has
+-- moved. Never step twice on the frame the flying club becomes a plant.
+local preLaser = ModCallbacks and ModCallbacks.MC_PRE_LASER_UPDATE
+if preLaser then
+    ConchBlessing:AddCallback(preLaser, function(_, laser)
+        if not BRIM_BEAMS[laser.Variant] then return end
+        local data = laser:GetData()
+        if data.cbMjolnirDefer then
+            data.cbMjolnirDefer, data.cbMjolnirDue = nil, true
+            return true
+        end
+    end)
+end
+
+local function updateCircle(laser)
+    if not BRIM_BEAMS[laser.Variant] or type(laser.Update) ~= "function" then return end
+    local data = laser:GetData()
+    if not data.cbMjolnirDue and (data.cbMjolnirDefer or laser.FrameCount ~= 0) then return end
+    data.cbMjolnirDue = nil
+    -- The engine eases a fully charged circle towards its target unless
+    -- its samples are rebuilt. This also matters on the release frame.
+    if type(laser.RecalculateSamplesNextUpdate) == "function" then laser:RecalculateSamplesNextUpdate() end
+    laser:Update()
+    local color, t = Color(1,1,1,1), L.data.bloodTint
+    if type(color.SetColorize) == "function" then
+        color:SetColorize(t[1], t[2], t[3], 1)
+        laser.Color = color
+    end
+    laser:GetSprite().Color = Color(1,1,1,1)
+    if preLaser then data.cbMjolnirDefer = true end
+end
+
 local function hold(h, row, laser, at, ringOffset, flying)
     laser.CollisionDamage = row.damage
     laser.Timeout = L.data.hold
     if row.circle then
         laser.Position, laser.Velocity = Vector(at.X, at.Y), Vector.Zero
-        if row.radius then laser.Radius = row.radius end
+        if row.radius and laser.Radius ~= row.radius then
+            laser.Radius = row.radius
+            if type(laser.RecalculateSamplesNextUpdate) == "function" then laser:RecalculateSamplesNextUpdate() end
+        end
         L.steadyRing(laser)
-        local offset = ringOffset or laser:GetData().cbMjolnirDefaultOffset
+        local offset = ringOffset or (row.replace and row.offset) or laser:GetData().cbMjolnirDefaultOffset
         if offset then laser.PositionOffset = offset end
+        if row.replace then updateCircle(laser) end
         return
     end
     local from = h.home and h.home.Ref
@@ -215,10 +265,10 @@ end
 
 -- The ring follows its exact parent club. Pair tethers one to one by end
 -- position and ownership, including the clubs swung round during a charge.
--- Brimstone replaces a matched native Technology tether with the engine's
--- own combined beam, retaining its damage and keeping the same connection
--- through the handoff to the planted and returning hammer.
-function L.watch(player, outs, brim)
+-- The bone emits the thin variant even with Brimstone. Ask the player's
+-- weapon for the combined beam or blood circle on first contact with the
+-- club. Keep that single laser through release, landing and recall.
+function L.watch(player, outs, brim, releasing)
     if #outs == 0 then return end
     local seen, pairs_ = {}, {}
     local function add(i, laser, circle)
@@ -227,8 +277,9 @@ function L.watch(player, outs, brim)
         list[#list + 1] = { circle = circle, damage = laser.CollisionDamage, native = laser,
             radius = circle and tonumber(laser.Radius) or nil, subType = circle and laser.SubType or nil,
             brim = not circle and (BRIM_BEAMS[laser.Variant] or brim and laser.Variant == TECH_BEAM and laser.Timeout == -1),
-            replace = not circle and brim and laser.Variant == TECH_BEAM and laser.Timeout == -1
-                and type(player.FireBrimstone) == "function",
+            replace = brim and laser.Variant == TECH_BEAM and (
+                circle and type(player.FireTechXLaser) == "function"
+                or not circle and laser.Timeout == -1 and type(player.FireBrimstone) == "function"),
             offset = laser.PositionOffset and Vector(laser.PositionOffset.X, laser.PositionOffset.Y) or nil }
     end
     for _, e in ipairs(Isaac.FindByType(LASER)) do
@@ -283,9 +334,25 @@ function L.watch(player, outs, brim)
             if not row.replace then row.attached = EntityPtr(row.native) end
         end
         for key, row in pairs(h.engineLasers or {}) do
-            if row.replace then
-                local laser = keepOne(player, h, key, row, out.club.Position, nil, true)
-                if laser and row.native and row.native:Exists() then retire(row.native) end
+            if releasing and row.circle and row.replace then
+                -- The release scan only retires the departing club. The
+                -- throw below determines this tick's one actual update.
+                if row.native and row.native:Exists() and alive(h.keptLasers and h.keptLasers[key]) then
+                    retire(row.native)
+                end
+            elseif row.replace then
+                -- Once the native circle is gone the club is still the
+                -- source of the growing radius, frozen on the thrown club.
+                if row.circle then row.radius = out.club:GetData().cbMjolnirRingRadius or row.radius end
+                local laser = keepOne(player, h, key, row, row.circle and h.spinAt or out.club.Position, nil, true)
+                if row.native and row.native:Exists() then
+                    if laser then retire(row.native)
+                    else row.attached = EntityPtr(row.native) end
+                elseif laser and row.attached then
+                    local native = alive(row.attached)
+                    if native then retire(native) end
+                    row.attached = nil
+                end
             end
             row.native = nil
         end
@@ -300,24 +367,27 @@ function L.releaseSpin(player, st)
     for key, link in pairs(st.spinLinks or {}) do
         local ptr = st.spinClubs and st.spinClubs[key]
         local k = ptr and ptr.Ref
-        local row = link.engineLasers and link.engineLasers.beam1
-        if row and row.replace and k and k:Exists() then
+        local rows = link.engineLasers or {}
+        if ((rows.beam1 and rows.beam1.replace) or (rows.ring1 and rows.ring1.replace)) and k and k:Exists() then
             outs[#outs + 1] = { hammer = link, club = k }
         end
     end
-    if #outs > 0 then L.watch(player, outs, true) end
+    if #outs > 0 then L.watch(player, outs, true, true) end
     local pending
     for _, link in pairs(st.spinLinks or {}) do
         local rows = link.engineLasers or {}
-        local ptr = link.keptLasers and link.keptLasers.beam1
         local ring = rows.ring1 and rows.ring1.attached
-        if alive(ptr) or alive(ring) then
-            pending = pending or {}
-            local nextLink = { home = link.home, previousRing = ring }
-            if alive(ptr) then
-                nextLink.keptLasers, nextLink.engineLasers = { beam1 = ptr }, { beam1 = rows.beam1 }
-                link.keptLasers.beam1 = nil
+        local nextLink = { home = link.home, previousRing = ring }
+        for key, ptr in pairs(link.keptLasers or {}) do
+            if rows[key] and rows[key].replace and alive(ptr) then
+                nextLink.keptLasers = nextLink.keptLasers or {}
+                nextLink.engineLasers = nextLink.engineLasers or {}
+                nextLink.keptLasers[key], nextLink.engineLasers[key] = ptr, rows[key]
+                link.keptLasers[key] = nil
             end
+        end
+        if nextLink.keptLasers or alive(ring) then
+            pending = pending or {}
             pending[#pending + 1] = nextLink
         end
     end
@@ -347,6 +417,15 @@ local function ringOffset(offset)
     local x = metric and metric.X > 0 and metric.X / 100 or 0.65
     local y = metric and metric.Y > 0 and metric.Y / 100 or 0.65
     return Vector(offset.X / x, offset.Y / y)
+end
+
+-- Use the visible Spin sprite, including the intermediate render between
+-- game updates. A knife's entity origin is behind the head as it turns.
+function L.poseSpin(link, head)
+    local row = link.engineLasers and link.engineLasers.ring1
+    if not row then return end
+    local l = alive(link.keptLasers and link.keptLasers.ring1) or alive(row.attached)
+    if l then l.PositionOffset = ringOffset(head - Isaac.WorldToScreen(l.Position) - l.SpriteOffset) end
 end
 
 -- The slam moves at render speed. Set the visual offset before entities are

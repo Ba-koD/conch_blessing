@@ -227,10 +227,95 @@ class BenchTests(unittest.TestCase):
             assert(bench.startSuite('suite', {'probe','tested'}))
             drain()
             local text = output()
-            assert(text:find('probe END: 1 PASS, 0 FAIL, 0 SKIP ==\\n  MEASURED: no checks',1,true), text)
-            assert(not text:find('tested END: 2 PASS, 0 FAIL, 0 SKIP ==\\n  MEASURED',1,true), text)
-            assert(text:find('suite END: 2 PASS, 0 FAIL, 0 SKIP',1,true), text)
-            assert(text:find('MEASURED 1 benches without checks (not tests, their PASS not counted): probe',1,true), text)
+            assert(text:find('probe END: 0 PASS, 0 FAIL, 0 SKIP ==\\n  MEASURED: no checks',1,true), text)
+            assert(not text:find('tested END: 1 PASS, 0 FAIL, 0 SKIP ==\\n  MEASURED',1,true), text)
+            assert(text:find('suite END: 1 PASS, 0 FAIL, 0 SKIP',1,true), text)
+            assert(text:find('READY fixture',1,true) and not text:find('PASS fixture',1,true))
+            assert(text:find('MEASURED 1 benches without checks: probe',1,true), text)
+        """)
+
+    def test_only_explicit_checks_can_pass_and_skips_need_a_reason(self):
+        self.run_lua("""
+            bench.register({command='truth',build=function(p)
+                p.require('fixture',function() return true,'ready' end)
+                p.guard('sanity',function() return true,'clean' end)
+                p.check('number',function() return 0,'fake' end)
+                p.check('text',function() return 'false' end)
+                p.check('table',function() return {} end)
+                p.check('forgot',function() end)
+                p.check('white',function() return nil,'  ' end)
+                p.check('unavailable',function() return nil,'no API' end)
+                p.guard('leak',function() return false,'one survived' end)
+                p.check('observed',function() return true,'measured' end)
+            end})
+            assert(bench.start('truth',false)); drain()
+            local log=output()
+            assert(log:find('truth END: 1 PASS, 6 FAIL, 1 SKIP',1,true),log)
+            for _,expected in ipairs({'GUARD sanity','READY fixture','FAIL leak','invalid outcome of type number',
+                'missing outcome and SKIP reason','SKIP unavailable','PASS observed'}) do
+                assert(log:find(expected,1,true),expected)
+            end
+            bench.register({command='bad',build=function(p)
+                p.require('invalid',function() return 1 end)
+                p.check('never',function() return true end)
+            end})
+            assert(bench.start('bad',false)); drain()
+            assert(output():find('bad END: 0 PASS, 1 FAIL, 0 SKIP',1,true))
+        """)
+
+    def test_look_marks_the_action_before_a_late_note_and_closes_on_error(self):
+        self.run_lua("""
+            draws=0
+            Vector=function(x,y) return {X=x,Y=y} end
+            Color=function(r,g,b) return {r,g,b} end
+            Sprite=function() return {Load=function() end, SetFrame=function() end,
+                Render=function() draws=draws+1 end} end
+            bench.register({command='look',build=function(p)
+                p.section('motion','moves right')
+                p.wait(2)
+                p.section('review')
+                p.wait(2)
+                p.note('LOOK',function() return 'returning' end)
+                p.section('plain')
+                p.wait(2)
+                p.note('lookalike',function() return 'no marker' end)
+                p.guard('cleanup',function() return true end)
+            end})
+            assert(bench.start('look',false))
+            for i=1,12 do tick();dispatch(ModCallbacks.MC_POST_RENDER) end
+            local log=output()
+            assert(log:find('VISUAL 1 BEGIN look | motion',1,true),log)
+            assert(log:find('VISUAL 1 END frames=2',1,true) and log:find('VISUAL 2 END frames=2',1,true),log)
+            assert(log:find('REVIEW 2 visual windows',1,true) and log:find('MEASURED: no checks',1,true),log)
+            assert(log:find('look END: 0 PASS, 0 FAIL, 0 SKIP',1,true) and draws==128,draws)
+            bench.register({command='broken',build=function(p)
+                p.wait(1)
+                p.note('look: colour',function() return 'blue' end)
+                p.act(function() error('stopped') end)
+            end})
+            Sprite=nil
+            assert(bench.start('broken',false));tick();dispatch(ModCallbacks.MC_POST_RENDER);drain()
+            assert(output():find('VISUAL 3 UNAVAILABLE',1,true),output())
+            assert(output():find('VISUAL 3 END frames=0',1,true))
+            assert(output():find('broken END: 0 PASS, 1 FAIL',1,true))
+        """)
+
+    def test_repeated_title_captures_the_previous_motion_but_static_checks_are_manual(self):
+        self.run_lua("""
+            bench.register({command='timing',build=function(p)
+                p.section('movement')
+                p.wait(2)
+                p.section('movement','watch from the start')
+                p.section('menu','requires the actual menu')
+                p.check('text',function() return true end)
+            end})
+            local ops=bench.describe('timing')
+            assert(ops[1].look=='watch from the start' and not ops[3].look)
+            assert(ops[4].manual and not ops[4].look)
+            assert(bench.start('timing',false)); drain()
+            assert(output():find('REVIEW 1 visual windows',1,true))
+            assert(output():find('MANUAL 1 criteria',1,true))
+            assert(output():find('timing END: 1 PASS, 0 FAIL',1,true))
         """)
 
     def test_a_bench_does_not_start_while_another_mod_holds_the_controls(self):

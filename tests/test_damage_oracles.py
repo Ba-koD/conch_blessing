@@ -222,7 +222,7 @@ class ObserverIsolation(unittest.TestCase):
 
     def test_full_hp_measurement_waits_for_buffer_and_accepts_independent_expectation(self):
         self.run_hp_scenario(False, 0.60277777910233)
-        self.run_lua("assert(output():find('hp END: 3 PASS, 0 FAIL, 0 SKIP',1,true),output())")
+        self.run_lua("assert(output():find('READY applied-hit observer',1,true) and output():find('hp END: 2 PASS, 0 FAIL, 0 SKIP',1,true),output())")
 
     def test_vanilla_control_disagreement_aborts_dependent_item_checks(self):
         self.run_hp_scenario(True, 0.7)

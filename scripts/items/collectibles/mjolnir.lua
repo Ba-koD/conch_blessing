@@ -1337,6 +1337,11 @@ local function spin(player, club, st, scale)
             kept[hammer.key] = true
             k:GetData().cbMjolnirRingRadius = M.techRadius(player, st)
             local reach = swingReach(player, scale) * hammer.size
+            -- The native knife trails the rotating club. Use this update's
+            -- hammer for the circle and interpolate only its draw offset.
+            local a = math.rad(angle + hammer.offset)
+            st.spinLinks[hammer.key].spinAt = who.Position + Vector(math.cos(a), math.sin(a))
+                * (reach - d.hammerReach * scale * hammer.size / 2)
             if distance then
                 M.spiral.emit(st, hammer.key, who.Position, angle+hammer.offset, reach+12, now, {
                     reach=distance*0.5, speed=speed, width=width, brim=brimstone(player),
@@ -3421,7 +3426,7 @@ end
 local function lobHammer(sheet) return plantedHammer(sheet, "lob") end
 
 -- Charging: each hammer swings round whoever swings it on its strap, head
--- out (the Spin cell's head is 15 px below its pivot). Above them it is drawn
+-- out (the edge is 15 px below the pivot, the centre 9 px). Above them it is drawn
 -- in the floor pass, behind them; below, over them (`front`).
 local function drawSpin(front)
     local d = M.data
@@ -3436,32 +3441,40 @@ local function drawSpin(front)
             local who = row.who.Ref
             local a = base + row.offset
             local size = scale * row.size
-            if who and who:Exists() and (math.sin(math.rad(a)) < 0) ~= front then
+            local draw = (math.sin(math.rad(a)) < 0) ~= front
+            local link = st.spinLinks and st.spinLinks[row.key]
+            if who and who:Exists() and (draw or (not front and link and link.engineLasers)) then
                 local dir = Vector(math.cos(math.rad(a)), math.sin(math.rad(a)))
                 -- the head's outer edge at a swing's reach; the pivot 15 screen
                 -- px in from the head
                 local edge = Isaac.WorldToScreen(who.Position + dir * swingReach(player, scale) * row.size)
                 local lift = Vector(0, -d.plantedLift * size)
                 local at = edge - dir * (15 * size) + lift
-                -- Anchor the strap at the actual grip, towards the holder's
-                -- hand. Its hand position scales with the holder, not the hammer.
-                local pose = who.SpriteScale or Vector(1, 1)
-                local hand = Isaac.WorldToScreen(who.Position + (who.PositionOffset or Vector.Zero))
-                    + Vector(dir.X * d.ropeHand * pose.X, (dir.Y * d.ropeHand - d.ropeHandHeight) * pose.Y)
-                local pommel = pommelOf(at, a - 90, sheet, size)
-                local span = hand - pommel
-                if not front and span:Length() < d.ropeLoop * size then
-                    hand = pommel + (span:Length() > 0.01 and span:Resized(d.ropeLoop * size) or dir * (-d.ropeLoop * size))
-                end
-                pullStrap(pommel, hand, size)
-                hammer.Scale = Vector(size, size)
-                hammer.Rotation = a - 90
-                hammer:Render(at, Vector(0, 0), Vector(0, 0))
                 local head = M.headAt(at, a - 90, size)
-                local wave = st.spiralHeads and st.spiralHeads[row.key]
-                if wave then wave.head = head end
-                Thor.crackle(player, head, size, row.offset)
-                hammer.Rotation = 0
+                -- The floor pass precedes the laser, even for a hammer that
+                -- will be drawn in front of the player later in this frame.
+                if not front and link then Lasers.poseSpin(link, head) end
+                if draw then
+                    -- Anchor the strap at the actual grip, towards the holder's
+                    -- hand. Its hand position scales with the holder, not the hammer.
+                    local pose = who.SpriteScale or Vector(1, 1)
+                    local hand = Isaac.WorldToScreen(who.Position + (who.PositionOffset or Vector.Zero))
+                        + Vector(dir.X * d.ropeHand * pose.X, (dir.Y * d.ropeHand - d.ropeHandHeight) * pose.Y)
+                    local pommel = pommelOf(at, a - 90, sheet, size)
+                    local span = hand - pommel
+                    if not front and span:Length() < d.ropeLoop * size then
+                        hand = pommel + (span:Length() > 0.01 and span:Resized(d.ropeLoop * size) or dir * (-d.ropeLoop * size))
+                    end
+                    pullStrap(pommel, hand, size)
+                    hammer.Scale = Vector(size, size)
+                    hammer.Rotation = a - 90
+                    hammer:Render(at, Vector(0, 0), Vector(0, 0))
+                    if M.traceSpin then M.traceSpin(link, at, hammer.Rotation, size) end -- dev-only
+                    local wave = st.spiralHeads and st.spiralHeads[row.key]
+                    if wave then wave.head = head end
+                    Thor.crackle(player, head, size, row.offset)
+                    hammer.Rotation = 0
+                end
             end
         end
     end

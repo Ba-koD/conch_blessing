@@ -49,7 +49,7 @@ local EXPLAINED = { holdOpen = true, rocket = true, lob = true }
 S.around.MJOLNIR = function(plan, id, build)
     plan.act(function(_, ctx) ctx.keptFrom = #ConchBlessing.mjolnir._test.kept() end)
     build(plan, id)
-    plan.check("every full hold let go threw the hammer, or a rocket, a lob or an opened hold carried it", function(_, ctx)
+    plan.guard("every full hold let go threw the hammer, or a rocket, a lob or an opened hold carried it", function(_, ctx)
         local list, counts, odd = ConchBlessing.mjolnir._test.kept(), {}, {}
         for i = (ctx.keptFrom or 0) + 1, #list do
             local row = list[i]
@@ -4552,10 +4552,10 @@ end)
 -- on it, and keeps it planted (user: "테크 X시너지로 망치 박혔을때도 그대로 테크
 -- 레이저가 감긴다던가 테크가 나와 망치사이에 연결된다던가 해야하는데";
 -- `mjolnir_lasers.lua`); none is left once they are home.
-S.add("MJOLNIR", "techlink", {}, function(plan, id)
+local function techLinks(plan, id, bloodOnly)
     setup(plan, id)
     local C = CollectibleType
-    for _, row in ipairs({ { "Technology", { C.COLLECTIBLE_TECHNOLOGY }, "beam" }, { "Tech X", { C.COLLECTIBLE_TECH_X }, "ring" },
+    local cases = { { "Technology", { C.COLLECTIBLE_TECHNOLOGY }, "beam" }, { "Tech X", { C.COLLECTIBLE_TECH_X }, "ring" },
         { "Technology + Brimstone", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_BRIMSTONE }, "beam" },
         { "Tech X + Brimstone", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_BRIMSTONE }, "ring" },
         { "Technology + Brimstone + Monstro's Lung", { C.COLLECTIBLE_TECHNOLOGY, C.COLLECTIBLE_BRIMSTONE, C.COLLECTIBLE_MONSTROS_LUNG }, "beam" },
@@ -4564,10 +4564,30 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
         { "Tech X + Monstro's Lung", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_MONSTROS_LUNG }, "ring" },
         { "Tech X + Thor", { C.COLLECTIBLE_TECH_X, ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id }, "ring", true },
         { "Tech X + Thor + Brimstone", { C.COLLECTIBLE_TECH_X, C.COLLECTIBLE_BRIMSTONE,
-            ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id }, "ring", true } }) do
+            ConchBlessing.ItemData.MEGINGJORD.id, ConchBlessing.ItemData.JARNGREIPR.id }, "ring", true } }
+    local function hasBrimstone(row)
+        for _, item in ipairs(row[2]) do
+            if item == C.COLLECTIBLE_BRIMSTONE then return true end
+        end
+        return false
+    end
+    if bloodOnly then
+        local selected = {}
+        for _, row in ipairs(cases) do
+            if row[3] == "ring" and hasBrimstone(row) then selected[#selected+1] = row end
+        end
+        cases = selected
+    end
+    for _, row in ipairs(cases) do
         local label, drawnKind = row[1], row[3]
-        local brimLink = drawnKind == "beam" and label:find("Brimstone", 1, true) ~= nil
+        local hasBrim = hasBrimstone(row)
+        local brimLink = drawnKind == "beam" and hasBrim
         local audit = drawnKind == "ring" or (brimLink and #row[2] == 2)
+        if audit then
+            local expect = brimLink and "one blue tether" or hasBrim and "@blood-ring one thick blue blood ring per hammer"
+                or "one steady thin blue ring per hammer"
+            plan.section(label, expect .. " from spin to catch, no gaps or red flashes, centred on landing")
+        end
         local function combined(laser)
             return laser and laser:Exists() and (laser.Variant == LaserVariant.BRIM_TECH
                 or laser.Variant == LaserVariant.THICKER_BRIM_TECH or laser.Variant == LaserVariant.GIANT_BRIM_TECH)
@@ -4579,7 +4599,7 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
             ctx.spots, ctx.lasers, ctx.matched = nil, nil, nil
             ctx.plantedSpots, ctx.plantedLasers, ctx.plantedMatched = nil, nil, nil
             ctx.spinBrim, ctx.outBrim, ctx.plantedBrim, ctx.returnBrim, ctx.outNative = false, 0, 0, false, 0
-            if audit then LaserAudit.start(player, ctx, drawnKind == "ring", row[4] == true, combined) end
+            if audit then LaserAudit.start(player, ctx, drawnKind == "ring", row[4] == true, combined, drawnKind == "ring" and hasBrim) end
         end)
         plan.wait(20)
         plan.waitUntil(function(player, ctx)
@@ -4695,13 +4715,18 @@ S.add("MJOLNIR", "techlink", {}, function(plan, id)
             end)
         end
         if audit then
+            plan.section(label .. " results")
             plan.check(label .. (brimLink and ": one blue tether across every transition"
+                or hasBrim and ": one blood ring from spin through recall, aligned on landing"
                 or ": every drawn hammer head, ring and field align"), LaserAudit.check)
         end
         plan.act(function(player) for _, item in ipairs(row[2]) do player:RemoveCollectible(item) end end)
         plan.wait(10)
     end
-end)
+end
+S.add("MJOLNIR", "techlink", {}, function(plan, id) techLinks(plan, id, false) end)
+S.add("MJOLNIR", "techblood", {}, function(plan, id) techLinks(plan, id, true) end)
+S.rows[#S.rows].manual = true -- the same cases already run in techlink
 
 -- What each item's tear effects do to the hammer's hits in every stretch of a
 -- throw (user: "그외에 또 구현안된거있으면 확인점"): the spin, the engine's club

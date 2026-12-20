@@ -1518,6 +1518,50 @@ class MjolnirTests(unittest.TestCase):
                 assert((passed==true)==(fault=='ok'),fault..' '..why)
                 assert(not observe and not M.tracePlant)
             end
+            LaserVariant.THICK_RED=1
+            local held={Position=pos}
+            h.knife,h.at,h.landedAt=EntityPtr(held),pos,3
+            st.spinClubs,st.hold={held=h.knife},12+3*p.MaxFireDelay
+            ring.Type=7
+            for _,fault in ipairs({'ok','thin','gap','duplicate','red','resized','hidden','double-update','changed',
+                    'shifted','no-back','duplicate-draw','lost-damage','shrink','no-spin','off-spin'}) do
+                local ctx={cleanupFns={}}
+                A.start(p,ctx,true,true,nil,true)
+                for n,phase in ipairs({'spin','out','planted','planted','planted','planted','back'}) do
+                    frame=n
+                    st.phase,h.state=phase,phase
+                    st.spinLinks=phase=='spin' and {one=h} or nil
+                    if phase=='spin' and fault~='no-spin' then
+                        M.traceSpin(h,pos+Vector(fault=='off-spin' and 4 or 0,-9),0,1)
+                    end
+                    ring.FrameCount,ring.Variant,ring.Visible=n,1,true
+                    ring.PositionOffset,ring.Position=Vector.Zero,pos
+                    ring.InitSeed,ring.CollisionDamage,ring.measured,ring.Radius=8,3.5,80,80
+                    sprite.Color=blue
+                    local list={ring}
+                    if phase=='out' then
+                        if fault=='thin' then ring.Variant=2
+                        elseif fault=='gap' then list={}
+                        elseif fault=='duplicate' then list[2]=ring
+                        elseif fault=='red' then sprite.Color=red
+                        elseif fault=='resized' then ring.measured,ring.Radius=40,40
+                        elseif fault=='hidden' then ring.Visible=false
+                        elseif fault=='double-update' then ring.FrameCount=n+1
+                        elseif fault=='changed' then ring.InitSeed=10
+                        elseif fault=='lost-damage' then ring.CollisionDamage=2
+                        elseif fault=='shifted' then ring.Position=pos+Vector(10,0)
+                        elseif fault=='shrink' then ring.measured=42 end
+                    elseif phase=='planted' then
+                        M.tracePlant(h,'rim',pos)
+                        if n==4 and fault=='duplicate-draw' then M.tracePlant(h,'rim',pos) end
+                        M.tracePlant(h,'storm',pos+Vector(1,30),Vector(2,2))
+                    end
+                    Isaac.GetRoomEntities=function() return list end
+                    if phase~='back' or fault~='no-back' then observe() end
+                end
+                local passed,why=A.check(nil,ctx)
+                assert((passed==true)==(fault=='ok'),fault..' '..why)
+            end
             local function beam()
                 local l={Type=7,Visible=true,Variant=9,InitSeed=3,PositionOffset=Vector(0,-8)}
                 l.Color={A=1,GetColorize=function() return {R=3,B=5,A=1} end}
@@ -1546,6 +1590,71 @@ class MjolnirTests(unittest.TestCase):
                 local passed,why=A.check(nil,ctx)
                 assert((passed==true)==(fault=='ok'),fault..' '..why)
             end
+        ''')
+
+    def test_blood_ring_handoff_retains_one_attack_and_restores_follower_physics(self):
+        self.run_lua('''
+            LaserVariant={THIN_RED=2,THICK_RED=1}
+            LaserSubType={LASER_SUBTYPE_RING_LUDOVICO=1}
+            ModCallbacks.MC_PRE_LASER_UPDATE=500
+            ModCallbacks.MC_POST_RENDER=501
+            local callbacks={}
+            function ConchBlessing:AddCallback(id,fn) callbacks[id]=fn end
+            local L=load(loadsource('scripts.items.collectibles.mjolnir_lasers'))()
+            local p=player(1)
+            local k=club(p)
+            local link={home=EntityPtr(p)}
+            local st={spinLinks={one=link},spinClubs={one=EntityPtr(k)}}
+            local function circle(parent,hash)
+                local l={hash=hash,Parent=parent,data={},Position=k.Position,PositionOffset=Vector(0,-10),
+                    Variant=2,SubType=3,Radius=80,Visible=true,CollisionDamage=3.5,FrameCount=0,spr={}}
+                function l:Exists() return not self.removed end
+                function l:GetSprite() return self.spr end
+                function l.spr:GetAnimation() return 'Laser0' end
+                function l.spr:GetFrame() return 1 end
+                function l:IsCircleLaser() return true end
+                function l:ToLaser() return self end
+                function l:GetData() return self.data end
+                function l:Remove() self.removed=true end
+                function l:Update() self.FrameCount=self.FrameCount+1; assert(self.SubType==3) end
+                return l
+            end
+            local native,other=circle(k,111),circle(p,222)
+            local kept=circle(p,333)
+            kept.Color,kept.Variant,kept.SubType={},1,2
+            local made=0
+            Isaac.FindByType=function() return {native,other} end
+            local out={{club=k,hammer=link}}
+            k:GetData().cbMjolnirRingRadius=40
+            L.watch(p,out,true)
+            assert(not native.removed and not link.keptLasers) -- no firing API
+            function p:FireTechXLaser() made=made+1; return kept end
+            L.watch(p,out,true)
+            assert(native.removed and not native.Visible and not other.removed)
+            assert(kept.FrameCount==1 and kept.Radius==40 and made==1)
+            -- The update draws with a neutral sprite. Each render tints
+            -- it once, even after the engine clears it on an in-between frame.
+            assert(kept.spr.Color~=kept.Color and kept.spr.Color[1]==1)
+            for i=1,2 do
+                L.showReady()
+                assert(kept.SubType==3 and kept.spr.Color==kept.Color)
+                kept.spr.Color=nil
+            end
+            assert(callbacks[500](nil,kept)==true)
+            k:GetData().cbMjolnirRingRadius=60
+            L.watch(p,out,true); assert(kept.FrameCount==2 and kept.Radius==60)
+            assert(callbacks[500](nil,kept)==true)
+            local pending=L.releaseSpin(p,st)
+            assert(kept.FrameCount==2)
+            local h={home=EntityPtr(p),state='out'}
+            L.handoff(pending,{h})
+            assert(h.keptLasers.ring1.Ref==kept and not link.keptLasers.ring1)
+            L.keep(p,h,Vector(70,200)); L.keep(p,h,Vector(70,200))
+            assert(kept.FrameCount==3 and kept.Radius==60 and made==1)
+            assert(kept.CollisionDamage==3.5 and kept.Position.X==70)
+            L.showReady(); L.showReady(true); assert(kept.SubType==3)
+            L.drop(h); L.showReady()
+            assert(kept.removed and not kept.Visible and not other.removed)
         ''')
 
     def test_tech_x_scales_only_the_parented_ring_and_freezes_release_size(self):

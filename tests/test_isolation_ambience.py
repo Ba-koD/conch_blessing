@@ -42,7 +42,7 @@ class RoomAmbience(unittest.TestCase):
             ambience()
             scenario(function() end)
             assert(#restarts==1, output())
-            assert(output():find('PASS baseline restored',1,true), output())
+            assert(output():find('GUARD baseline restored',1,true), output())
             assert(removedByBench==0, 'the bench deleted room ambience: ' .. removedByBench)
         ''')
 

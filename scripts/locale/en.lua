@@ -889,7 +889,7 @@ return {
                     "#With {c:EPIC_FETUS} Epic Fetus, 3-4 hammers are lobbed, each exploding and planting",
                 },
                 technology = "Swing makes a laser ring, hammer gets a tether. {c:BRIMSTONE} Brimstone changes the tether to a Brimstone beam",
-                tech_x = "Ring radius grows from 40 to 80 while spinning. Keeps its size from release to recall. {c:BRIMSTONE} Brimstone ring when planted",
+                tech_x = "Ring radius grows from 40 to 80 while spinning. Keeps its size from release to recall. {c:BRIMSTONE} Blood ring from spin to recall",
                 technology_2 = "Swings fire small lasers",
                 ipecac = "Hammer hits explode and can break rocks and secret entrances",
                 terra = "Hammer hits break rocks and secret entrances",

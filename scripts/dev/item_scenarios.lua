@@ -119,7 +119,7 @@ function S.sequenceBundle(key, name, groups, members, before, after)
                 for i=index+1,#builders do ctx.bundleRemaining[#ctx.bundleRemaining+1]=key.." / "..builders[i].name end
             end)
             local scoped={}
-            for _,method in ipairs({"act","note","wait","waitUntil","section","check","require","eq","atLeast"}) do
+            for _,method in ipairs({"act","note","wait","waitUntil","section","check","guard","require","eq","atLeast"}) do
                 if type(plan[method])=="function" then
                     local operation=plan[method]
                     scoped[method]=function(...)

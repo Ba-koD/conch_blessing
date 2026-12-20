@@ -188,6 +188,8 @@ class WorkshopPackageTests(unittest.TestCase):
             name = str(path.relative_to(self.content))
             if re.search(r'\._test\b', code):
                 offenders.append((name, '_test table or a use of one'))
+            if re.search(r'\bM\.trace(?:Spin|Plant)\b', code):
+                offenders.append((name, 'Mjolnir render observer'))
             if 'dev-only' in text:
                 offenders.append((name, 'dev-only marker'))
             for word in ('scripts.dev', 'scripts/dev', 'ConchBlessingOptionalRequire', 'DevOrigins',

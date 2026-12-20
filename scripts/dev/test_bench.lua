@@ -23,6 +23,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 
 local TestBench = {}
 local History = require("scripts.dev.test_history")
+local Visual = require("scripts.dev.test_visual")
 
 local benches = {}
 local active = nil
@@ -51,6 +52,8 @@ local function newPlan()
     function plan.section(title, look) ops[#ops + 1] = { kind = "section", title = title, look = look } end
     -- fn returns passed (true/false, or nil for SKIP) and a detail string.
     function plan.check(label, fn) ops[#ops + 1] = { kind = "check", label = label, fn = fn } end
+    -- A guard may fail a run but can never certify its subject.
+    function plan.guard(label, fn) ops[#ops + 1] = { kind = "guard", label = label, fn = fn } end
     function plan.require(label, fn) ops[#ops + 1] = { kind = "require", label = label, fn = fn } end
     function plan.eq(label, getActual, expected)
         plan.check(label, function(player, ctx)
@@ -67,20 +70,33 @@ local function newPlan()
     return plan
 end
 
--- A bench with no check only measures (DIAG notes, fixture requires): its
--- PASS lines are its fixture, never a tested behaviour, so it says so under its
--- END line and a suite counts it apart, its PASS out of the suite's total
--- (user: "다 pass로 처리하는거야?").
-local MEASURED_LINE = "  MEASURED: no checks; this bench only records, its PASS lines are its fixture, not a test"
+-- Build the actual operations, including bundle wrappers, without executing
+-- them. Used by the offline inventory so new operation kinds cannot disappear
+-- behind a dummy plan with no-op methods.
+function TestBench.describe(command)
+    local plan = newPlan()
+    assert(benches[command], command).build(plan)
+    Visual.prepare({ops = plan.ops})
+    return plan.ops
+end
+
+-- Only the tested behaviour contributes to PASS. Fixture and guard failures
+-- remain failures even on a diagnostic plan.
+local MEASURED_LINE = "  MEASURED: no checks; prerequisites and guards are not tests"
 
 local function summaryLines(run)
     local results = run.results
-    local lines = { string.format("== %s END: %d PASS, %d FAIL, %d SKIP ==",
-        run.def.command, results.pass, results.fail, results.skip) }
+    local lines = {}
+    if results.manual then lines[#lines+1] = ("  MANUAL %d criteria without a recording"):format(results.manual) end
+    if results.visual then
+        lines[#lines+1] = ("  REVIEW %d visual windows pending (not counted as PASS)"):format(results.visual)
+    end
+    lines[#lines+1] = string.format("== %s END: %d PASS, %d FAIL, %d SKIP ==",
+        run.def.command, results.pass, results.fail, results.skip)
     if run.checks == 0 and results.fail == 0 then lines[#lines + 1] = MEASURED_LINE end
     for _, line in ipairs(results.failures) do lines[#lines + 1] = "  FAIL " .. line end
     if results.measured and #results.measured > 0 then
-        lines[#lines + 1] = string.format("  MEASURED %d benches without checks (not tests, their PASS not counted): %s",
+        lines[#lines + 1] = string.format("  MEASURED %d benches without checks: %s",
             #results.measured, table.concat(results.measured, ", "))
     end
     return lines
@@ -104,9 +120,11 @@ local function buildRun(run)
     local plan = newPlan()
     local ok, err = pcall(run.def.build, plan)
     run.ops = plan.ops
+    Visual.prepare(run)
     run.checks = 0
     for _, op in ipairs(run.ops) do if op.kind == "check" then run.checks = run.checks + 1 end end
     announceStart(run)
+    Visual.begin(run, out)
     if not ok then
         record(run, false, "build plan", err)
         finish(run)
@@ -116,6 +134,7 @@ end
 finish = function(run)
     if run.finished then return end
     run.finished = true
+    Visual.close(run, out)
     run.restartPending = false
     local cleanupOK=true
     if run.def.cleanup then
@@ -282,7 +301,7 @@ local function step(run)
         elseif op.kind == "section" then
             run.section = op.title
             out(run.def, "-- " .. op.title)
-            if op.look then out(run.def, "   LOOK: " .. op.look) end
+            Visual.section(run, op, out)
             if run.def.onSection then
                 local ok, err = pcall(run.def.onSection, run.ctx)
                 if not ok then record(run, false, "section setup", err); finish(run); return end
@@ -290,16 +309,24 @@ local function step(run)
         elseif op.kind == "note" then
             local ok,detail=pcall(op.fn,player,run.ctx)
             if not ok then record(run,false,op.label,detail);finish(run);return end
+            Visual.note(run, op, detail, out)
             out(run.def,"   DIAG "..op.label.." ("..tostring(detail)..")")
         elseif op.kind == "act" then
             local ok, err = pcall(op.fn, player, run.ctx)
             if not ok then record(run, false, "step error", tostring(err)); finish(run); return end
-        elseif op.kind == "check" or op.kind == "require" then
+        elseif op.kind == "check" or op.kind == "require" or op.kind == "guard" then
             local ok, passed, detail = pcall(op.fn, player, run.ctx)
-            if ok then
-                record(run, passed, op.label, detail)
-            else
+            if not ok then
                 record(run, false, op.label, "error " .. tostring(passed))
+            elseif passed == true and op.kind ~= "check" then
+                local status = op.kind == "guard" and "GUARD" or "READY"
+                out(run.def, ("   %s %s (%s)"):format(status, op.label, tostring(detail)))
+            elseif passed == nil and (type(detail) ~= "string" or not detail:match("%S")) then
+                record(run, false, op.label, "missing outcome and SKIP reason")
+            elseif passed ~= nil and type(passed) ~= "boolean" then
+                record(run, false, op.label, "invalid outcome of type " .. type(passed))
+            else
+                record(run, passed, op.label, detail)
             end
             if op.kind == "require" and (not ok or passed ~= true) then finish(run); return end
         end
@@ -434,6 +461,8 @@ completeRun = function(run)
     for _, key in ipairs({ "pass", "fail", "skip" }) do
         if not (measured and key == "pass") then suite.results[key] = suite.results[key] + run.results[key] end
     end
+    if run.results.manual then suite.results.manual = (suite.results.manual or 0) + run.results.manual end
+    if run.results.visual then suite.results.visual = (suite.results.visual or 0) + run.results.visual end
     if measured then suite.results.measured[#suite.results.measured + 1] = run.def.command end
     for _, failure in ipairs(run.results.failures) do
         suite.results.failures[#suite.results.failures + 1] = run.def.command .. ": " .. failure
@@ -636,6 +665,7 @@ if ModCallbacks.MC_POST_RENDER then
         if not run then return end
         handleDeadPlayer(run, true)
         renderProgress(run)
+        Visual.render(run, out)
         if run.endRestartPending then
             clearRun(run)
         end

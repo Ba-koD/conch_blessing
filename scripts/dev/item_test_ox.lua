@@ -933,11 +933,13 @@ S.add("OX", "lost", { conditions = true }, function(plan, id)
             string.format("curses=%d lifted=%d", Game():GetLevel():GetCurses(), ox()._test.evidence().lifted)
     end, 30, "the Amnesia pill's curse lifts")
     plan.act(function(_, ctx)
+        -- Do not let the runner remove the very curse the ox must prevent.
+        ctx.floorCurseMask = LOST()
         ctx.spared = ox()._test.evidence().spared
         roll.on, roll.rolled = true, 0
     end)
     S.newFloor(plan, 2)
-    plan.act(function() roll.on = false end)
+    plan.act(function(_, ctx) roll.on, ctx.floorCurseMask = false, nil end)
     plan.require("the new floor rolled the curse", function() return roll.rolled > 0, "rolled=" .. roll.rolled end)
     plan.check("a new floor has no Curse of the Lost", function()
         return not lost(), "curses=" .. Game():GetLevel():GetCurses()

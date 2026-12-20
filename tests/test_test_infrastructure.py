@@ -154,7 +154,7 @@ class RunnerInfrastructureTests(unittest.TestCase):
             isolation.begin({act=function(fn) fn(player,ctx) end,wait=function() end})
             isolation.finish({section=function() end,act=function() end,wait=function() end,
                 waitUntil=function() end,
-                check=function(_,fn) verify=fn end},'CEIL',1)
+                guard=function(_,fn) verify=fn end},'CEIL',1)
             assert(verify(player,ctx))
             itemCount=1; assert(not verify(player,ctx)); itemCount=0
             player.Damage=4; assert(not verify(player,ctx)); player.Damage=3.5
