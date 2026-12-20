@@ -167,6 +167,50 @@ class KronosPerPlayerLedgerTests(unittest.TestCase):
             end
         """)
 
+    def test_grains_follow_the_camera_and_reuse_only_a_repeat_render(self):
+        self.lua.execute('''
+            local mt={__add=function(a,b) return Vector(a.X+b.X,a.Y+b.Y) end}
+            Vector=setmetatable({}, {__call=function(_,x,y) return setmetatable({X=x,Y=y},mt) end})
+            Vector.Zero,Vector.One=Vector(0,0),Vector(1,1)
+            player.Position,player.PositionOffset=Vector(150,200),Vector.Zero
+            local dx,paused=0,false
+            Game().IsPaused=function() return paused end
+            Isaac.WorldToScreen=function(p) return Vector(p.X+dx,p.Y) end
+            Isaac.GetItemConfig=function() return {GetCollectible=function() return {GfxFileName='icon'} end} end
+            Font=function() return {Load=function() end,IsLoaded=function() return true end} end
+            SFXManager=function() return {Play=function() end} end
+            local draws={}
+            function Sprite()
+                return {Load=function() end,LoadGraphics=function() end,SetFrame=function() end,
+                    ReplaceSpritesheet=function(self,i) self.layer=i end,
+                    Render=function(self,at,a,b)
+                        draws[#draws+1]={at=at,tint=self.Color,layer=self.layer}
+                    end}
+            end
+            function Color(...) return {...} end
+            package.loaded['scripts.conch_blessing_config']={GetCurrentLanguage=function() return 'en' end}
+            ConchBlessing.Locale={}
+            function player:Exists() return true end
+            originalTransferQueue(player,1,false,'Dust')
+            for i=1,69 do K.onPostUpdate() end
+            K.onPostRender()
+            local first=draws; draws={}; paused=true
+            K.onPostRender()
+            assert(#first>256 and #first==#draws)
+            assert(first[1].layer==0 and first[#first].layer==1)
+            for i,v in ipairs(draws) do
+                assert(v.at==first[i].at and v.tint==first[i].tint)
+            end
+            dx=18; draws={}; K.onPostRender()
+            assert(#first==#draws)
+            for i,v in ipairs(draws) do
+                assert(math.abs(v.at.X-first[i].at.X-18)<1e-6)
+                assert(math.abs(v.at.Y-first[i].at.Y)<1e-6)
+            end
+            local moved=draws; draws={}; paused=false; K.onPostUpdate(); K.onPostRender()
+            assert(#draws>0 and draws[#draws].at~=moved[#moved].at)
+        ''')
+
     def test_a_player_update_before_game_start_absorbs_nothing(self):
         # MC_POST_PLAYER_UPDATE can run before MC_POST_GAME_STARTED, while an older
         # save's shared ledger has not moved yet.

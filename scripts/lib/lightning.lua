@@ -2,9 +2,9 @@
 -- callbacks, attack ownership and kill credit. Callers own the proc scope.
 local Lightning = {}
 
-function Lightning.hit(target, amount, source)
+function Lightning.hit(target, amount, source, ref)
     local flags = DamageFlag and DamageFlag.DAMAGE_IGNORE_ARMOR or 0
-    return target:TakeDamage(amount, flags, EntityRef(source), 0)
+    return target:TakeDamage(amount, flags, ref or EntityRef(source), 0)
 end
 
 function Lightning.isTarget(npc)
@@ -18,10 +18,15 @@ end
 function Lightning.discharge(amount, source, enemies)
     local room = Game():GetRoom()
     if type(room.HasWater) ~= "function" or not room:HasWater() then return end
-    local shock = amount * 0.1
+    -- Keep the native damage boundary per target, including immunity,
+    -- changes to the next target mid-strike, independent callbacks and credit.
+    local shock, ref = amount * 0.1, nil
     for _, entity in ipairs(enemies or Isaac.GetRoomEntities()) do
         local npc = enemies and entity or entity:ToNPC()
-        if Lightning.isTarget(npc) then Lightning.hit(npc, shock, source) end
+        if Lightning.isTarget(npc) then
+            ref = ref or EntityRef(source)
+            Lightning.hit(npc, shock, source, ref)
+        end
     end
 end
 

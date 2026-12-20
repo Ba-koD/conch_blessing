@@ -24,7 +24,10 @@ class UtilityBeltTests(unittest.TestCase):
             function GetPtrHash(p) return p.hash end
             function SFXManager() return {Play=function() end} end
             package.loaded['scripts.lib.isaacscript-common']={setActiveItem=function(_,p,id,slot,charge)
+                assert(id>0 and slot==ActiveSlot.SLOT_POCKET,'a slot setter adds an item even for ID zero')
+                if p.rejectPocket then return end
                 p.slots[slot]=id; p.charges[slot]=charge; p.battery[slot]=0; p.moves=p.moves+1
+                if p.replacement then p.slots[0]=p.replacement end
             end}
             function makePlayer(hash)
                 local p={hash=hash,seed=hash,data={},slots={},charges={},battery={},belt=0,moves=0}
@@ -33,6 +36,12 @@ class UtilityBeltTests(unittest.TestCase):
                 function p:GetActiveItem(slot) return self.slots[slot] or 0 end
                 function p:GetActiveCharge(slot) return self.charges[slot] or 0 end
                 function p:GetBatteryCharge(slot) return self.battery[slot] or 0 end
+                function p:RemoveCollectible(id,keepPools,slot)
+                    assert(id>0 and slot==0 and self.slots[slot]==id)
+                    assert(self.slots[2]==id,'original removed before successful pocket write')
+                    self.slots[slot]=self.slots[1]; self.slots[1]=nil
+                    self.moves=self.moves+1
+                end
                 return p
             end
             p=makePlayer(1)
@@ -51,6 +60,16 @@ class UtilityBeltTests(unittest.TestCase):
             p.belt=0; update(p); assert(p:GetActiveItem(2)==12,'item loss stole an earned pocket active')
             p.slots[0]=13; p.belt=1; update(p)
             assert(p:GetActiveItem(0)==13 and p:GetActiveItem(2)==12 and p.moves==2)
+        ''')
+
+    def test_no_null_grant_or_removal_of_a_different_primary(self):
+        self.lua.execute('''
+            p.slots[0]=105; p.slots[1]=12; p.belt=1; update(p)
+            assert(p.slots[0]==12 and p.slots[2]==105 and p.moves==2)
+            q=makePlayer(2); q.slots[0]=105; q.belt=1; q.rejectPocket=true; update(q)
+            assert(q.slots[0]==105 and not q.slots[2] and q.moves==0)
+            r=makePlayer(3); r.slots[0]=105; r.belt=1; r.replacement=17; update(r)
+            assert(r.slots[0]==17 and r.slots[2]==105 and r.moves==1)
         ''')
 
     def test_pending_is_per_owner_and_final_loss_cancels_it(self):

@@ -157,9 +157,15 @@ local function capture(player, offset, key, direction)
     local left, right = bounds(player, offset, state, direction)
     -- Keep native screen coordinates and the full viewport. Moving a small
     -- capture to (0,0) would break native water/mirror clipping and offsets.
-    local topLeft, bottomRight = Vector(left, 0), Vector(right, state.height)
-    local source = SourceQuad.NewFromBounds(topLeft, bottomRight)
-    local destination = DestinationQuad.NewFromBounds(topLeft, bottomRight)
+    -- Reuse geometry only. Each pass still captures its own live player,
+    -- including directional changes, water, reflections and room scroll.
+    if left ~= state.left or right ~= state.right then
+        local topLeft, bottomRight = Vector(left, 0), Vector(right, state.height)
+        state.source = SourceQuad.NewFromBounds(topLeft, bottomRight)
+        state.destination = DestinationQuad.NewFromBounds(topLeft, bottomRight)
+        state.left, state.right = left, right
+    end
+    local source, destination = state.source, state.destination
     capturing[key] = true
     drawPlayer, drawOffset = player, offset
     Renderer.RenderToImage(state.image, captureDraw)

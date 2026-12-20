@@ -226,17 +226,29 @@ end
 -- ------------------------------------------------------------------ enemies
 local isTarget = Lightning.isTarget
 
--- One room scan per update, shared by every holder and twister.
-local function roomEnemies()
+-- Charging needs one live target, not the entire room. Only finish the
+-- snapshot for a strike or twister, in the original order for seeded rolls.
+local function roomEnemies(firstOnly)
     local frame = Game():GetFrameCount()
-    if enemyCache.frame ~= frame then
-        enemyCache.frame, enemyCache.list = frame, {}
-        for _, entity in ipairs(Isaac.GetRoomEntities()) do
-            local npc = entity:ToNPC()
-            if npc and isTarget(npc) then enemyCache.list[#enemyCache.list + 1] = npc end
+    local cache = enemyCache
+    if cache.frame ~= frame then
+        cache.frame, cache.list = frame, {}
+        cache.entities, cache.nextIndex = Isaac.GetRoomEntities(), 1
+    end
+    local list, entities = cache.list, cache.entities
+    if not entities or (firstOnly and list[1]) then return list end
+    for i = cache.nextIndex, #entities do
+        local npc = entities[i]:ToNPC()
+        if npc and isTarget(npc) then
+            list[#list + 1] = npc
+            if firstOnly then
+                cache.nextIndex = i + 1
+                return list
+            end
         end
     end
-    return enemyCache.list
+    cache.entities = nil
+    return list
 end
 
 local function soundId(name)
@@ -370,9 +382,13 @@ local function updateTwister(twister)
     DamageProvenance.withTriggeredSource(player, TWISTER_PROC_KEY, nil, TWISTER_PROC_KEY, function()
         for _, enemy in ipairs(roomEnemies()) do
             if enemy:Exists() then
-                enemy.Velocity = enemy.Velocity + pullToward(twister.position, enemy.Position, enemy:IsBoss())
+                local pos = enemy.Position
+                local distance2 = twister.position:DistanceSquared(pos)
+                if distance2 <= d.twisterPullRadius * d.twisterPullRadius and distance2 > 1 then
+                    enemy.Velocity = enemy.Velocity + pullToward(twister.position, pos, enemy:IsBoss())
+                end
                 local limit = d.twisterReach + (enemy.Size or 0)
-                if twister.position:DistanceSquared(enemy.Position) <= limit * limit then
+                if distance2 <= limit * limit then
                     enemy:TakeDamage(damage, 0, EntityRef(player), 0)
                 end
             end
@@ -512,7 +528,7 @@ ConchBlessing.dragon.onUpdate = function()
         if count > 0 then
             if not held then updateWater(true) end
             held = true
-            enemies = enemies or roomEnemies()
+            enemies = enemies or roomEnemies(true)
             if #enemies == 0 or not isActingPlayer(player) then
                 charge[key] = 0                 -- no bolts are banked between fights, or while dead
             else
@@ -520,7 +536,7 @@ ConchBlessing.dragon.onUpdate = function()
                 -- A hair under 1 still counts, so float drift never swallows a bolt.
                 while charge[key] >= 1 - 1e-9 do
                     charge[key] = charge[key] - 1
-                    strike(player, count, enemies)
+                    strike(player, count, roomEnemies())
                 end
             end
         else
@@ -618,13 +634,30 @@ local function rainDrops(d, topLeft, bottomRight)
     return layout
 end
 
+-- Three non-collinear samples detect changes to the world-to-screen
+-- transform (scroll, shake, zoom or reflection). Use the engine's exact
+-- projection for every landing when it changes, never integrate deltas.
+local function projectRain(drops, a, b)
+    local tl, br = Isaac.WorldToScreen(a), Isaac.WorldToScreen(b)
+    local tr = Isaac.WorldToScreen(Vector(b.X, a.Y))
+    if drops.ax == tl.X and drops.ay == tl.Y and drops.bx == br.X and drops.by == br.Y
+        and drops.cx == tr.X and drops.cy == tr.Y then return end
+    for i = 1, drops.count do
+        local drop = drops[i]
+        drop.at = Isaac.WorldToScreen(drop.spot)
+    end
+    drops.ax, drops.ay, drops.bx, drops.by, drops.cx, drops.cy = tl.X, tl.Y, br.X, br.Y, tr.X, tr.Y
+end
+
 local function drawRain()
     local d = ConchBlessing.dragon.data
     local pixel = getArt("rain", "gfx/effects/conch_upgrade_pixel.anm2", "Idle")
     if not pixel then return end
     local ripple = getArt("ripple", "gfx/1000.133_water ripple.anm2", "Poof")
     local room = Game():GetRoom()
-    local drops = rainDrops(d, room:GetTopLeftPos(), room:GetBottomRightPos())
+    local a, b = room:GetTopLeftPos(), room:GetBottomRightPos()
+    local drops = rainDrops(d, a, b)
+    projectRain(drops, a, b)
     local time = Isaac.GetFrameCount() / 60          -- render frames, 60 a second
     -- The streak leans rainSlant degrees (top to the right) and the drop
     -- travels along it, so its lower end lands on the ripple's spot. Every
@@ -644,7 +677,7 @@ local function drawRain()
         local drop = drops[i]
         local period = drop.period
         local p = ((time + drop.offset) % period) / period
-        local at = Isaac.WorldToScreen(drop.spot)
+        local at = drop.at
         if p < 0.7 then
             local back = d.rainFall * (1 - p / 0.7) + 8
             pixel:Render(Vector(at.X - alongX * back, at.Y - alongY * back))
@@ -728,7 +761,7 @@ local function clearEffects()
     ConchBlessing.dragon._charge = {}
     ConchBlessing.dragon._rumble.wait = nil      -- a new room waits a few seconds for its first rumble
     ConchBlessing.dragon._sky.flash = 0
-    enemyCache.frame = -1
+    enemyCache.frame, enemyCache.entities, enemyCache.list = -1, nil, {}
 end
 
 ConchBlessing.dragon.onNewRoom = function()

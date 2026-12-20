@@ -20,7 +20,16 @@ def synchronize(check=False):
     match = re.search(pattern, html, re.S)
     rows = json.loads(match[2])
     assert [row['key'] for row in rows] == list(statuses), 'HTML/catalog order mismatch'
+    bursts = (ROOT / 'scripts/lib/upgrade_bursts.lua').read_text(encoding='utf-8')
+    def array(name):
+        # The four constant numeric arrays are also the preview choreography.
+        text = re.search(r'^Burst\.' + name + r' = (\{[0-9.,\s{}-]*\})$', bursts, re.M)[1]
+        return json.loads(text.replace('{', '[').replace('}', ']'))
     for row in rows:
+        if row['key'] == 'WAVE':
+            row['motion'] = {name: array(name) for name in ('pulses', 'speed')}
+        if row['key'] == 'LANDMINE':
+            row['motion'] = {name: array(name) for name in ('sites', 'beeps')}
         row['applied'] = statuses[row['key']]
         anchor = [re.search(r'anchor' + axis + r'\s*=\s*([\d.]+)', entries[row['key']]) for axis in ('X', 'Y')]
         assert all(anchor) or not any(anchor), 'Effect anchors require both X and Y'
@@ -55,6 +64,8 @@ def synchronize(check=False):
     def frames(node):
         return [{k: (v == 'true' if v in ('true', 'false') else float(v))
                  for k, v in frame.attrib.items()} for frame in node.findall('Frame')]
+    assets['mineArt'] = 'data:image/png;base64,' + base64.b64encode(
+        (ROOT / 'resources/gfx/effects/conch_landmine.png').read_bytes()).decode('ascii')
     assets['clockArt'] = 'data:image/png;base64,' + base64.b64encode(
         (ROOT / 'resources/gfx/effects/conch_upgrade_clock.png').read_bytes()).decode('ascii')
     assets['spotlight'] = 'data:image/png;base64,' + base64.b64encode(
@@ -76,6 +87,8 @@ def synchronize(check=False):
                     ('halo', ROOT / 'resources/gfx/effects/conch_upgrade_halo.anm2', 'halo', None),
                     ('glint', VANILLA / 'gfx/1000.103_ultragreedbling.anm2', 'glint', 'Bling1'),
                     ('hammer', VANILLA / 'gfx/008.001_bone club.anm2', 'mjolnirClub', 'Spin')]
+    definitions += [('mine' + name, ROOT / 'resources/gfx/effects/conch_landmine.anm2', 'mineArt', name)
+                    for name in ('Fall', 'Land', 'Idle', 'DudFall', 'DudLand', 'DudIdle')]
     for key, file, sheet, name in definitions:
         tree = ET.parse(file)
         animation = tree.find(f'./Animations/Animation[@Name="{name}"]' if name else './Animations/Animation')
@@ -109,7 +122,11 @@ def synchronize(check=False):
         sounds[key] = samples[0] if len(samples) == 1 else samples
     sounds.pop('shine', None)
     # The game plays these exact single samples through content/sounds.xml.
-    for key, name in [('lightning', 'thunder_strike'), ('rain', 'rain'), ('tick', 'clock_tick'), ('tock', 'clock_tock'), ('bell', 'clock_bell')]:
+    project = [('lightning', 'thunder_strike'), ('rain', 'rain'), ('tick', 'clock_tick'),
+               ('tock', 'clock_tock'), ('bell', 'clock_bell'), ('waveFinal', 'wave_final'),
+               ('mineLand', 'mine_land'), ('mineBeep', 'mine_beep')]
+    project += [(f'wave{i}', f'wave_{i}') for i in range(1, 9)]
+    for key, name in project:
         sounds[key] = 'data:audio/wav;base64,' + base64.b64encode(
             (ROOT / f'resources/sfx/conch_upgrade_{name}.wav').read_bytes()).decode('ascii')
     for key, value in [('room-assets', assets), ('effect-animations', animations), ('effect-audio', sounds)]:

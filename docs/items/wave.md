@@ -24,6 +24,7 @@ User decisions, verbatim text and engine facts for Wave. Read before changing it
 
 ## Look and sound
 
+- In the [upgrade presentation](../previews/morph-wave-landmine.html), Larynx sends out slow, low-pitched circular shockwaves. Raise the pitch and outward speed while shortening the interval between waves. On the change to Wave, release a single much larger, lower-pitched wave with a sharp onset that expands more slowly than the first wave. The visual waves never fire attacks.
 - Isaac-like and plainly visible: solid colour in three whole-pixel layers (rim, body, bright core), no soft glow, a smooth fade over the last 30% of the reach, vanilla palettes. Drawn in code with REPENTOGON's `Isaac.DrawLine` after the room's entities, the 1-pixel line sprite as the fallback (the user's order). Brimstone's wall is `gfx/effects/conch_wave_brimstone_wall.anm2`, the user-approved original animation, falling back to vanilla's thick red laser and then to lines. `docs/previews/wave-attacks/look.py` draws the styles offline; keep it in step with `M.styles`.
 - A holder's tear that becomes a wave loses its own firing sound; a tear that stays a tear plays it back.
 - Each fan plays `Conch Wave`, the user's pick by ear (`docs/previews/wave-attacks/sound.py`): a low, rounded wave near 85 Hz that swells in over 100 ms and fades long. No strike, ping or hiss, nothing above 500 Hz, no strong fundamental and no sub-bass; the user rejected a percussive thud, a fundamental that broke up on small speakers and an oppressive 60 Hz.

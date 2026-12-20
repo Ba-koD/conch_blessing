@@ -172,7 +172,8 @@ function DamageProvenance.withTriggeredSource(entity, procKey, inheritedSnapshot
     -- synchronous call its own attack state; mergeSnapshots intentionally does
     -- not propagate this ephemeral state into causal descendants.
     record.scopedAttackState = { claims = {} }
-    data[DATA_KEY] = copyRecord(record)
+    -- mergeSnapshots has already detached all inherited tables.
+    data[DATA_KEY] = record
 
     local results = table.pack(pcall(callback))
     data[DATA_KEY] = previous
@@ -210,7 +211,10 @@ end
 --- Return an isolated plain-table snapshot suitable for deferred runtime work.
 --- Callers can safely store/reuse it because nested proc-chain state is copied.
 function DamageProvenance.getSnapshot(entity)
-    return mergeSnapshots(DamageProvenance.resolve(entity))
+    -- resolve builds a fresh record and copies nested fields on the walk.
+    local snapshot = DamageProvenance.resolve(entity) or {}
+    snapshot.procChain = snapshot.procChain or {}
+    return snapshot
 end
 
 function DamageProvenance.inherit(entity, sourceEntity)
@@ -252,20 +256,22 @@ function DamageProvenance.isHitProcEligible(entity, procKey)
 end
 
 local function toPlayer(entity)
-    if not entity or type(entity.ToPlayer) ~= "function" then
+    local cast = entity and entity.ToPlayer
+    if type(cast) ~= "function" then
         return nil
     end
 
-    local ok, player = pcall(entity.ToPlayer, entity)
+    local ok, player = pcall(cast, entity)
     return ok and player or nil
 end
 
 local function toFamiliar(entity)
-    if not entity or type(entity.ToFamiliar) ~= "function" then
+    local cast = entity and entity.ToFamiliar
+    if type(cast) ~= "function" then
         return nil
     end
 
-    local ok, familiar = pcall(entity.ToFamiliar, entity)
+    local ok, familiar = pcall(cast, entity)
     return ok and familiar or nil
 end
 
@@ -276,7 +282,9 @@ local function getCanonicalAttackEntity(entity)
 
     -- Melee swing hitboxes can be separate EntityKnife instances while still
     -- belonging to one main knife attack. REPENTOGON exposes that exact link.
-    if type(entity.ToKnife) == "function" then
+    local kind = entity.Type
+    if (not EntityType or not EntityType.ENTITY_KNIFE or not kind or kind == EntityType.ENTITY_KNIFE)
+        and type(entity.ToKnife) == "function" then
         local okKnife, knife = pcall(entity.ToKnife, entity)
         if okKnife and knife and type(knife.GetHitboxParentKnife) == "function" then
             local okParent, parentKnife = pcall(knife.GetHitboxParentKnife, knife)
@@ -319,6 +327,19 @@ function DamageProvenance.beginAttackInstance(entity, ownerPlayer)
     return attackEntity
 end
 
+-- Read-only rejection for multi-target hits. A miss also spends the roll.
+-- Use exactly the claim state that tryClaimAttackProc will use, never the
+-- owner's state when the actual source is a different attack.
+function DamageProvenance.alreadyClaimed(source, extraSource, procKey)
+    local entity = getCanonicalAttackEntity(DamageProvenance.getSourceEntity(source, extraSource))
+    if not entity or type(entity.GetData) ~= "function" then return false end
+    local data = entity:GetData()
+    local record = data[DATA_KEY]
+    local state = type(record) == "table" and record.scopedAttackState
+    if type(state) ~= "table" then state = data[ATTACK_STATE_KEY] end
+    return type(state) == "table" and type(state.claims) == "table" and state.claims[procKey] == true
+end
+
 --- Atomically consume one proc opportunity for an exact attack instance.
 --- This state is deliberately separate from procChain: causal provenance is
 --- inherited by descendants, while a newly-created attack gets fresh claims.
@@ -334,13 +355,13 @@ function DamageProvenance.tryClaimAttackProc(entity, procKey)
 
     -- A producer may temporarily mark a collapsed source with an exact scoped
     -- attack identity. Use it before considering entity-lifetime state.
-    local provenance = DamageProvenance.get(attackEntity)
-    local scopedState = provenance and provenance.scopedAttackState or nil
+    local data = attackEntity:GetData()
+    local provenance = data[DATA_KEY]
+    local scopedState = type(provenance) == "table" and provenance.scopedAttackState or nil
     if type(scopedState) == "table" then
         return claimProc(scopedState, procKey)
     end
 
-    local data = attackEntity:GetData()
     local state = data[ATTACK_STATE_KEY]
 
     -- A bare player or familiar body is an owner/long-lived contact hitbox, not
@@ -400,10 +421,9 @@ function DamageProvenance.onWeaponFired(_, _fireDirection, _fireAmount, owner, w
 end
 
 local function resolvePlayerOwner(entity, depth, visited)
-    if not entity or depth > MAX_LINEAGE_DEPTH or visited[entity] then
+    if not entity or depth > MAX_LINEAGE_DEPTH or (visited and visited[entity]) then
         return nil
     end
-    visited[entity] = true
 
     local player = toPlayer(entity)
     if player then
@@ -421,6 +441,8 @@ local function resolvePlayerOwner(entity, depth, visited)
         end
     end
 
+    visited = visited or {}
+    visited[entity] = true
     return resolvePlayerOwner(entity.SpawnerEntity, depth + 1, visited)
         or resolvePlayerOwner(entity.Parent, depth + 1, visited)
 end
@@ -429,11 +451,10 @@ end
 --- This intentionally classifies by ownership rather than weapon/entity type,
 --- so tears, lasers, knives, bombs, effects, and familiar-fired attacks share one path.
 function DamageProvenance.getPlayerOwner(entity)
-    return resolvePlayerOwner(entity, 0, {})
+    return resolvePlayerOwner(entity, 0, nil)
 end
 
-local function getAttackStatePlayer(entity)
-    local attackEntity = getCanonicalAttackEntity(entity)
+local function getAttackStatePlayer(attackEntity)
     if not attackEntity or type(attackEntity.GetData) ~= "function" then
         return nil
     end
@@ -445,7 +466,7 @@ end
 --- Resolve an applied-damage callback to a proc-eligible player-owned attack.
 --- REPENTOGON exposes the real hitbox in ExtraSource for attacks such as lasers
 --- and knives, while Source may retain the owning player/familiar. Check both
---- branches for blocked provenance before resolving ownership from either one.
+--- branches for blocked provenance even when only one establishes ownership.
 --- Returns the canonical attack entity, its player owner, and a merged provenance
 --- snapshot, or nil when ownership is unavailable or this proc key already ran.
 function DamageProvenance.getEligiblePlayerAttack(source, extraSource, procKey)
@@ -459,33 +480,37 @@ end
 --- The same attack, owner and snapshot without asking about one proc. A handler
 --- that rolls several procs on one hit resolves the attack once and asks
 --- `allowsProc(snapshot, procKey)` for each, instead of resolving it per proc.
-function DamageProvenance.getPlayerAttack(source, extraSource)
-    local attackEntity = DamageProvenance.getSourceEntity(source, extraSource)
-    if not attackEntity then
-        return nil
-    end
+--- An optional, read-only context lookup can reject the actual owner before
+--- walking ancestry. Its result is passed back only for eligible attacks.
+function DamageProvenance.getPlayerAttack(source, extraSource, contextForOwner)
+    -- EntityRef.Entity may produce a fresh Lua wrapper on each read. Read
+    -- each source exactly once, then walk each distinct branch just once.
+    local sourceEntity = source and source.Entity
+    local attackEntity = (extraSource and extraSource.Entity) or sourceEntity
+    if not attackEntity then return nil end
 
-    local sourceEntity = source and source.Entity or nil
     local canonicalAttackEntity = getCanonicalAttackEntity(attackEntity)
-    local snapshot = mergeSnapshots(
-        DamageProvenance.resolve(attackEntity),
-        canonicalAttackEntity ~= attackEntity and DamageProvenance.resolve(canonicalAttackEntity) or nil,
-        sourceEntity ~= attackEntity and DamageProvenance.resolve(sourceEntity) or nil
-    )
-    if recordBlocksAllHitProcs(snapshot) then
-        return nil
-    end
-
+    local separateMain = canonicalAttackEntity ~= attackEntity
+    local separateSource = sourceEntity and sourceEntity ~= attackEntity and sourceEntity ~= canonicalAttackEntity
     local player = getAttackStatePlayer(canonicalAttackEntity)
-        or getAttackStatePlayer(attackEntity)
         or DamageProvenance.getPlayerOwner(canonicalAttackEntity)
-        or DamageProvenance.getPlayerOwner(attackEntity)
-        or DamageProvenance.getPlayerOwner(sourceEntity)
-    if not player then
-        return nil
+        or (separateMain and DamageProvenance.getPlayerOwner(attackEntity))
+        or (separateSource and DamageProvenance.getPlayerOwner(sourceEntity))
+    if not player then return nil end
+    local context
+    if contextForOwner then
+        context = contextForOwner(player)
+        if not context then return nil end
     end
 
-    return canonicalAttackEntity, player, snapshot
+    local snapshot = resolveRecord(attackEntity, 0, {}, nil)
+    if separateMain then snapshot = resolveRecord(canonicalAttackEntity, 0, {}, snapshot) end
+    if separateSource then snapshot = resolveRecord(sourceEntity, 0, {}, snapshot) end
+    if recordBlocksAllHitProcs(snapshot) then return nil end
+
+    snapshot = snapshot or {}
+    snapshot.procChain = snapshot.procChain or {}
+    return canonicalAttackEntity, player, snapshot, context
 end
 
 --- Whether a snapshot from getPlayerAttack may trigger `procKey`.

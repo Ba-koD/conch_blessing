@@ -344,6 +344,7 @@ local function marksSprite()
         local ok, sprite = pcall(Sprite)
         if not ok or not sprite then marks = false; return nil end
         sprite:Load("gfx/effects/conch_plunder_marks.anm2", true)
+        if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Watch(sprite, true) end
         marks = sprite
     end
     return marks

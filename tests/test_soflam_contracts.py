@@ -107,6 +107,69 @@ class SoflamContracts(unittest.TestCase):
     def run_lua(self,code):
         self.lua.execute(code)
 
+    def test_nested_scopes_keep_claims_private_and_restore_even_on_error(self):
+        self.run_lua("""
+            local ref={Entity=player}
+            local inherited={procChain={ancestor=true}, meta={x=1}}
+            assert(not P.alreadyClaimed(ref,nil,'test'))
+            assert(not P.tryClaimAttackProc(player,'test'))
+            local result=table.pack(P.withTriggeredSource(player,'bolt',inherited,nil,function()
+                assert(P.tryClaimAttackProc(player,'test') and P.alreadyClaimed(ref,nil,'test'))
+                local child=laser()
+                P.inherit(child,player)
+                assert(not P.alreadyClaimed(ref,{Entity=child},'test'))
+                assert(P.tryClaimAttackProc(child,'test'))
+                local ok=pcall(P.withTriggeredSource,player,'inner',nil,nil,function()
+                    assert(not P.alreadyClaimed(ref,nil,'test'))
+                    assert(P.tryClaimAttackProc(player,'test'))
+                    error('nested failure')
+                end)
+                assert(not ok and P.alreadyClaimed(ref,nil,'test'))
+                local snapshot=P.getSnapshot(player)
+                assert(snapshot.procChain.bolt and not snapshot.procChain.inner and not snapshot.scopedAttackState)
+                snapshot.procChain.ancestor=false; snapshot.meta.x=2
+                assert(P.get(player).procChain.ancestor and P.get(player).meta.x==1 and inherited.meta.x==1)
+                return 5,nil,7
+            end))
+            assert(result.n==3 and result[1]==5 and result[2]==nil and result[3]==7)
+            assert(P.get(player)==nil and not P.alreadyClaimed(ref,nil,'test'))
+        """)
+
+    def test_knife_claims_and_owner_filter_keep_extra_source_and_both_lineages(self):
+        self.run_lua("""
+            EntityType.ENTITY_KNIFE=8
+            local main,hitbox=entity(8),entity(8)
+            local other=entity(1)
+            function hitbox:GetHitboxParentKnife() return main end
+            P.beginAttackInstance(main,other)
+            local reads=0
+            local ref=setmetatable({}, {__index=function(_,k)
+                assert(k=='Entity'); reads=reads+1; return player
+            end})
+            local extra={Entity=hitbox}
+            P.mark(player,{procChain={owner=true}})
+            P.mark(main,{procChain={blade=true}})
+            P.mark(hitbox,{procChain={tip=true}})
+            local blocked=0
+            local data=hitbox.GetData
+            function hitbox:GetData() blocked=blocked+1; return data(self) end
+            assert(not P.getPlayerAttack(ref,extra,function(who) assert(who==other); return false end))
+            assert(reads==1 and blocked==0)
+            local a,o,s,ctx=P.getPlayerAttack(ref,extra,function(who) return who end)
+            assert(reads==2 and a==main and o==other and ctx==other)
+            assert(s.procChain.tip and s.procChain.blade and s.procChain.owner)
+            s.procChain.tip=nil
+            assert(P.get(hitbox).procChain.tip)
+            assert(P.tryClaimAttackProc(main,'x') and P.alreadyClaimed(ref,extra,'x'))
+            P.beginAttackInstance(main,other)
+            assert(not P.alreadyClaimed(ref,extra,'x'))
+            P.markSecondaryAttack(player,'legacy')
+            assert(P.getPlayerAttack(ref,extra)==nil)
+            local familiar=entity(3); familiar.Player=other
+            local shot=laser(familiar); shot.Parent=shot
+            assert(P.getPlayerOwner(shot)==other and not P.getSnapshot(shot).procChain.owner)
+        """)
+
     def test_chance_boundaries_negative_luck_and_failed_roll_consumes_attack(self):
         self.run_lua("""
             for _,row in ipairs({{-20,0},{-2,0},{-1,0.05},{0,0.1},{1,0.15},{17,0.95},{18,1},{99,1}}) do

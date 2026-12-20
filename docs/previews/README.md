@@ -14,12 +14,14 @@ HTML의 크로노스 보유 펫 선택은 예시 목록이며 실제 게임의 �
 
 | 게임 콘솔 | 동작 |
 | --- | --- |
-| `conch_morph` | 실제 받침대 아이템으로 34종 강화 변환 보기 |
+| `conch_morph` | 실제 받침대 아이템으로 59종 강화 변환 보기 |
 | `conch_morph liveeye` | 살아있는 눈 선택 (보류: 현재 기본 연출) |
 | `conch_morph real_eyes` | 구피의 눈 → Real Eyes (기본 긍정 연출) |
 | `conch_morph soflam` | SOFLAM 미사일 연출 |
 | `conch_morph kronos` | 보유 펫이 토성 고리를 돌다 BFF로 합쳐져 크로노스 |
 | `conch_morph time_tear` | 시간 = 연사 연출 (`timetear`도 가능) |
+| `conch_morph wave` | 높아지는 여덟 음과 마지막 낮은 충격파 |
+| `conch_morph landmine` | 마지막 녹슨 지뢰의 투척, 착지, 제자리 폭발 |
 | `conch_morph list` | 항목 및 적용 상태 목록 |
 | `conch_morph stop` | 종료 및 입력 복원 |
 
@@ -36,9 +38,11 @@ HTML의 크로노스 보유 펫 선택은 예시 목록이며 실제 게임의 �
 - 방 이동·게임 종료·새 게임 시작·모드 재로드 시 종료하며, `cb test` 실행 중에는 열리지 않습니다.
 - 새 ANM2를 처음 적용하거나 수정한 뒤에는 게임을 완전히 재실행해야 합니다.
 
-현재 적용 대상은 공허의 단검, 진, 크로노스, 돈 = 연사, 서리의 숨결, 화염의 숨결, SOFLAM, 편측무시, 묠니르,
-시간 = 돈 패밀리어와 4종 장신구(시간 = 힘·연사·행운, 천사의 왕관)로 14종입니다.
-나머지 22종(살아있는 눈, 아트로포스, 마이너스 4종 등)은 보류이며 게임에서는 기본 강화 연출을 사용합니다.
+현재 적용 대상은 공허의 단검, 진, 크로노스, 돈 = 연사, 서리의 숨결, 화염의 숨결, SOFLAM, 편측무시, 묠니르, 파동, 지뢰,
+시간 = 돈 패밀리어와 4종 장신구(시간 = 힘·연사·행운, 천사의 왕관)로 16종입니다.
+나머지 43종(살아있는 눈, 아트로포스, 마이너스 4종 등)은 보류이며 게임에서는 기본 강화 연출을 사용합니다.
+
+[파동과 지뢰 비교](morph-wave-landmine.html)에서 두 연출을 소리와 함께 볼 수 있습니다. 둘 다 99틱에 바뀌고 174틱에 끝납니다. 파동은 음높이와 확산 속도가 올라가고 간격이 짧아지다가 낮고 큰 원 하나가 천천히 퍼집니다. 지뢰는 마지막 녹슨 지뢰까지 회전하며 날아가고, 녹슨 지뢰만 받침대 아래에 남아 그 자리에서 폭발합니다.
 
 적용 연출은 HTML과 게임이 같은 기준으로 움직입니다. 변환 시점과 길이는 `scripts/upgrade_visual_catalog.lua`의 `impact`·`duration`을 양쪽이 함께 읽고, 효과음은 같은 프레임·볼륨·높이로 재생합니다. 게임에서 여러 샘플 중 하나를 무작위로 고르는 효과음(천둥, 서리, 미사일 발사·폭발, 천사 날개)은 HTML도 같은 샘플 묶음에서 무작위로 고릅니다. 실제 아이템은 한 프레임에 바뀌므로 HTML도 변환 순간 바로 전환하며, 게임은 변환 프레임 자체를 건너뛰지 않고 표시합니다.
 
@@ -84,7 +88,7 @@ REPENTOGON의 `Sprite:Copy`가 없는 구버전은 펫의 원래 ANM2 포즈를 
 - 효과음 크기·일치 검사: `python -m unittest tests.test_upgrade_sound_levels` (모든 강화음이 볼륨 1 이하에서 -18dB 이상으로 들리는지, HTML이 같은 소리를 같은 볼륨·높이로 트는지)
 - 런타임 보조 이미지/ANM2·진 낙뢰음 재생성: `python generate_upgrade_visual_assets.py` (`content/sounds.xml`을 처음 적용하거나 바꾼 뒤에는 게임 완전 재실행)
 - 오프라인 검사: `python -m unittest discover -s tests -p test_morph_viewer.py -v`, 프레임별 연출 계약은 `python -m unittest discover -s tests -p test_upgrade_presentations.py -v`
-- 게임 자동 검사: `cb test morph` (적용 연출 13종 + 기본 애니메이션 3종, 효과음 실제 재생·프레임·색 복원; `cb test morph kronos`처럼 개별 실행)
+- 게임 자동 검사: `cb test morph` (적용 연출 16종 + 기본 애니메이션 3종, 효과음 실제 재생·프레임·색 복원; `cb test morph kronos`처럼 개별 실행)
 - HTML 동작·Canvas 검사: `node tests/check_upgrade_preview.cjs` (`@napi-rs/canvas` 필요, 저장소 루트에서 실행; 브라우저 레이아웃 검사와는 별개)
 - 실제 게임 검증: 각 연출, 재시작·이동 키, 일시 정지, 방 이동, 실제 Magic Conch 강화 전환을 확인하고 `log.txt`의 `[ConchMorph]` 및 리소스 오류 확인
 - `[ConchMorph] DISPLAY`는 연출 종료 후 실제 픽업의 투명도·크기·레이어 표시·프레임 유무를 한 번 기록합니다. `MORPH`는 변환 완료만 뜻하며, `DISPLAY`도 화면의 최종 픽셀을 검증한 결과는 아닙니다. 아이템을 집어 들어 표시 프레임이 사라진 경우에는 강화 연출을 정리하고 게임의 획득 애니메이션을 유지합니다.

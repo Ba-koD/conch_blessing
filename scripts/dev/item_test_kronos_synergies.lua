@@ -26,6 +26,42 @@ local function give(plan, name, amount)
     plan.wait(2)
 end
 
+-- Short render check for the production pickup path without the unrelated
+-- familiar combat scenarios in the full detail bench.
+S.add("KRONOS", "transfer_dust", {probe=true}, function(plan, id)
+    plan.act(function(player)
+        player:AddCollectible(id, 0, false)
+    end)
+    plan.wait(4)
+    plan.require("no earlier transfers queued before the measured pickup", function()
+        local groups = ConchBlessing.kronos._test.transferGroups()
+        return #groups == 0, "queued=" .. #groups
+    end)
+    plan.act(function() ConchBlessing.kronos._test.resetCaptionEvidence() end)
+    plan.section("Kronos / absorption dust",
+        "Brother Bobby and the caption stay together, crumble from the top and converge on Isaac without a second copy.")
+    give(plan, "brother_bobby", 1)
+    plan.wait(10)
+    plan.check("absorption draws a readable caption before it crumbles", function()
+        local test = ConchBlessing.kronos._test
+        local lines, letters, grains = test.transferCaptionSnapshot()
+        local readable, _, _, peak = test.transferCaptionEvidence()
+        return readable and lines > 0 and letters > 0 and grains >= letters and peak == 0,
+            string.format("lines=%d letters=%d grains=%d readable=%s peak=%d", lines, letters, grains, tostring(readable), peak)
+    end)
+    plan.waitUntil(function()
+        local _, _, _, peak = ConchBlessing.kronos._test.transferCaptionEvidence()
+        return peak > 0
+    end, 100, "the caption starts to crumble")
+    plan.wait(48)
+    plan.check("caption crumbles and the transfer finishes", function()
+        local test = ConchBlessing.kronos._test
+        local _, _, _, peak = test.transferCaptionEvidence()
+        local left = #test.transferGroups()
+        return peak > 0 and left == 0, "peak=" .. peak .. " remaining=" .. left
+    end)
+end)
+
 local function hitEnemy(plan)
     plan.act(function(player,ctx)
         H.isolateAttack()

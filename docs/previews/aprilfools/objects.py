@@ -486,6 +486,9 @@ def family():
 
 
 def constructed(key,path):
+    if key in {'mjolnir','megingjord','jarngreipr','landmine','wave','aging_curve','cereal','giveaway','infant_regression','jobs_blessing','patch_notes','plunder','rainmakers_rose','underdog'}:
+        from upgrades import build as upgrade
+        return upgrade(key,path)
     if key in {'seonnyeo','jeon_woochi','conch_debris'}:
         from additions import seonnyeo,jeon_woochi,conch_debris
         return {'seonnyeo':seonnyeo,'jeon_woochi':lambda:jeon_woochi(bust=True),'conch_debris':conch_debris}[key]()

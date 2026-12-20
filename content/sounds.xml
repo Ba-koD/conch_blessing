@@ -84,4 +84,37 @@
 	<sound name="Conch Wave 8">
 		<sample weight="1" path="conch_wave_4.wav" />
 	</sound>
+	<sound name="Conch Upgrade Wave 1">
+		<sample weight="1" path="conch_upgrade_wave_1.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave 2">
+		<sample weight="1" path="conch_upgrade_wave_2.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave 3">
+		<sample weight="1" path="conch_upgrade_wave_3.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave 4">
+		<sample weight="1" path="conch_upgrade_wave_4.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave 5">
+		<sample weight="1" path="conch_upgrade_wave_5.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave 6">
+		<sample weight="1" path="conch_upgrade_wave_6.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave 7">
+		<sample weight="1" path="conch_upgrade_wave_7.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave 8">
+		<sample weight="1" path="conch_upgrade_wave_8.wav" />
+	</sound>
+	<sound name="Conch Upgrade Wave Final">
+		<sample weight="1" path="conch_upgrade_wave_final.wav" />
+	</sound>
+	<sound name="Conch Upgrade Mine Land">
+		<sample weight="1" path="conch_upgrade_mine_land.wav" />
+	</sound>
+	<sound name="Conch Upgrade Mine Beep">
+		<sample weight="1" path="conch_upgrade_mine_beep.wav" />
+	</sound>
 </sounds>

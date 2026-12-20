@@ -56,6 +56,125 @@ class BenchTests(unittest.TestCase):
     def run_lua(self, script):
         self.lua.execute(script)
 
+    def test_perf_rejects_a_room_change_or_lost_combat_targets(self):
+        self.run_lua('''
+            require('scripts.dev.perf_probe')
+            local level={GetCurrentRoomIndex=function() return 84 end}
+            local room={GetFrameCount=function() return 350 end}
+            Game=function() return {GetLevel=function() return level end,GetRoom=function() return room end} end
+            local ctx={roomIndex=84,roomAge=50,enemies={}}
+            for i=1,10 do
+                ctx.enemies[i]={Ref={Exists=function() return true end,IsDead=function() return false end}}
+            end
+            local tested=0
+            for _,op in ipairs(bench.describe('cb test perf')) do
+                if op.kind=='require' and op.label:find('enemies stayed',1,true) then
+                    assert(op.fn(nil,ctx))
+                    ctx.roomIndex=85; assert(not op.fn(nil,ctx)); ctx.roomIndex=84
+                    ctx.roomAge=200; assert(not op.fn(nil,ctx)); ctx.roomAge=50
+                    local ref=ctx.enemies[1].Ref
+                    ctx.enemies[1].Ref=nil; assert(not op.fn(nil,ctx)); ctx.enemies[1].Ref=ref
+                    tested=tested+1
+                end
+            end
+            assert(tested==2)
+        ''')
+
+    def test_perf_displacement_is_constrained_only_near_exits_in_stress_windows(self):
+        self.run_lua("""
+            require('scripts.dev.perf_probe')
+            Vector={Zero={X=0,Y=0}}
+            local first={Position={X=250,Y=200},Velocity={X=1,Y=2}}
+            local second={Position={X=100,Y=399},Velocity={X=0,Y=5}}
+            local room={}
+            function room:GetClampedPosition(pos,margin)
+                return {X=pos.X,Y=math.min(400-margin,pos.Y)}
+            end
+            Game=function() return {GetNumPlayers=function() return 2 end,GetRoom=function() return room end} end
+            Isaac.GetPlayer=function(i) return i==0 and first or second end
+            local got=0
+            for _,op in ipairs(bench.describe('cb test perf')) do
+                if op.kind=='until' and op.label=='all items, empty room' then
+                    local ctx={updates=0,given={}}
+                    op.fn(first,ctx)
+                    assert(first.Position.X==250 and first.Velocity.Y==2)
+                    assert(second.Position.Y<399 and second.Velocity.Y==0 and ctx.corrections==1)
+                    op.fn(first,ctx)
+                    assert(ctx.corrections==1)
+                    got=got+1
+                end
+            end
+            assert(got==1)
+        """)
+
+    def test_perf_lightning_rejects_merged_misdirected_or_extra_hits(self):
+        self.run_lua("""
+            require('scripts.dev.perf_probe')
+            DamageFlag={DAMAGE_IGNORE_ARMOR=8}
+            GetPtrHash=function(npc) return npc.hash end
+            local checked=0
+            for _,op in ipairs(bench.describe('cb test perf lightning')) do
+                if op.kind=='check' then
+                    local wet=op.label:find('wet',1,true)~=nil
+                    local ctx={targets={},before={},hits={},elapsed=0}
+                    for id=1,10 do
+                        ctx.before[id]=1000
+                        ctx.targets[id]={hash=id,HitPoints=wet and 760 or 880}
+                        for i=1,(wet and 132 or 12) do
+                            ctx.hits[#ctx.hits+1]={hash=id,amount=i<=12 and 10 or 1,flags=8}
+                        end
+                    end
+                    assert(op.fn(nil,ctx))
+                    local h=ctx.hits[1]
+                    h.flags=0; assert(not op.fn(nil,ctx)); h.flags=8
+                    h.hash=2; assert(not op.fn(nil,ctx)); h.hash=1
+                    ctx.hits[#ctx.hits+1]={hash=11,amount=10,flags=8}
+                    assert(not op.fn(nil,ctx)); table.remove(ctx.hits)
+                    ctx.targets[1].HitPoints=ctx.targets[1].HitPoints+1
+                    assert(not op.fn(nil,ctx))
+                    ctx.targets[1].HitPoints=ctx.targets[1].HitPoints-1
+                    if wet then
+                        -- Same HP loss, ten separate shocks collapsed into one direct hit.
+                        for i=1,10 do table.remove(ctx.hits) end
+                        ctx.hits[#ctx.hits+1]={hash=10,amount=10,flags=8}
+                        assert(not op.fn(nil,ctx))
+                    end
+                    checked=checked+1
+                end
+            end
+            assert(checked==2)
+        """)
+
+    def test_plunder_post_requires_the_correct_position_for_the_actual_door_layout(self):
+        self.load_item_probe()
+        self.run_lua("""
+            DoorSlot={UP0=1,UP1=5}
+            function Vector(x,y)
+                return {X=x,Y=y,Distance=function(self,p)
+                    return math.sqrt((self.X-p.X)^2+(self.Y-p.Y)^2)
+                end}
+            end
+            local doors={}
+            local room={}
+            function room:GetCenterPos() return Vector(320,280) end
+            function room:GetTopLeftPos() return Vector(60,140) end
+            function room:GetDoor(i) return doors[i] end
+            function room:GetDoorSlotPosition(i) return Vector(doors[i] or 320,120) end
+            Game=function() return {GetRoom=function() return room end} end
+            local check
+            for _,op in ipairs(bench.describe('cb test plunder satan_patterns')) do
+                if op.kind=='check' and op.label:find('between patterns',1,true) then check=op.fn end
+            end
+            local function at(x,y) return check(nil,{satan={Ref={Position=Vector(x,y)}}}) end
+            assert(at(320,200) and not at(320,160))
+            doors[1]=320
+            assert(at(320,160) and not at(320,200) and not at(320,172))
+            doors[1]=200
+            assert(at(320,200) and not at(200,160))
+            doors[5]=330
+            assert(at(330,160) and not at(320,200))
+        """)
+
     def test_restart_isolation_and_summary(self):
         self.run_lua("""
             order={}
@@ -686,7 +805,7 @@ class BenchTests(unittest.TestCase):
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'kronos detail')
             assert(started=='cb test kronos detail')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'all')
-            assert(label=='cb test' and #selected==580,'update the documented suite count when it changes (got '..#selected..')')
+            assert(label=='cb test' and #selected==582,'update the documented suite count when it changes (got '..#selected..')')
             local chargeCount=0
             for _,command in ipairs(selected) do
                 if command=='cb test mjolnir techcharge' then chargeCount=chargeCount+1 end

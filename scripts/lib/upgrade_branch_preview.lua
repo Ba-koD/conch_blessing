@@ -271,7 +271,6 @@ local function rect(s, x, y, w, h, color)
     s.Scale = Vector(w, h)
     s.Rotation = 0
     s.Color = color
-    if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(s) end
     s:Render(Vector(x, y))
 end
 
@@ -322,12 +321,19 @@ local function bounds(parts, rx, ry)
     return b
 end
 -- Boxes that only graze (a pedestal's shadow edge) do not count as covering.
-local function overlaps(a, b)
-    return a[1] < b[3] - 2 and b[1] < a[3] - 2 and a[2] < b[4] - 2 and b[2] < a[4] - 2
-end
-local function partsHit(parts, rx, ry, box)
+local function partsHit(parts, rx, ry, box, ox, oy)
+    local left, top = ox + box[1], oy + box[2]
+    local right, bottom = ox + box[3] - 2, oy + box[4] - 2
     for _, p in ipairs(parts) do
-        if overlaps({ rx + p[1], ry + p[2], rx + p[3], ry + p[4] }, box) then return true end
+        if rx + p[1] < right and left < rx + p[3] - 2
+            and ry + p[2] < bottom and top < ry + p[4] - 2 then return true end
+    end
+    return false
+end
+
+local function hitsTree(parts, x, y, other)
+    for _, p in ipairs(other.parts) do
+        if partsHit(parts, x, y, p, other.x, other.y) then return true end
     end
     return false
 end
@@ -377,19 +383,23 @@ end
 --- the top-left corner every other way brushed the HUD, and up lost 24px).
 --- Without a scene it grows up.
 --- scene = { w, h, boxes, trees, eid, hud, neighbour = screen x | nil }.
---- Returns the layout, its root, its direction and its cost (0 when good).
-function Preview.place(groups, tree, kind, x, y, scene)
+--- Within one opening batch the screen, pickup art and EID boxes stay
+--- fixed. Only the neighbours already placed in a trial order can change.
+--- Build each direction lazily and discard the chooser at the end of the batch.
+function Preview.placement(groups, tree, kind, x, y, scene)
     if not scene or not scene.w or not scene.h then
         local rx, ry = Preview.root(kind, x, y, "up")
-        return Preview.layout(groups, tree), rx, ry, "up", 0
+        local layout = Preview.layout(groups, tree)
+        local place = { layout = layout, x = rx, y = ry, dir = "up", parts = Preview.parts(layout) }
+        return function() return place, 0 end
     end
     local first
     if scene.neighbour then first = scene.neighbour > x and "left" or "right"
     else first = x < scene.w / 2 and "right" or "left" end
     local other = first == "left" and "right" or "left"
     local order = tree and { "up", "down", first, other } or { "up", first, other, "down" }
-    local best
-    for _, dir in ipairs(order) do
+    local candidates = {}
+    local function prepare(dir)
         local rx, ry = Preview.root(kind, x, y, dir)
         local layout = Preview.layout(groups, tree, dir, 0)
         local parts = Preview.parts(layout)
@@ -410,29 +420,49 @@ function Preview.place(groups, tree, kind, x, y, scene)
         local off = math.max(0, -b[1]) + math.max(0, -b[2]) + math.max(0, b[3] - scene.w) + math.max(0, b[4] - scene.h)
         local hits, hud = 0, 0
         for _, box in ipairs(scene.boxes or {}) do
-            if partsHit(parts, rx, ry, box) then hits = hits + 1 end
+            if partsHit(parts, rx, ry, box, 0, 0) then hits = hits + 1 end
         end
         for _, other in ipairs(scene.trees or {}) do
-            for _, p in ipairs(other.parts) do
-                if partsHit(parts, rx, ry, { other.x + p[1], other.y + p[2], other.x + p[3], other.y + p[4] }) then
-                    hits = hits + 1
-                    break
-                end
-            end
+            if hitsTree(parts, rx, ry, other) then hits = hits + 1 end
         end
         for _, box in ipairs(scene.hud or {}) do
-            if partsHit(parts, rx, ry, box) then hud = hud + 1 end
+            if partsHit(parts, rx, ry, box, 0, 0) then hud = hud + 1 end
         end
         -- EID's text (user request 2026-11-15): the less of the tree lies over
         -- it the better, up to the cost of covering the HUD three times, but
         -- covering it is always better than covering a tree or another item.
         local eid = 0
         for _, box in ipairs(scene.eid or {}) do eid = eid + partsShare(parts, rx, ry, box) end
-        local cost = off * 1000 + hits * 100 + eid * 30 + hud * 10
-        if cost == 0 then return layout, rx, ry, dir, 0 end
-        if not best or cost < best.cost then best = { layout = layout, x = rx, y = ry, dir = dir, cost = cost } end
+        local place = { layout = layout, x = rx, y = ry, dir = dir, parts = parts }
+        local collisions = {}
+        return function(chosen)
+            local count = hits
+            if chosen then
+                for _, other in pairs(chosen) do
+                    if collisions[other] == nil then collisions[other] = hitsTree(parts, rx, ry, other) end
+                    if collisions[other] then count = count + 1 end
+                end
+            end
+            return place, off * 1000 + count * 100 + eid * 30 + hud * 10
+        end
     end
-    return best.layout, best.x, best.y, best.dir, best.cost
+    return function(chosen)
+        local best, lowest
+        for _, dir in ipairs(order) do
+            if not candidates[dir] then candidates[dir] = prepare(dir) end
+            local place, cost = candidates[dir](chosen)
+            if cost == 0 then return place, 0 end
+            if not best or cost < lowest then best, lowest = place, cost end
+        end
+        return best, lowest
+    end
+end
+
+--- Single placement for callers that do not compare opening orders.
+function Preview.place(groups, tree, kind, x, y, scene)
+    local choose = Preview.placement(groups, tree, kind, x, y, scene)
+    local place, cost = choose()
+    return place.layout, place.x, place.y, place.dir, cost
 end
 
 local function pathLength(path)
@@ -513,19 +543,17 @@ function Preview.render(layout, x, y, t, clock)
             local cx, cy = x + icon.x, y + icon.y
             sprite.Rotation = 0
             sprite.Scale = Vector(icon.scale * scale, icon.scale * scale)
+            -- The four outline copies and centre share a single crop.
+            -- Lines and sparks use a drawing pixel with no 3D companion.
+            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(sprite) end
             -- A flat answer-coloured silhouette one pixel around the item.
             sprite.Color = Color(0, 0, 0, alpha, icon.rgb[1], icon.rgb[2], icon.rgb[3])
-            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(sprite) end
             sprite:Render(Vector(cx + 1, cy))
-            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(sprite) end
             sprite:Render(Vector(cx - 1, cy))
-            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(sprite) end
             sprite:Render(Vector(cx, cy + 1))
-            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(sprite) end
             sprite:Render(Vector(cx, cy - 1))
             local flash = pop and pop.flash or 0
             sprite.Color = Color(1, 1, 1, alpha, flash, flash, flash)
-            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(sprite) end
             sprite:Render(Vector(cx, cy))
             drawn.icons = drawn.icons + 1
             if pop then drawn.pops = 1 end

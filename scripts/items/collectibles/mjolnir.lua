@@ -575,27 +575,31 @@ local function replaceSheet(sprite, path)
 end
 local function sheetPath(sprite)
     local layer = type(sprite.GetLayer) == "function" and sprite:GetLayer(0)
-    return layer and layer:GetSpritesheetPath() or nil
+    local path = layer and layer:GetSpritesheetPath() or nil
+    local april = ConchBlessing.AprilFools
+    if path and april and april.OriginalSheet then return april.OriginalSheet(path, sprite) end
+    return path
 end
 
 -- The sheet a club wears: Mjolnir's, or with the Thor set Stormbreaker's,
 -- turned for the way its animation swings (`Thor.sheetFor`).
-function M.sheetOf(knife)
-    local owner = ownerOf(knife)
-    return owner and Thor.sheetFor(owner, knife:GetSprite():GetAnimation()) or HAMMER_SHEET
+function M.sheetOf(knife, owner, sprite)
+    owner = owner or ownerOf(knife)
+    return owner and Thor.sheetFor(owner, (sprite or knife:GetSprite()):GetAnimation()) or HAMMER_SHEET
 end
 
-local function skin(knife, on)
+local function skin(knife, on, owner)
     local data = knife:GetData()
     local hitbox = knife.SubType == HITBOX
     if on then
         local sprite = knife:GetSprite()
         local path = sheetPath(sprite)
-        local want = M.sheetOf(knife)
+        local want = M.sheetOf(knife, owner, sprite)
         if data.cbMjolnirSheet ~= nil and path == nil then return end
-        if data.cbMjolnirSheet ~= nil and path:lower():find("conch_mjolnir_", 1, true) then
+        local lower = path and path:lower()
+        if data.cbMjolnirSheet ~= nil and lower:find("conch_mjolnir_", 1, true) then
             -- dressed already: only the sheet follows the set and the swing's way
-            if not path:lower():find(want:match("[^/]+$"), 1, true) then replaceSheet(sprite, want) end
+            if not lower:find(want:match("[^/]+$"), 1, true) then replaceSheet(sprite, want) end
             return
         end
         if data.cbMjolnirSheet == nil then data.cbMjolnirSheet = path or false end
@@ -689,12 +693,12 @@ end
 -- swing hits is the hitbox's picture, its SpriteScale (`Scale` and `Size`
 -- changed nothing, `cb test mjolnir swingarea`), so the whoosh grows with the
 -- hammer's size and with range (`grow`, see `swingGrow`).
-local function dressClub(club, scale, grow)
-    skin(club, true)
+local function dressClub(club, scale, grow, owner)
+    skin(club, true, owner)
     setScale(club, scale, true)
     local hitboxes = hitboxesOf(club)
     for _, hitbox in ipairs(hitboxes) do
-        skin(hitbox, true)
+        skin(hitbox, true, owner)
         setScale(hitbox, scale * (grow or 1), true)
     end
     return hitboxes
@@ -1956,7 +1960,7 @@ local function updatePlayer(player, frame)
         updateHammers(player, st, scale)
         return
     end
-    local hitboxes = dressClub(club, scale, M.swingGrowth(player))
+    local hitboxes = dressClub(club, scale, M.swingGrowth(player), player)
     -- Every throw is a hammer of ours: should the engine throw the bone anyway,
     -- it is back in the hand at once (one hammer at a time, user: "가끔 멀티샷
     -- 없는데도 두개씩 나가는버그"; `cb test mjolnir inputs`).
@@ -2268,7 +2272,7 @@ function M.updateFetuses()
                 end
             end
             if club then
-                local boxes = dressClub(club, scale, M.swingGrowth(player))
+                local boxes = dressClub(club, scale, M.swingGrowth(player), player)
                 pace(player, club, boxes)
                 club.Visible = st.phase == "hand"
                 for _, box in ipairs(boxes) do box.Visible = club.Visible and st.near end
@@ -2298,7 +2302,7 @@ function M.onUpdate()
     M.updateFetuses()
     Chain.update(acting)
     -- Marked enemies glow until they are struck.
-    local mark = colorOf(M.data.markColor)
+    local mark
     for _, st in pairs(M.allStates()) do
         -- A spin's clubs go the update it stops while the hold goes on (an Epic
         -- Fetus rocket takes the hold over): left out they would turn, firing
@@ -2314,13 +2318,17 @@ function M.onUpdate()
         end
         for _, ptr in pairs(st.marks) do
             local npc = ptr.Ref
-            if npc and npc:Exists() then npc:SetColor(mark, 2, 2, false, false) end
+            if npc and npc:Exists() then
+                mark = mark or colorOf(M.data.markColor)
+                npc:SetColor(mark, 2, 2, false, false)
+            end
         end
     end
     if boltSoundDue then
         boltSoundDue = false
         playSound(BOLT_SOUND, M.data.boltVolume)
     end
+    if #bolts == 0 and #rings == 0 then return end
     local length = 0
     for _, ticks in ipairs(M.data.strikeFrames) do length = length + ticks end
     for i = #bolts, 1, -1 do
@@ -2335,7 +2343,7 @@ end
 
 -- The bone is dressed the moment it appears and before every render, so no
 -- frame shows the bare bone (one did at the start of a run, measured).
-local function dressIfHeld(knife)
+local function dressIfHeld(knife, rendering)
     if ID <= 0 or not knife or not BONE_KNIVES[knife.Variant] then return end
     local club = knife
     if knife.SubType == HITBOX then
@@ -2345,7 +2353,18 @@ local function dressIfHeld(knife)
     end
     local owner, familiar = ownerOf(club)
     local n = owner and copies(owner) or 0
-    if n > 0 and acting(owner) then dressClub(club, copyScale(n), M.swingGrowth(owner))
+    if n > 0 and acting(owner) then
+        local scale = copyScale(n)
+        if rendering then
+            -- Each knife gets its own pre-render callback. Refresh the exact
+            -- part being drawn, including a just-changed animation or sheet.
+            -- Init and update still dress all parts before collision checks.
+            skin(knife, true, owner)
+            if knife.SubType == HITBOX then scale = scale * M.swingGrowth(owner) end
+            setScale(knife, scale, true)
+        else
+            dressClub(club, scale, M.swingGrowth(owner), owner)
+        end
     elseif n == 0 and familiar and club:GetData().cbMjolnirSheet ~= nil then
         undressClub(club) -- the holder let Mjolnir go: the familiar's bone is a bone again
     end
@@ -2402,7 +2421,7 @@ end
 if ModCallbacks and ModCallbacks.MC_POST_KNIFE_UPDATE then
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_KNIFE_UPDATE, M.onKnifeUpdate)
 end
-function M.onPreKnifeRender(_, knife) dressIfHeld(knife) end
+function M.onPreKnifeRender(_, knife) dressIfHeld(knife, true) end
 local PRE_KNIFE_RENDER = ModCallbacks and ModCallbacks.MC_PRE_KNIFE_RENDER
 if PRE_KNIFE_RENDER then ConchBlessing:AddCallback(PRE_KNIFE_RENDER, M.onPreKnifeRender) end
 
@@ -2764,6 +2783,7 @@ local function sprite(key, path, animation)
             local s = Sprite()
             s:Load(path, true)
             if animation then s:SetFrame(animation, 0) end
+            if key == "strap" and ConchBlessing.AprilFools then ConchBlessing.AprilFools.Watch(s, true) end
             return s
         end)
         art[key] = ok and s or false
@@ -2779,23 +2799,35 @@ local function strikeFrame(age)
     end
 end
 
-local function line(pixel, a, b, width)
-    local d = b - a
-    local length = d:Length()
-    if length < 0.5 then return end
-    pixel.Scale = Vector(length, width)
-    pixel.Rotation = d:GetAngleDegrees()
-    pixel:Render(a)
-end
+local line, lineXY
+do
+    -- A current has a wide glow and a narrow core. Both passes use the
+    -- exact same segment, including its native Vector angle and projection.
+    local function stroke(pixel, start, length, angle, width, glow, core)
+        if glow then pixel.Color = glow end
+        pixel.Scale = Vector(length, width)
+        pixel.Rotation = angle
+        pixel:Render(start)
+        if core then
+            pixel.Color = core
+            pixel.Scale = Vector(length, 1)
+            pixel:Render(start)
+        end
+    end
 
--- One segment from (ax, ay) to (bx, by) in plain numbers (no Vector a point).
-local function lineXY(pixel, ax, ay, bx, by, width)
-    local dx, dy = bx - ax, by - ay
-    local length = math.sqrt(dx * dx + dy * dy)
-    if length < 0.5 then return end
-    pixel.Scale = Vector(length, width)
-    pixel.Rotation = math.deg(math.atan(dy, dx))
-    pixel:Render(Vector(ax, ay))
+    function line(pixel, a, b, width, glow, core)
+        local d = b - a
+        local length = d:Length()
+        if length >= 0.5 then stroke(pixel, a, length, d:GetAngleDegrees(), width, glow, core) end
+    end
+
+    function lineXY(pixel, ax, ay, bx, by, width, glow, core)
+        local dx, dy = bx - ax, by - ay
+        local length = math.sqrt(dx * dx + dy * dy)
+        if length >= 0.5 then
+            stroke(pixel, Vector(ax, ay), length, math.deg(math.atan(dy, dx)), width, glow, core)
+        end
+    end
 end
 
 -- A palette colour at an alpha, in 1/16 steps, each made once.
@@ -2824,14 +2856,12 @@ function M.drawSpark(pixel, from, to, seed, tick)
     local along = to - from
     if along:Length() < 0.5 then return end
     local side = Vector(-along.Y, along.X):Resized(1)
+    local glow, core = shade(d.body, 0.4), shade(d.light, 0.95)
     local last = from
     for s = 1, 5 do
         local point = from + along * (s / 5)
         if s < 5 then point = point + side * (jitter(seed + s * 7 + tick) * 6) end
-        pixel.Color = shade(d.body, 0.4)
-        line(pixel, last, point, 3)
-        pixel.Color = shade(d.light, 0.95)
-        line(pixel, last, point, 1)
+        line(pixel, last, point, 3, glow, core)
         last = point
     end
 end
@@ -2915,6 +2945,8 @@ end
 local function drawCracks(pixel, detail)
     local d = M.data
     local now = Isaac.GetFrameCount()
+    local edge = (detail or 1) >= 1 and Vector(0, 1)
+    local edgeColor, color = shade(d.crackEdge, d.crackEdge[4]), shade(d.crackColor, d.crackColor[4])
     local branches = math.max(2, math.floor(d.crackBranches * (detail or 1) + 0.5))
     for _, st in pairs(M.allStates()) do
         for _, planted in ipairs(st.hammers or {}) do
@@ -2931,20 +2963,22 @@ local function drawCracks(pixel, detail)
                 local length = (low + (high - low) * math.abs(jitter(seed + b * 3))) * scale * open
                 local step = length / 3
                 local from = Vector(math.cos(angle), math.sin(angle)) * (4 * scale)
+                local start = at(from)
                 for segment = 1, 3 do
                     angle = angle + jitter(seed + b * 7 + segment) * 0.5
                     local to = from + Vector(math.cos(angle), math.sin(angle)) * step
-                    if (detail or 1) >= 1 then
-                        pixel.Color = shade(d.crackEdge, d.crackEdge[4])
-                        line(pixel, at(from) + Vector(0, 1), at(to) + Vector(0, 1), 1)
+                    local finish = at(to)
+                    if edge then
+                        pixel.Color = edgeColor
+                        line(pixel, start + edge, finish + edge, 1)
                     end
-                    pixel.Color = shade(d.crackColor, d.crackColor[4])
-                    line(pixel, at(from), at(to), segment == 1 and 2 or 1)
+                    pixel.Color = color
+                    line(pixel, start, finish, segment == 1 and 2 or 1)
                     if segment == 2 and jitter(seed + b * 11) > 0 then
                         local fork = angle + (jitter(seed + b * 13) > 0 and 0.7 or -0.7)
-                        line(pixel, at(to), at(to + Vector(math.cos(fork), math.sin(fork)) * (step * 0.6)), 1)
+                        line(pixel, finish, at(to + Vector(math.cos(fork), math.sin(fork)) * (step * 0.6)), 1)
                     end
-                    from = to
+                    from, start = to, finish
                 end
             end
             ::next::
@@ -3014,10 +3048,8 @@ local function drawField(pixel)
                 end
                 if not covered then
                     local flow = 0.55 + 0.45 * math.sin(angle * 3 - now * 0.12)
-                    pixel.Color = shade(d.glow, 0.3 * flow * field.ease)
-                    lineXY(pixel, lx, ly, px, py, 3)
-                    pixel.Color = shade(d.light, 0.75 * flow * field.ease)
-                    lineXY(pixel, lx, ly, px, py, 1)
+                    lineXY(pixel, lx, ly, px, py, 3, shade(d.glow, 0.3 * flow * field.ease),
+                        shade(d.light, 0.75 * flow * field.ease))
                 end
             end
             lx, ly = px, py
@@ -3070,12 +3102,12 @@ local function drawRings(pixel)
         local radius = 20 + (d.ringRadius - 20) * t ^ 0.6
         local center = Isaac.WorldToScreen(ring.position)
         local last
+        pixel.Color = shade(d.light, (1 - t) * 0.9)
         for s = 0, 36 do
             local angle = s / 36 * 2 * math.pi
             local r = radius + jitter(ring.seed + s * 3 + ring.age) * 5
             local point = center + Vector(math.cos(angle) * r, math.sin(angle) * r * 0.75)
             if last then
-                pixel.Color = shade(d.light, (1 - t) * 0.9)
                 line(pixel, last, point, 2)
             end
             last = point
@@ -3105,13 +3137,12 @@ local function drawOrbs(pixel)
                 local side = Vector(-out.Y, out.X)
                 local last = center + out * (radius * 0.8)
                 local flicker = 0.6 + 0.4 * math.abs(jitter(seed + a * 5 + now))
+                local glow = Color(d.glow[1], d.glow[2], d.glow[3], 0.4 * flicker)
+                local core = Color(d.light[1], d.light[2], d.light[3], 0.95 * flicker)
                 for s = 1, 3 do
                     local point = center + out * (radius * 0.8 + d.orbArcLength * s / 3)
                         + side * (jitter(seed + a * 7 + s) * 3)
-                    pixel.Color = Color(d.glow[1], d.glow[2], d.glow[3], 0.4 * flicker)
-                    line(pixel, last, point, 3)
-                    pixel.Color = Color(d.light[1], d.light[2], d.light[3], 0.95 * flicker)
-                    line(pixel, last, point, 1)
+                    line(pixel, last, point, 3, glow, core)
                     if s == 2 and jitter(seed + a * 13) > forkAbove then
                         pixel.Color = Color(d.light[1], d.light[2], d.light[3], 0.8 * flicker)
                         line(pixel, point, point + (out - side) * 3, 1)
@@ -3279,6 +3310,7 @@ local function plantedHammer(sheet, kind)
             s:ReplaceSpritesheet(0, sheet)
             s:LoadGraphics()
             s:SetFrame("Spin", M.data.plantedFrame)
+            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Watch(s, true) end
             return s
         end)
         art[key] = ok and s or false
@@ -3299,6 +3331,7 @@ function M.plantedStorm(st)
             local s = Sprite()
             s:Load(look.anm2, true)
             s:SetFrame(look.animation, 0)
+            if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Watch(s, true) end
             return s
         end)
         art[key] = ok and s or false
@@ -3531,9 +3564,11 @@ function M.onFloorRender()
     if next(states) == nil then return end
     local pixel = sprite("pixel", PIXEL_ANM2, "Idle")
     if not pixel then return end
-    local detail = detailShare(plantedCount())
-    drawCracks(pixel, detail)
-    drawField(pixel)
+    local count = plantedCount()
+    if count > 0 then
+        drawCracks(pixel, detailShare(count))
+        drawField(pixel)
+    end
     resetPixel(pixel)
     drawSpin(false)
 end

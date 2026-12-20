@@ -170,6 +170,7 @@ function M.bonus(player, npc)
     if M.multiplier(player) <= 0 then return 0 end
     local note = M.ledger(player, false)
     if not note then return 0 end
+    if not next(note.kinds) then return note.all end
     local kind = npc and note.kinds[M.kindKey(npc.Type, npc.Variant)] or 0
     return kind + note.all
 end
@@ -261,12 +262,12 @@ end)
 function M.onTakeDamageLate(_, entity, amount, flags, source, countdown, extraSource)
     if not started or not entity or (tonumber(amount) or 0) <= 0 then return end
     local npc = entity:ToNPC()
-    if not npc or not EnemyUtils.isMonsterKind(npc) then return end
+    if not npc then return end
     local attack = DamageProvenance.getSourceEntity(source, extraSource)
     local player = attack and DamageProvenance.getPlayerOwner(attack)
-    if not player or not alive(player) then return end
+    if not player then return end
     local bonus = M.bonus(player, npc)
-    if bonus <= 0 then return end
+    if bonus <= 0 or not alive(player) or not EnemyUtils.isMonsterKind(npc) then return end
     evidence.boosted = evidence.boosted + 1
     evidence.lastBonus, evidence.lastAmount, evidence.lastDamage = bonus, amount, amount * (1 + bonus)
     return { Damage = amount * (1 + bonus) }

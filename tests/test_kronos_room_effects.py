@@ -160,6 +160,58 @@ class KronosRoomEffectsTests(unittest.TestCase):
             function near(actual,expected) assert(math.abs(actual-expected)<0.00001,actual..' expected '..expected) end
         """)
 
+    def test_hit_effects_follow_ledger_ownership_and_box_within_one_frame(self):
+        self.lua.execute("""
+            local module='scripts.lib.damage_provenance'
+            local proxy=package.loaded[module]
+            package.loaded[module]=nil
+            local P=require(module)
+            setmetatable(proxy,{__index=P})
+            function EntityRef(e) return {Entity=e} end
+            function player:ToPlayer() return self end
+            local npc={slow=0,flies=0,rolls=0}
+            function npc:ToPlayer() end
+            function npc:ToNPC() return self end
+            function npc:Exists() return true end
+            function npc:IsActiveEnemy() return true end
+            function npc:IsVulnerableEnemy() return true end
+            function npc:HasEntityFlags() return false end
+            function npc:AddSlowing(ref,frames,speed)
+                assert(ref.Entity==player and frames==90 and speed==.5)
+                self.slow=self.slow+1
+            end
+            function player:GetCollectibleRNG()
+                return {RandomFloat=function() npc.rolls=npc.rolls+1; return .75 end}
+            end
+            function player:AddBlueFlies() npc.flies=npc.flies+1 end
+            local attack={data={},SpawnerEntity=player}
+            function attack:GetData() return self.data end
+            local function hit()
+                K.onPostEntityTakeDamage(nil,npc,1,0,EntityRef(player),0,EntityRef(attack))
+            end
+            hit()
+            assert(npc.slow==0 and npc.rolls==0)
+            absorb('LITTLE_GISH',1); absorb('ROTTEN_BABY',1)
+            hit(); hit()
+            assert(npc.slow==2 and npc.rolls==1 and npc.flies==0)
+            useBox()
+            hit()
+            assert(npc.slow==3 and npc.rolls==1)
+            P.beginAttackInstance(attack,player)
+            hit(); hit()
+            assert(npc.slow==5 and npc.rolls==2 and npc.flies==1)
+            player:RemoveCollectible(9999)
+            hit()
+            assert(npc.slow==5)
+            player:AddCollectible(9999)
+            hit()
+            assert(npc.slow==6)
+            absorb('LITTLE_GISH',0); absorb('ROTTEN_BABY',0)
+            P.beginAttackInstance(attack,player)
+            hit()
+            assert(npc.slow==6 and npc.rolls==2)
+        """)
+
     def test_damage_and_native_stats_double_and_expire_on_room_entry(self):
         self.lua.execute("""
             absorb('BROTHER_BOBBY',1); absorb('GUARDIAN_ANGEL',1)

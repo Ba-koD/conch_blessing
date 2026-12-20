@@ -27,6 +27,7 @@ python docs/previews/aprilfools/catalogue.py
 python docs/previews/aprilfools/review.py
 python docs/previews/aprilfools/inspection.py
 python -m unittest discover -s tests -p test_april_fools.py -v
+node tests/check_april_fools_review.cjs
 ```
 
 `objects.py` owns component construction and geometry-conforming source ink.
@@ -88,16 +89,23 @@ covered. Additive flashes, shadows and light filaments too thin to form a
 solid retain their original light imagery. Native HUD surfaces whose sprites the engine does not expose retain
 their normal icons; there is no unsafe ItemConfig/global texture mutation.
 
-`coverage.json` accounts for all 91 original PNGs under active `resources/gfx`:
-81 have generated alternatives; 10 are fonts, transparent controls, a drawing
-pixel/light falloff, or retired/template sheets. The November 15 refresh adds
-Seonnyeo (icon and eight-frame familiar), Jeon Woo-chi (icon and 64-frame effect),
-Conch Debris, and updates the Thurisaz rune's bold thorn glyph. All 57 item
-models have 32-frame turntables. It is an **asset audit**, not
-a claim that every engine-controlled HUD surface can be intercepted. Vanilla
-referenced art and third-party assets are never copied or changed. Original
-PNGs remain byte-for-byte intact. `_af3d.png` / `_af3d_spin.png` files ship;
-models, review files and standalone ANM2 export templates in `isaac/` do not.
+`coverage.json` lists every active source PNG, its runtime companion or the
+reason to preserve it. Fonts, transparent controls, the drawing pixel, light
+falloff, continuous beam textures and retired sheets stay unchanged. Engine
+and third-party HUD surfaces require access to a visible sprite to switch.
+Original PNGs remain intact. Only the runtime companions ship with the mod.
+
+`upgrades.py` supplies the newer item assemblies, including the grip and mine
+housing shared with `upgrade_sheets.py`. Run the latter directly to rebuild
+the matching poses and HUD parts without re-rendering unrelated effects.
+Then run `catalogue.py`. Each hammer pose uses its animation's pommel as the
+rotation pivot. The storm sheets have separate socket coordinates. The
+planted pose uses the blade pivot. Preserve the lightning cells, pickup
+sparkles, glow masks, UI arrows and unknown marker in mixed sheets.
+The review starts on Mjolnir. Open `review.html#landmine` or another item key
+to select a specific model. The Node check compares the embedded files with
+the exported assets and exercises controls with instrumented WebGL calls.
+Use the native rotation pages from `inspection.py` for visual review.
 
 ## Verification boundary
 

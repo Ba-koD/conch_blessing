@@ -221,6 +221,43 @@ class PlayerIdentity(unittest.TestCase):
             assert(registered()==first.damage and rolls==4,'the held copy lost or rerolled its stats')
         ''')
 
+    def test_time_growth_batches_only_the_changed_flags_per_player(self):
+        self.run_lua('''
+            ModCallbacks.MC_POST_UPDATE=1
+            ConchBlessing.ItemData.TIME_LUCK={id=22}; ConchBlessing.ItemData.TIME_TEAR={id=23}
+            for _,key in ipairs({'luck','power','tear'}) do
+                require('scripts.items.trinkets.time_'..key)
+            end
+            local a=newPlayer(0,11); local b=newPlayer(0,22)
+            a.slots={21,22}; b.slots={22,0}
+            a.smelted[23]={trinketAmount=1,goldenTrinketAmount=0}
+            for _,p in ipairs({a,b}) do
+                function p:AddCacheFlags(flags) self.flags=flags end
+            end
+            for _,key in ipairs({'luck','power','tear'}) do
+                ConchBlessing['time'..key..'trinket'].onGameStarted(nil,false)
+            end
+            a.evals,b.evals=0,0
+            local wasLoaded=ConchBlessing.SaveManager.IsLoaded
+            ConchBlessing.SaveManager.IsLoaded=function() return false end
+            fire(1)
+            assert(a.evals==0 and b.evals==0)
+            ConchBlessing.SaveManager.IsLoaded=wasLoaded
+            for i=1,30 do frame=frame+1; fire(1) end
+            assert(a.flags==19 and a.evals==30 and b.flags==16 and b.evals==30)
+            local P=ConchBlessing.timepowertrinket
+            assert(near(P.getPlayerState(a).damageBonus,0.006))
+            hits.TIME_POWER(nil,a,1,0,nil,30)
+            frame=frame+1; fire(1)
+            assert(a.flags==18 and a.evals==31 and b.evals==31)
+            a.slots={0,22}; b.slots={0,0}
+            frame=frame+1; fire(1)
+            assert(a.flags==19 and a.evals==32 and b.evals==32)
+            assert(near(P.getPlayerState(a).permanentBonus,0.006))
+            frame=frame+1; fire(1)
+            assert(a.flags==18 and a.evals==33 and b.evals==32)
+        ''')
+
     def test_time_power_players_grow_and_pause_on_their_own(self):
         self.run_lua('''
             require('scripts.items.trinkets.time_power'); local T=ConchBlessing.timepowertrinket

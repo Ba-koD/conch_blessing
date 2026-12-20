@@ -315,11 +315,11 @@ ConchBlessing:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, para
         TestBench.start("cb test astro_star", true); return
     end
     if action == "perf" then
-        if case then out("Usage: cb test perf"); return end
+        if case and case ~= "lightning" then out("Usage: cb test perf [lightning]"); return end
         local loaded, err = pcall(require, "scripts.dev.perf_probe")
         if not loaded then out("FAIL perf bench unavailable: " .. tostring(err)); return end
         if not singleRun() then out("Start a single-player test run first."); return end
-        TestBench.start("cb test perf", true); return
+        TestBench.start(case and "cb test perf lightning" or "cb test perf", true); return
     end
     if action == "april_fools" then
         if case then out("Usage: cb test april_fools"); return end

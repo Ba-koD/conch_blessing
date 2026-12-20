@@ -285,13 +285,98 @@ class EvolutionPreviewTests(unittest.TestCase):
             for _,p in ipairs(P.parts(L4)) do assert(x4+p[1]>=0 and y4+p[2]>=0 and x4+p[3]<=480 and y4+p[4]<=270, dir4..' on screen') end
         ''')
 
+    def test_joint_open_uses_one_snapshot_and_rebuilds_after_closing(self):
+        self.lua.execute('''
+            local queries,descs,layouts=0,0,0
+            Isaac.GetScreenWidth=function() return 480 end
+            Isaac.GetScreenHeight=function() return 270 end
+            Isaac.GetRoomEntities=function() error('no enemy or tear scans') end
+            Isaac.FindByType=function(typ,variant)
+                assert(typ==EntityType.ENTITY_PICKUP and not variant)
+                queries=queries+1
+                return entities
+            end
+            EID={Config={TextboxWidth=130,LineHeight=11,XPosition=45,YPosition=41}}
+            function EID:getDescriptionObj() descs=descs+1;return {Description='one#two#three'} end
+            function EID:fitTextToWidth(s) return {s} end
+            local pl=player(110,65)
+            local pickups={}
+            for i=1,4 do
+                pickups[i]=spawn(100,304,110+(i-2.5)*11,56)
+                pickups[i].GetCollectibleCycle=function() return {373,304} end
+            end
+            spawn(100,304):Remove()
+            spawn(20,304)
+            assert(H.ScanRoom(frame)==4 and queries==1)
+            queries=0
+            local layout=P.layout
+            P.layout=function(...) layouts=layouts+1;return layout(...) end
+            tick()
+            assert(queries==1 and descs==4 and layouts<=32,'repeated room/EID/layout work')
+            local seen={}
+            for _,p in ipairs(pickups) do
+                local place=H.previewFor(p).place
+                assert(place and place.layout.tree and #place.parts>0)
+                seen[p]=place
+            end
+            tick(8)
+            assert(queries==1 and descs==4)
+            pl.Position=Vector(440,240);tick(45)
+            for _,p in ipairs(pickups) do assert(H.previewFor(p).t==0) end
+            EID.Config.XPosition=270
+            pl.Position=Vector(330,166)
+            for _,p in ipairs(pickups) do p.Position=Vector(p.Position.X+220,166) end
+            queries=0;tick()
+            assert(queries==1 and descs==8)
+            for _,p in ipairs(pickups) do assert(H.previewFor(p).place~=seen[p]) end
+            assert(#errors==0,table.concat(errors,'; '))
+        ''')
+
+    def test_reused_directions_match_independent_placement_for_each_neighbour(self):
+        self.lua.execute('''
+            local groups={{results={{flag='positive',id=801},{flag='negative',id=803}}}}
+            local scene={w=480,h=270,boxes={},trees={},hud=P.hudBoxes(480,270,0)}
+            local choose=P.placement(groups,false,'pedestal',240,160,scene)
+            local first=choose()
+            local right={x=302,y=160,parts={{-35,-70,13,24}}}
+            local up={x=240,y=100,parts={{-25,-12,25,12}}}
+            for _,others in ipairs({{}, {up}, {right}, {right,up}, {up}, {}}) do
+                local place,cost=choose(others)
+                local layout,_,_,dir,value=P.place(groups,false,'pedestal',240,160,
+                    {w=scene.w,h=scene.h,boxes={},trees=others,hud=scene.hud})
+                assert(place.dir==dir and place.layout.shift==layout.shift and cost==value)
+            end
+            assert(choose()==first and choose({up}).dir~=first.dir)
+        ''')
+
+    def test_cycle_eligibility_and_identity_use_the_same_live_read(self):
+        self.lua.execute('''
+            local p=spawn(100,9)
+            local reads=0
+            function p:GetCollectibleCycle()
+                reads=reads+1
+                if reads==1 then return {304} elseif reads==2 then return {373} else error('unavailable') end
+            end
+            local first=H.getPickupUpgradeInfo(p)
+            assert(reads==1 and first.cycle and first.originKey=='CYCLE:9,304')
+            assert(H.getPickupUpgradeInfo(p).originKey=='CYCLE:9,373' and reads==2)
+            assert(not H.getPickupUpgradeInfo(p) and reads==3)
+            p.SubType=304
+            assert(H.getPickupUpgradeInfo(p).originKey=='C:304' and reads==4)
+            function p:GetCollectibleCycle() return {373,0} end
+            assert(not H.getPickupUpgradeInfo(p).cycle)
+            p.SubType=9
+            assert(not H.getPickupUpgradeInfo(p))
+            assert(H.getPickupUpgradeInfo(spawn(350,32768+145)).originKey=='T:145')
+        ''')
+
     def test_the_highlight_places_a_tree_as_it_opens_and_keeps_it(self):
         self.lua.execute('''
             Isaac.GetScreenWidth=function() return 480 end
             Isaac.GetScreenHeight=function() return 270 end
             Isaac.FindByType=function(_,variant)
                 local out={}
-                for _,e in ipairs(entities) do if e:Exists() and e.Variant==variant then out[#out+1]=e end end
+                for _,e in ipairs(entities) do if e:Exists() and (variant==nil or e.Variant==variant) then out[#out+1]=e end end
                 return out
             end
             -- Libra in the top row: up would leave the screen.
@@ -317,7 +402,7 @@ class EvolutionPreviewTests(unittest.TestCase):
             Isaac.GetScreenHeight=function() return 270 end
             Isaac.FindByType=function(_,variant)
                 local out={}
-                for _,e in ipairs(entities) do if e:Exists() and e.Variant==variant then out[#out+1]=e end end
+                for _,e in ipairs(entities) do if e:Exists() and (variant==nil or e.Variant==variant) then out[#out+1]=e end end
                 return out
             end
             -- EID double: default mode at (60,45), six text lines of a 130 px box.
@@ -355,6 +440,11 @@ class EvolutionPreviewTests(unittest.TestCase):
         self.lua.execute('''
             local L=P.layout({{results={{flag='positive',id=801},{flag='neutral',id=802},{flag='negative',id=803}}}},false)
             renders={}; texts={}
+            local applied=0
+            ConchBlessing.AprilFools={Apply=function(s)
+                assert(s.sheet,'line pixels have no 3D sheet')
+                applied=applied+1
+            end}
             local d=P.render(L,100,100,0)
             assert(#renders==0 and #texts==0 and d.icons==0)
             d=P.render(L,100,100,L.openEnd)
@@ -370,7 +460,7 @@ class EvolutionPreviewTests(unittest.TestCase):
             -- Four flat answer-coloured copies, then the icon itself.
             local icons={}
             for _,r in ipairs(renders) do if r.sheet then icons[#icons+1]=r end end
-            assert(#icons==15)
+            assert(#icons==15 and applied==3)
             for k=0,2 do
                 local flag=({'positive','neutral','negative'})[k+1]
                 for j=1,4 do

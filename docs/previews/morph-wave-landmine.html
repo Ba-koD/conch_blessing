@@ -1,0 +1,29 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>파동과 지뢰 B · Morph 연출</title>
+<style>
+*{box-sizing:border-box}body{background:#111115;color:#faf5ec;font:16px/1.6 'Malgun Gothic',sans-serif;word-break:keep-all;margin:0}
+main{width:min(calc(100% - 32px),1220px);margin:clamp(20px,6vh,64px) auto}header{margin-bottom:23px}h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,34px);letter-spacing:-1px;margin:2px 0}small{color:#d5be96;letter-spacing:1.6px;font-size:12px}
+header p,footer{color:#c1bac2;font-size:14px}section{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+article{--c:#a5c8ff;background:#1e1d24;overflow:hidden;border-radius:9px}article:nth-child(2){--c:#ffae87}
+h2{font-size:18px;padding:13px 16px}span{color:var(--c);border-right:1px solid #55505b;padding-right:14px;margin-right:14px}iframe{width:100%;border:0;display:block;aspect-ratio:16/9;box-sizing:content-box;padding-bottom:0}
+article p{padding:14px 18px 18px;color:#e1dbe3;font-size:15px}footer{margin-top:18px}
+@media(max-width:780px){section{grid-template-columns:1fr}}
+</style><main><header><small>CONCH’S BLESSING　 /　 MORPH</small><h1>파동과 지뢰</h1>
+<p>각 화면을 누르면 소리와 함께 재생됩니다. 아래 시간 막대로 원하는 순간을 다시 볼 수 있습니다.</p></header>
+<section>
+<article><h2><span>파동</span>저음에서 고음으로</h2>
+<iframe src="item-upgrade-player.html?embed&amp;ingame#WAVE" title="파동 강화 연출"></iframe>
+<p>충격파가 점점 빨라지고 높은 소리가 납니다. 변환 순간 낮은 소리와 함께 큰 원 하나가 천천히 퍼집니다.</p></article>
+<article><h2><span>지뢰</span>마지막 녹슨 지뢰</h2>
+<iframe src="item-upgrade-player.html?embed&amp;ingame#LANDMINE" title="지뢰 강화 연출"></iframe>
+<p>녹슨 지뢰도 빙글 돌며 날아와 아이템 바로 아래에 착지합니다. 주변 지뢰가 터진 뒤 그 자리에서 터지며 아이템이 바뀝니다.</p></article>
+</section><footer>30 fps · 3.3초에 변환 · 전체 5.8초</footer></main>
+<script>
+window.addEventListener('message', event => {
+  const {type,height}=event.data||{};
+  if(type!=='conch-upgrade-size'||!Number.isFinite(height)||height<64||height>1200)return;
+  for(const frame of document.querySelectorAll('iframe')){
+    if(frame.contentWindow===event.source)frame.style.height=height+'px';
+  }
+});
+</script></html>

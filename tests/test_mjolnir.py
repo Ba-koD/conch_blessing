@@ -299,6 +299,32 @@ class MjolnirTests(unittest.TestCase):
     def run_lua(self, code):
         return self.lua.execute(code)
 
+    def test_current_preserves_both_strokes_and_measures_once_per_segment(self):
+        self.run_lua("""
+            local pixel,draws={},{}
+            function pixel:Render(pos)
+                draws[#draws+1]={pos=pos,angle=self.Rotation,w=self.Scale.X,h=self.Scale.Y,color=self.Color}
+            end
+            local vec=getmetatable(Vector.Zero)
+            local angle,measured=vec.GetAngleDegrees,0
+            function vec:GetAngleDegrees() measured=measured+1; return angle(self) end
+            for _,target in ipairs({Vector(115,17),Vector(15,-83),Vector(-30,86)}) do
+                draws={}; measured=0
+                M.drawSpark(pixel,Vector(15,17),target,173,47)
+                assert(#draws==10 and measured==5)
+                for i=1,10,2 do
+                    local a,b=draws[i],draws[i+1]
+                    assert(a.h==3 and b.h==1 and a.w==b.w and a.angle==b.angle)
+                    assert(a.pos.X==b.pos.X and a.pos.Y==b.pos.Y and a.color[4]==6/16 and b.color[4]==15/16)
+                    local endpoint=draws[i+2] and draws[i+2].pos or target
+                    assert(math.abs(a.pos.X+a.w*math.cos(math.rad(a.angle))-endpoint.X)<1e-6)
+                    assert(math.abs(a.pos.Y+a.w*math.sin(math.rad(a.angle))-endpoint.Y)<1e-6)
+                end
+            end
+            M.drawSpark(pixel,Vector.Zero,Vector(.1,0),1,0)
+            assert(#draws==10 and measured==5)
+        """)
+
     # ------------------------------------------------------------ numbers
     def test_copies_grow_the_hammer_by_a_quarter_each_without_a_cap(self):
         got = self.run_lua('return T.copyScale(1), T.copyScale(2), T.copyScale(5), T.copyScale(13)')
@@ -1156,6 +1182,18 @@ class MjolnirTests(unittest.TestCase):
         self.assertLess(got[0], 1e-6)
         self.assertLess(got[1], 1e-6)
         self.assertGreater(got[2], 400)
+
+    def test_april_fools_club_skin_survives_equipment_updates(self):
+        self.run_lua('''
+            local p=player(1);local k=club(p);tick()
+            local base=k.spr.sheet
+            local art='gfx/effects/conch_mjolnir_club_af3d.png'
+            ConchBlessing.AprilFools={OriginalSheet=function(path) return path==art and base or path end}
+            k.spr.sheet=art
+            local n=k.spr.loads
+            for i=1,12 do tick() end
+            assert(k.spr.sheet==art and k.spr.loads==n)
+        ''')
 
     def test_each_engine_spin_cell_uses_its_own_sheet_pommel_and_render_transform(self):
         got = self.run_lua('''
@@ -2038,6 +2076,55 @@ class MjolnirTests(unittest.TestCase):
         self.assertTrue(got[10])             # still there just short of 3 s planted
         self.assertTrue(got[8])              # gone 3 s after landing
         self.assertEqual(got[9], 0)          # no crater left
+
+    def test_thor_eye_trail_projects_each_spot_once_per_pass_and_tracks_scroll(self):
+        self.run_lua('''
+            local thor,p=ConchBlessing.thor,player(1)
+            p.Visible=true; p.PositionOffset=Vector.Zero
+            thor.active=function() return true end
+            thor.gaugeFull=function() return 320 end
+            local nulls,projections,scroll,draws,look=0,0,0,{},'HeadDown'
+            Isaac.GetFrameCount=function() return frame*2 end
+            Isaac.WorldToScreen=function(v) projections=projections+1; return v+Vector(scroll,0) end
+            Isaac.ScreenToWorld=function(v) return v-Vector(scroll,0) end
+            function p:GetSprite() return {GetOverlayAnimation=function() return look end} end
+            function p:GetCostumeNullPos(name)
+                nulls=nulls+1
+                if look=='HeadUp' then return Vector.Zero end
+                return Vector(name=='ConchThorEyeL' and -3 or 3,-8)
+            end
+            function Sprite()
+                return {Load=function() end, SetFrame=function() end,
+                    Render=function(self,pos) draws[#draws+1]=pos end}
+            end
+            for i=1,3 do
+                frame=i; p.Position=Vector(150+i,120); draws={}; projections=0
+                thor.onPostPlayerRender(nil,p,Vector.Zero)
+            end
+            assert(nulls==6 and projections==6)
+            local prior=draws; draws={}; scroll=12; projections=0
+            thor.onPostPlayerRender(nil,p,Vector(scroll,0))
+            assert(#prior==#draws and #draws>0 and projections==6)
+            for i,v in ipairs(draws) do assert(math.abs(v.X-prior[i].X-scroll)<0.00001) end
+            frame=4; look='HeadUp'; projections=0
+            thor.onPostPlayerRender(nil,p,Vector.Zero)
+            assert(projections==0)
+        ''')
+
+    def test_pre_render_refreshes_only_the_current_knife_without_a_room_scan(self):
+        self.run_lua('''
+            local p=player(2); p.TearRange=600
+            local k=club(p); local box=hitbox(k)
+            Isaac.FindByType=function() error('render scanned other knives') end
+            M.onPreKnifeRender(nil,k)
+            assert(k:GetData().cbMjolnirSheet~=nil and box:GetData().cbMjolnirSheet==nil)
+            M.onPreKnifeRender(nil,box)
+            assert(box:GetData().cbMjolnirSheet~=nil)
+            assert(math.abs(box.SpriteScale.X-k.SpriteScale.X*M.swingGrowth(p))<0.00001)
+            p.TearRange=260
+            M.onPreKnifeRender(nil,box)
+            assert(math.abs(box.SpriteScale.X-k.SpriteScale.X*M.swingGrowth(p))<0.00001)
+        ''')
 
     def test_a_familiars_club_is_the_holders_hammer_at_its_share(self):
         # User: "인큐 + 페어도 적용되게 못하나?". Incubus swings its own club, its

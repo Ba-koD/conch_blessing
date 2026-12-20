@@ -128,7 +128,19 @@ C.APPRAISAL_CERTIFICATE = { stage = function(plan, id, n)
     end)
 end }
 
-C.UTILITY_BELT = { stage = function(plan, _, n, index)
+-- Slot contents alone cannot distinguish a clean transfer from a successful
+-- transfer followed by a spurious AddCollectible(0).
+local nullGrants = 0
+if type(ModCallbacks.MC_POST_ADD_COLLECTIBLE) == "number" then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, function(_, id)
+        if id == 0 then nullGrants = nullGrants + 1 end
+    end)
+end
+local function watchBeltTransfer(plan)
+    plan.act(function(_, ctx) ctx.nullGrants = nullGrants end)
+end
+
+C.UTILITY_BELT = { prepare = watchBeltTransfer, stage = function(plan, _, n, index)
     -- A moved active is intentionally kept when the belt is lost. A fresh belt
     -- ownership can move the next primary; a second copy cannot duplicate it.
     if index == 1 or index == 4 then
@@ -138,6 +150,11 @@ C.UTILITY_BELT = { stage = function(plan, _, n, index)
             player:AddCollectible(CollectibleType.COLLECTIBLE_D6, 3, false, ActiveSlot.SLOT_PRIMARY)
         end)
         plan.wait(10)
+    end
+    if type(ModCallbacks.MC_POST_ADD_COLLECTIBLE) == "number" then
+        plan.guard("moving the active never adds item zero", function(_, ctx)
+            return H.expect(nullGrants - ctx.nullGrants, 0)
+        end)
     end
     plan.check("active placement and charge survive stack changes", function(player)
         if n == 0 and index == 4 then

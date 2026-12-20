@@ -3,6 +3,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- Pure presentation shared by real upgrades and conch_morph. Never spawn an
 -- entity: vanilla fire, explosions and Holy Light have native combat behaviour.
 local Visuals = { catalog = require("scripts.upgrade_visual_catalog") }
+local Burst = require("scripts.lib.upgrade_bursts")
 local Devour = require("scripts.lib.upgrade_devour")
 local PickupVisual = require("scripts.lib.upgrade_pickup_visual")
 local Sound = require("scripts.lib.sound_volume")
@@ -80,23 +81,26 @@ local function native(scene, name, path, animation)
     if not scene.assets[name] then scene.assets[name] = sprite(path, animation) end
     return scene.assets[name]
 end
-local function draw(s, x, y, sx, sy, c, rotation)
+local function renderSprite(s, x, y, sx, sy, c, rotation)
     s.Scale = point(sx or 1, sy or sx or 1)
     s.Color = c or color(1, 1, 1, 1)
     s.Rotation = rotation or 0
-    if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(s) end
     s:Render(point(x, y))
+end
+local function draw(s, ...)
+    if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Apply(s) end
+    renderSprite(s, ...)
 end
 local function line(scene, x1, y1, x2, y2, rgb, alpha, width)
     local dx, dy = x2 - x1, y2 - y1
     local length, w = math.sqrt(dx * dx + dy * dy), width or 1
     if length <= 0 then return end
     -- The pixel's pivot is its corner; centre the stroke like a canvas line.
-    draw(asset(scene, "pixel"), x1 + dy / length * w / 2, y1 - dx / length * w / 2, length, w,
+    renderSprite(scene.assets.pixel, x1 + dy / length * w / 2, y1 - dx / length * w / 2, length, w,
         tint(rgb, alpha), math.deg(math.atan(dy, dx)))
 end
 local function rect(scene, x, y, w, h, rgb, alpha)
-    draw(asset(scene, "pixel"), math.floor(x + 0.5), math.floor(y + 0.5),
+    renderSprite(scene.assets.pixel, math.floor(x + 0.5), math.floor(y + 0.5),
         math.max(1, math.floor(w + 0.5)), math.max(1, math.floor(h + 0.5)), tint(rgb, alpha))
 end
 local function ring(scene, x, y, rx, ry, rgb, alpha)
@@ -182,6 +186,11 @@ function Visuals.create(key, pos, sourceVariant, sourceId, startFrame, owner)
         asset(scene, "halo")
         native(scene, "holy", "gfx/1000.019_crack the sky.anm2", "Spotlight")
         native(scene, "glint", "gfx/1000.103_ultragreedbling.anm2", "Bling1")
+    end
+    if effect == "minefield" then
+        native(scene, "mine", "gfx/effects/conch_landmine.anm2", "Fall")
+        native(scene, "explosion", "gfx/1000.001_bomb explosion.anm2", "Explosion")
+        Burst.prepare(scene)
     end
     if effect == "missile" then
         asset(scene, "fire")
@@ -346,7 +355,11 @@ function Visuals.milestones(scene)
     local function dark(f) return string.format("darkness=%.2f", stormAlpha(scene, f)) end
     local function black(f) return string.format("black=%.2f", Devour.black(scene, f, ease)) end
     local function hammerDark(f) return string.format("darkness=%.2f", hammerDarkness(scene, f)) end
-    if e == "lightning" then
+    if e == "wave" then
+        for j, start in ipairs(Burst.pulses) do add("pulse"..j, start) end
+    elseif e == "minefield" then
+        add("first-throw", 3); add("last-throw", 35); add("last-land", 45); add("outer-blast", 65)
+    elseif e == "lightning" then
         add("blackout", 2, dark); add("darkness-full", 18, dark); add("darkness-held", i - 1, dark)
     elseif e == "saturn" then
         for k = 1, #(scene.pets or {}) do add("pet" .. k .. "-appears", 4 + (k - 1) * 8) end
@@ -399,7 +412,8 @@ function Visuals.milestones(scene)
     if e == "void" then
         add("vanished", i + 3, function(f) return string.format("vanish=%.2f", voidVanish(scene, f)) end)
     end
-    if e == "missile" then add("blast-gone", i + 19) end
+    if e == "missile" or e == "minefield" then add("blast-gone", i + 19) end
+    if e == "wave" then add("wave-gone", i + 59) end
     if e == "neglect" then
         add("left-returning", i + 23, function(f) return string.format("darkness=%.2f", neglectDarkness(scene, f)) end)
         add("left-back", i + NEGLECT_RETURN, function(f) return string.format("darkness=%.2f", neglectDarkness(scene, f)) end)
@@ -436,6 +450,37 @@ function Visuals.update(scene)
             soundOnce(scene, "SOUND_THUNDER", 2, 1, 0.65)
         end
         soundOnce(scene, customSound("Conch Upgrade Thunder Strike"), scene.impact, 1, 1)
+    end
+    if effect == "wave" or effect == "minefield" then
+        if effect == "wave" then
+            if scene.frame < scene.impact then
+                for j, at in ipairs(Burst.pulses) do
+                    if scene.frame == at then
+                        local pulse = customSound("Conch Upgrade Wave " .. j)
+                        soundOnce(scene, pulse, at, 1)
+                    end
+                end
+            else
+                soundOnce(scene, customSound("Conch Upgrade Wave Final"), scene.impact, 1)
+            end
+        else
+            if scene.frame < scene.impact then
+                local f = scene.frame
+                if f >= 13 and f <= 45 and f%2 == 1 then
+                    soundOnce(scene, customSound("Conch Upgrade Mine Land"), f, 1)
+                end
+                soundOnce(scene, "SOUND_ROCKET_EXPLOSION", 65, 1)
+                for _, at in ipairs(Burst.beeps) do
+                    if f == at then soundOnce(scene, customSound("Conch Upgrade Mine Beep"), at, 1) end
+                end
+            else
+                soundOnce(scene, "SOUND_ROCKET_EXPLOSION", scene.impact, 1, 0.79)
+            end
+        end
+        if scene.frame >= scene.impact and not scene.shook then
+            scene.shook = true
+            if Game().ShakeScreen then Game():ShakeScreen(3) end
+        end
     end
     -- Cue volumes stay at or below 1: the engine is not relied on to amplify.
     -- Every cue must be audible over gameplay (tests/test_upgrade_sound_levels.py).
@@ -652,7 +697,7 @@ local function screenVeil(scene, rgb, alpha)
     local width, height = screenSize()
     -- Scene-owned drawing only: never change Game:Darken, room colors, or a
     -- persistent backdrop. Cancellation/room change therefore clears at once.
-    draw(asset(scene, "pixel"), 0, 0, width, height, tint(rgb, alpha))
+    renderSprite(scene.assets.pixel, 0, 0, width, height, tint(rgb, alpha))
 end
 
 -- `size` is the side of the soft aperture's square (an even number of
@@ -668,7 +713,7 @@ local function stormDarkness(scene, x, y, alpha, size)
         x1, y1 = math.max(0, x1), math.max(0, y1)
         x2, y2 = math.min(width, x2), math.min(height, y2)
         if x2 > x1 and y2 > y1 then
-            draw(asset(scene, "pixel"), x1, y1, x2 - x1, y2 - y1, c)
+            renderSprite(scene.assets.pixel, x1, y1, x2 - x1, y2 - y1, c)
         end
     end
     -- One soft aperture and four non-overlapping rectangles cover any screen
@@ -692,10 +737,10 @@ local function leftHalfDark(scene, alpha)
     local width, height = screenSize()
     local mid = width / 2
     scene.neglectMid = mid
-    draw(asset(scene, "pixel"), 0, 0, mid - NEGLECT_FEATHER / 2, height, tint({ 0, 0, 0 }, alpha))
+    renderSprite(scene.assets.pixel, 0, 0, mid - NEGLECT_FEATHER / 2, height, tint({ 0, 0, 0 }, alpha))
     for k = 0, NEGLECT_FEATHER / 2 - 1 do
         local fade = 1 - ease(-0.5, NEGLECT_FEATHER / 2 - 0.5, k)
-        draw(asset(scene, "pixel"), mid - NEGLECT_FEATHER / 2 + k * 2, 0, 2, height, tint({ 0, 0, 0 }, alpha * fade))
+        renderSprite(scene.assets.pixel, mid - NEGLECT_FEATHER / 2 + k * 2, 0, 2, height, tint({ 0, 0, 0 }, alpha * fade))
     end
 end
 
@@ -709,6 +754,22 @@ local function drawItem(scene, target, x, y, sx, sy, c, rotation)
     end
 end
 
+-- Strokes, particles and veils all use the same non-replaceable pixel.
+-- One sprite state per ring, with only its rotation and position varying.
+local function stroke(scene, x, y, r, w, rgb, alpha, circle)
+    if alpha <= 0 then return end
+    local pen = scene.assets.pixel
+    local overlap = w * 0.32
+    pen.Color = tint(rgb, alpha)
+    pen.Scale = point((r + 2 * overlap) * circle.chord, w)
+    for _, edge in ipairs(circle) do
+        pen.Rotation = edge.angle
+        pen:Render(point(x + r*edge.x - overlap*edge.dx + w*edge.nx,
+            y + r*edge.y - overlap*edge.dy + w*edge.ny))
+    end
+end
+local burstDraw = { item=drawItem, render=renderSprite, stroke=stroke, rect=rect, color=color, sample=sample, veil=screenVeil }
+
 function Visuals.render(scene)
     local f, effect = scene.frame, scene.profile.effect
     scene.rendered[f] = (scene.rendered[f] or 0) + 1
@@ -720,6 +781,11 @@ function Visuals.render(scene)
     if scene.pickupVisual then
         local center = PickupVisual.center(scene.pickupVisual)
         x, y = center.X, center.Y
+    end
+    if effect == "wave" then return Burst.wave(scene, burstDraw, x, y) end
+    if effect == "minefield" then
+        local pickup = scene.pickupVisual and scene.pickupVisual.pickup
+        return Burst.mines(scene, burstDraw, x, y, pickup and Isaac.WorldToScreen(pickup.Position) or p)
     end
     local fx, fy = x, y
     if scene.profile.anchorX and scene.profile.anchorY then

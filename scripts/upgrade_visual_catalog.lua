@@ -50,7 +50,7 @@ return {
     { key = "WRONG_ANSWER_NOTE" },
     { key = "SEONNYEO" },
     { key = "JEON_WOOCHI" },
-    { key = "LANDMINE" },
+    { key = "LANDMINE", effect = "minefield", impact = 99, duration = 174 },
     { key = "UNDERDOG" },
     { key = "JOBS_BLESSING" },
     { key = "AGING_CURVE" },
@@ -62,7 +62,7 @@ return {
     { key = "PLUNDER" },
     { key = "JANGSEUNG" },
     { key = "RABBIT" },
-    { key = "WAVE" },
+    { key = "WAVE", effect = "wave", impact = 99, duration = 174 },
     -- The whole view darkens, thunder rolls, the hammer falls onto the item and
     -- three bolts strike at once with a flash on the change.
     { key = "MJOLNIR", effect = "hammer", impact = 90, duration = 150 },

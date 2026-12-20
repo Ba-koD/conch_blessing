@@ -1,5 +1,6 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- Decisions: docs/items/earned_stats.md (read before changing this file)
+local TimeGrowth = require("scripts.lib.time_growth")
 local TimerClock = require("scripts.lib.timer_clock")
 ConchBlessing.timelucktrinket = {}
 
@@ -215,79 +216,8 @@ function ConchBlessing.timelucktrinket.onEvaluateCache(_, player, cacheFlag)
 	end
 end
 
--- Update growth and handle drop-reset
-function ConchBlessing.timelucktrinket.onUpdate()
-	if not saveLoaded() then return end
-	local game = Game()
-	local frame = TimerClock.now()
-	local num = game:GetNumPlayers()
-	for i = 0, num - 1 do
-		local p = game:GetPlayer(i)
-		local ps = getPlayerState(p)
-		local has = false
-		local id = getTrinketId()
-		if id then has = p:HasTrinket(id) end
-
-		-- Detect drop (transition from had->not have)
-		if ps.hadTrinketLastFrame and not has then
-			if ConchBlessing.timelucktrinket.data.keepOnDrop then
-				ps.permanentBonus = (ps.permanentBonus or 0.0) + (ps.luckBonus or 0.0)
-				ps.luckBonus = 0.0
-				ps.lastApplied = 0.0
-				saveToSave(p)
-				p:AddCacheFlags(CacheFlag.CACHE_LUCK)
-				p:EvaluateItems()
-				ConchBlessing.printDebug("[Time=Luck] Keep-on-drop: converted to permanent")
-			else
-				ps.luckBonus = 0.0
-				ps.lastApplied = 0.0
-				saveToSave(p)
-				p:AddCacheFlags(CacheFlag.CACHE_LUCK)
-				p:EvaluateItems()
-				ConchBlessing.printDebug("[Time=Luck] Reset on drop")
-			end
-		end
-
-		ps.hadTrinketLastFrame = has
-
-		-- Growth when held and not paused
-		if has then
-			if frame >= ps.pausedUntilFrame then
-				-- the pause after a hit is over: growth starts again
-				if ps.recovering then
-					ps.recovering = nil
-					Hits.recover(p, { "TIME_LUCK" })
-				end
-				local fps = ConchBlessing.timelucktrinket.data.framesPerSecond or 30
-				if fps <= 0 then fps = 30 end
-				-- The engine's trinket multiplier: +1 per normal copy, +2 per golden
-				-- copy, +1 once for Mom's Box.
-				local mult = TrinketUtils.getMultiplier(p, id)
-				if mult <= 0 then goto after_growth end
-				local perSecond = (ConchBlessing.timelucktrinket.data.increasePerSecond or 0) * mult
-				local delta = perSecond / fps
-				ps.luckBonus = ps.luckBonus + delta
-				p:AddCacheFlags(CacheFlag.CACHE_LUCK)
-				p:EvaluateItems()
-				-- Only report when the stack composition changes. This block used to
-				-- fire twice a second for as long as the trinket was held.
-				local logKey = tostring(mult)
-				if ps.lastLogKey ~= logKey then
-				    ps.lastLogKey = logKey
-					if ConchBlessing.Config and ConchBlessing.Config.debugMode then
-						local normalCount, goldenCount, hasMomsBox = TrinketUtils.getTrinketCounts(p, id)
-						ConchBlessing.printDebug("[Time=Luck] perSecond=%.6f perTick=%.6f (mult=%d: normal=%d golden=%d momsBox=%s)",
-							perSecond, delta, mult, normalCount, goldenCount, tostring(hasMomsBox))
-					end
-				end
-				if frame % 90 == 0 then
-					saveToSave(p)
-				end
-				::after_growth::
-			end
-		end
-	end
-end
+TimeGrowth.register(ConchBlessing.timelucktrinket, "TIME_LUCK", "luckBonus",
+    CacheFlag.CACHE_LUCK, getTrinketId, saveToSave)
 
 -- Pause growth on taking damage
 function ConchBlessing.timelucktrinket.onEntityTakeDamage(_, entity, amount, flags, source, countdown)

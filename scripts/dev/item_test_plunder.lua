@@ -1023,7 +1023,26 @@ end)
 
 -- Satan (user design 2026-12-03): his statue and standing up stay the engine's,
 -- then rain, scissors, slam and spin (the cage and the box were dropped). Between
--- patterns he walks at the player.
+-- patterns he stands at the top middle, in front of the door if present.
+-- Measure the room independently of the boss's own destination. The door
+-- slot exists even in a wall with no actual door.
+local function expectedSatanPost(room)
+    local x = room:GetCenterPos().X
+    local nearest, distance
+    if type(room.GetDoor) == "function" and type(room.GetDoorSlotPosition) == "function" then
+        for _, slot in ipairs({ DoorSlot and DoorSlot.UP0 or 1, DoorSlot and DoorSlot.UP1 or 5 }) do
+            local ok, door = pcall(room.GetDoor, room, slot)
+            if ok and door then
+                local pos = room:GetDoorSlotPosition(slot)
+                local gap = math.abs(pos.X - x)
+                if gap <= 80 and (not distance or gap < distance) then nearest, distance = pos, gap end
+            end
+        end
+    end
+    if nearest then return Vector(nearest.X, nearest.Y + 40), "door" end
+    return Vector(x, room:GetTopLeftPos().Y + 60), "wall"
+end
+
 S.add("PLUNDER", "satan_patterns", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         setHealth(player, 4, 4, 0)
@@ -1044,10 +1063,11 @@ S.add("PLUNDER", "satan_patterns", { conditions = true }, function(plan, id)
     end)
     plan.wait(150)
     plan.check("between patterns he stands at the top middle of the room (user request 2026-12-03)", function(_, ctx)
-        local room = Game():GetRoom()
-        local home = Vector(room:GetCenterPos().X, room:GetTopLeftPos().Y + DV().data.satan.home.top)
-        local d = ctx.satan.Ref.Position:Distance(home)
-        return d < 12, string.format("%.0f from the top middle", d)
+        local expected, anchor = expectedSatanPost(Game():GetRoom())
+        local actual = ctx.satan.Ref.Position
+        local d = actual:Distance(expected)
+        return d < 12, string.format("%s expected=%.1f,%.1f actual=%.1f,%.1f distance=%.1f",
+            anchor, expected.X, expected.Y, actual.X, actual.Y, d)
     end)
     forced(plan, "satan", "rain", 8)
     scissorsClose(plan, "scissors")

@@ -157,7 +157,7 @@ class ReuseLeaseTests(unittest.TestCase):
             for _,name in ipairs({'lifecycle','excluded_actives','book_of_virtues','d_infinity'}) do
                 assert(bench.get('cb test utility_belt '..name).reuseGroup=='belt_reversible',name)
             end
-            for _,name in ipairs({'manual_before','manual_after','lost_soul','sacrificial_altar','hallowed_ground','exclusions'}) do
+            for _,name in ipairs({'manual_before','manual_after','lost_soul','sacrificial_altar','hallowed_ground','exclusions','transfer_dust'}) do
                 local def=bench.get('cb test kronos '..name)
                 assert(not def.reuseGroup and #def.resetReason>10,name..' missing actual isolation reason')
             end

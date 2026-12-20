@@ -27,6 +27,14 @@ for line in CATALOG.splitlines():
 def expected_cues(effect, impact):
     """The approved cue schedule: (sound, scheduled frame, volume, pitch)."""
     cues = []
+    if effect == 'wave':
+        cues += [(f'Conch Upgrade Wave {i}', at, 1, 1)
+                 for i, at in enumerate([3, 31, 52, 67, 78, 86, 92, 96], 1)]
+        cues.append(('Conch Upgrade Wave Final', impact, 1, 1))
+    if effect == 'minefield':
+        cues += [('Conch Upgrade Mine Land', at, 1, 1) for at in range(13, 46, 2)]
+        cues += [('Conch Upgrade Mine Beep', at, 1, 1) for at in [73, 79, 85, 90, 94, 97]]
+        cues += [('SOUND_ROCKET_EXPLOSION', 65, 1, 1), ('SOUND_ROCKET_EXPLOSION', impact, 1, .79)]
     if effect == 'lightning':
         cues += [('SOUND_THUNDER', 2, 1, .65), ('Conch Upgrade Thunder Strike', impact, 1, 1)]
     if effect == 'saturn':
@@ -118,7 +126,41 @@ class UpgradePresentationTests(unittest.TestCase):
         self.lua.execute("scene,p,before,after=runFull('%s',%s)" % (key, 'true' if debug else 'false'))
 
     def test_catalog_rows_parsed(self):
-        self.assertEqual(len(ROWS), 14)
+        self.assertEqual(len(ROWS), 16)
+
+    def test_rusted_mine_is_thrown_once_then_blasts_on_the_same_anchor(self):
+        # Inspect actual sprite calls, not just the renderer's own evidence.
+        self.lua.execute('''
+            local s=V.create('LANDMINE',Vector(320,180),100,1)
+            local heights={}
+            for f=1,174 do
+                drawings={};s.frame=f;V.render(s)
+                local dud,blast,normal=nil,nil,0
+                for _,d in ipairs(drawings) do
+                    if d.path=='gfx/effects/conch_landmine.anm2' then
+                        if d.animation:find('Dud',1,true) then
+                            assert(not dud);dud=d
+                        elseif d.animation=='Fall' then normal=normal+1 end
+                    elseif d.animation=='Explosion' and d.scale.X>1 then
+                        assert(not blast);blast=d
+                    end
+                end
+                if f==35 then assert(normal==4,'other throws overlap the last launch') end
+                if f>=35 and f<45 then
+                    assert(dud and dud.animation=='DudFall' and dud.rotation<0,'missing spin at '..f)
+                    local u=(f-35)/10
+                    assert(dud.pos.X==320 and dud.pos.Y==math.floor(158+32*u+.5)-math.floor(128*u*(1-u)+.5))
+                    heights[f]=dud.pos.Y
+                elseif f>=45 and f<99 then
+                    assert(dud and dud.animation==(f<53 and 'DudLand' or 'DudIdle'))
+                    assert(dud.pos.X==320 and dud.pos.Y==190 and dud.rotation==0,'second jump at '..f)
+                else assert(not dud,'stray dud at '..f) end
+                if f>=99 and f<118 then
+                    assert(blast and blast.pos.X==320 and blast.pos.Y==190 and blast.frame==f-99)
+                else assert(not blast) end
+            end
+            assert(heights[39]<heights[35] and heights[44]>heights[35])
+        ''')
 
     def test_neglect_darkens_only_the_left_half_and_returns_gradually(self):
         self.lua.execute('''
@@ -786,6 +828,10 @@ class MorphBenchOracleTests(unittest.TestCase):
             'late milestone': ("TIME_LUCK", "function(_,s) s.marks.hour10=63 end", 'every milestone'),
             'minute hand misses 12 on a tick': ("TIME_POWER", "function(_,s) s.samples.minute[36]=700 end", '6:00 to 12:00'),
             'minute hand changes speed': ("TIME_MONEY", "function(_,s) s.samples.minute[50]=s.samples.minute[50]+6 end", '6:00 to 12:00'),
+            'missing dud flight': ("LANDMINE", "function(_,s) s.samples.lastMine[40]=nil end", 'last mine flies'),
+            'second jump': ("LANDMINE", "function(_,s) s.samples.lastMine[94].y=-36 end", 'last mine flies'),
+            'early explosion': ("LANDMINE", "function(_,s) s.samples.explosions[98]=1 end", 'last mine flies'),
+            'fast last wave': ("WAVE", "function(_,s) s.samples.waveFinal[110]=164 end", 'eight rising pulses'),
             'clock never reaches 12': ("TIME_TEAR", "function(_,s) s.samples.hour[96]=330 end", '6:00 to 12:00'),
             'darkness lifted early': ("DRAGON", "function(_,s) s.samples.darkness[60]=.5 end", 'darkness rises'),
             'item not released': ("DRAGON", "function(_,s) s.pickupVisual.released=false end", 'native result'),

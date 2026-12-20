@@ -22,37 +22,7 @@ EXCEPTIONS={
 }
 # Physical objects whose 3D model is not built yet: April Fools keeps their 2D
 # art until one is (each named with the day it was added).
-PENDING={
- 'gfx/items/collectibles/landmine.png':'3D model not built yet (Landmine, added 2026-11-15)',
- 'gfx/effects/conch_landmine.png':'3D model not built yet (Landmine mine, added 2026-11-15)',
- 'gfx/items/collectibles/underdog.png':'3D model not built yet (Underdog, added 2026-11-15)',
- 'gfx/items/collectibles/jobs_blessing.png':"3D model not built yet (Job's Blessing, added 2026-11-18)",
- 'gfx/items/collectibles/aging_curve.png':'3D model not built yet (Aging Curve, added 2026-11-24)',
- 'gfx/items/collectibles/cereal.png':'3D model not built yet (Cereal, added 2026-11-24)',
- 'gfx/items/pick ups/pickup_conch_cereal.png':'3D model not built yet (Cereal number cereal, added 2026-11-24)',
- 'gfx/items/pick ups/pickup_gebo.png':'3D model not built yet (Gebo, the Cereal rune, added 2026-11-25)',
- 'gfx/ui/conch_cereal_ui.png':'3D model not built yet (Cereal bowl and HUD marks, added 2026-11-24)',
- 'gfx/effects/conch_jangseung_rope.png':'3D model not built yet (Jangseung 금줄, added 2026-11-15)',
- 'gfx/items/collectibles/rainmakers_rose.png':'3D model not built yet (Rose of the Rainmaker, added 2026-11-27)',
- 'gfx/items/collectibles/giveaway.png':'3D model not built yet (Giveaway, added 2026-11-30)',
- 'gfx/items/collectibles/infant_regression.png':'3D model not built yet (Infant Regression, added 2026-12-01)',
- 'gfx/items/collectibles/patch_notes.png':'3D model not built yet (Patch Notes, added 2026-12-02)',
- 'gfx/items/collectibles/plunder.png':'3D model not built yet (Plunder, added 2026-12-02)',
- 'gfx/effects/conch_plunder_lock.png':'3D model not built yet (Plunder lock, added 2026-12-02)',
- 'gfx/items/collectibles/wave.png':'3D model not built yet (Wave, added 2026-12-12)',
- 'gfx/items/collectibles/mjolnir.png':'3D model not built yet (Mjolnir, added 2026-12-16)',
- 'gfx/effects/conch_mjolnir_club.png':'3D model not built yet (Mjolnir hammer on the bone club, added 2026-12-16)',
- 'gfx/effects/conch_mjolnir_orb_tears.png':'3D model not built yet (Mjolnir electric orb tears, added 2026-12-16)',
- 'gfx/effects/conch_mjolnir_strap.png':'3D model not built yet (Mjolnir leather strap, added 2026-12-17)',
- 'gfx/items/collectibles/megingjord.png':'3D model not built yet (Megingjord, added 2026-12-17)',
- 'gfx/items/collectibles/jarngreipr.png':'3D model not built yet (Jarngreipr, added 2026-12-17)',
- 'gfx/effects/conch_mjolnir_storm.png':'3D model not built yet (Stormbreaker on the bone club, added 2026-12-17)',
- 'gfx/effects/conch_mjolnir_storm_cw.png':'3D model not built yet (Stormbreaker turned over for clockwise swings, added 2026-12-17)',
- 'gfx/ui/conch_thor_set.png':'3D model not built yet (Thor set EID/Codex icon, added 2026-12-17)',
- 'gfx/characters/conch_thor_head.png':'3D model not built yet (Thor set costume: eyes and beard, added 2026-12-17)',
- 'gfx/characters/conch_thor_body.png':'3D model not built yet (Thor set costume: cape and armour, added 2026-12-17)',
- 'gfx/effects/conch_mjolnir_storm_planted.png':'3D model not built yet (Stormbreaker planted by its blade, added 2026-12-17)',
-}
+PENDING={}
 
 
 def main():

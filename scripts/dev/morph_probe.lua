@@ -11,12 +11,16 @@ local Visuals = require("scripts.lib.upgrade_visuals")
 
 local Probe = {}
 local PROJECT_SOUNDS = { "Conch Upgrade Thunder Strike", "Conch Upgrade Rain", "Conch Upgrade Clock Tick",
-    "Conch Upgrade Clock Tock", "Conch Upgrade Clock Bell" }
+    "Conch Upgrade Clock Tock", "Conch Upgrade Clock Bell", "Conch Upgrade Mine Land",
+    "Conch Upgrade Mine Beep", "Conch Upgrade Wave Final" }
+for i = 1, 8 do PROJECT_SOUNDS[#PROJECT_SOUNDS+1] = "Conch Upgrade Wave " .. i end
 -- One pending (default animation) item per Magic Conch flag.
 local DEFAULT_KEYS = { positive = "LIVE_EYE", neutral = "ROUND", negative = "FLOOR" }
 local DEFAULT_SOUND = { positive = "SOUND_HOLY", neutral = "SOUND_POWERUP_SPEWER", negative = "SOUND_POWERUP_SPEWER" }
 
 local LOOK = {
+    wave = "eight circular waves accelerate and rise in pitch, then exactly one wider, low wave travels more slowly as the item changes",
+    minefield = "the last rusty mine spins through the same arc as the others, lands under Ipecac, stays planted during the first blast and explodes there on the change, without jumping again",
     lightning = "the room darkens around the item, stays dark, then one close bolt strikes as it changes and the darkness clears",
     saturn = "three pets fade in already riding the tilted ring, speed up and close in while the item turns black, fuse into a golden ring, collapse, and the new item slowly regains its colours",
     rain = "rain falls across a flooding floor, five drops soak the item blue, it changes and dries",
@@ -36,7 +40,15 @@ local function expectedCues(effect, impact)
     local function add(sound, at, volume, pitch)
         list[#list + 1] = { sound = sound, at = at, volume = volume, pitch = pitch or 1, order = #list }
     end
-    if effect == "lightning" then
+    if effect == "wave" then
+        for j, at in ipairs({3,31,52,67,78,86,92,96}) do add("Conch Upgrade Wave " .. j, at, 1) end
+        add("Conch Upgrade Wave Final", impact, 1)
+    elseif effect == "minefield" then
+        for at = 13, 45, 2 do add("Conch Upgrade Mine Land", at, 1) end
+        add("SOUND_ROCKET_EXPLOSION", 65, 1)
+        for _, at in ipairs({73,79,85,90,94,97}) do add("Conch Upgrade Mine Beep", at, 1) end
+        add("SOUND_ROCKET_EXPLOSION", impact, 1, 0.79)
+    elseif effect == "lightning" then
         add("SOUND_THUNDER", 2, 1, 0.65)
         add("Conch Upgrade Thunder Strike", impact, 1)
     elseif effect == "saturn" then
@@ -230,7 +242,52 @@ Probe.colorTrail = colorTrail
 local function effectChecks(plan, key, profile)
     local effect, impact = profile.effect, profile.impact
     local duration = profile.duration or 102
-    if effect == "lightning" then
+    if effect == "wave" then
+        plan.check(key .. ": eight rising pulses and one slower expanding final wave", function(_, ctx)
+            local samples = ctx.scene.samples
+            local starts, speeds = {3,31,52,67,78,86,92,96}, {5.8,6.9,8.1,9.5,11.2,13.3,15.5,18.5}
+            for n, start in ipairs(starts) do
+                local trail = samples["wave"..n] or {}
+                for f = 1, duration do
+                    local distance = (f-start)*speeds[n]
+                    if f >= start and f < 99 and distance < 120+8*n then
+                        if not near(trail[f],10+distance) then return false, "pulse "..n.." radius at "..f end
+                    elseif trail[f] then return false, "extra pulse "..n.." at "..f end
+                end
+            end
+            local final = samples.waveFinal or {}
+            for f = 1, duration do
+                if f >= 99 and f < 158 then
+                    if not near(final[f], 19+4.65*(f-99)) then return false, "final radius at "..f end
+                elseif final[f] then return false, "extra final wave at "..f end
+            end
+            return true, "rise and release checked over all frames"
+        end)
+    elseif effect == "minefield" then
+        plan.check(key .. ": last mine flies, stays under the pedestal and explodes there on the change", function(_, ctx)
+            local samples = ctx.scene.samples
+            local prev, peak = nil, 0
+            for f = 1, duration do
+                local row = (samples.lastMine or {})[f]
+                local count = f < 65 and math.max(0, math.min(17, math.floor((f-1)/2))) or (f < 99 and 1 or 0)
+                local blasts = f >= 65 and f < 84 and 16 or (f >= 99 and f < 118 and 1 or 0)
+                if (samples.mines or {})[f] ~= count or (samples.explosions or {})[f] ~= blasts then
+                    return false, "wrong mine or explosion count at "..f
+                end
+                if f < 35 or f >= 118 then
+                    if row then return false, "stray mine at "..f end
+                elseif not row then return false, "missing last mine at "..f
+                elseif f < 45 then
+                    if row.phase ~= "fall" then return false, "missing throw at "..f end
+                    if prev then peak = math.max(peak, prev-row.y) end
+                    prev = row.y
+                elseif row.phase ~= (f < 99 and "land" or "blast") or row.x ~= 0 or row.y ~= 0 then
+                    return false, "mine moved or exploded off the pedestal at "..f
+                end
+            end
+            return peak > 2, "upward motion "..peak
+        end)
+    elseif effect == "lightning" then
         plan.check(key .. ": darkness rises, holds at full until the strike and clears on it", function(_, ctx)
             local s = ctx.scene
             local ok, detail = sampled(s, "darkness", 18, impact - 1, function(v) return near(v, 0.88, 0.005), "should hold 0.88" end)

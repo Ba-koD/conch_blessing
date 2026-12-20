@@ -19,6 +19,7 @@ load("locale_probe")       -- cb test locale
 load("eid_icon_probe")     -- cb test locale icons (a measurement)
 load("morph_probe")        -- cb test morph
 load("evolution_probe")    -- cb test evolution
+load("perf_probe")        -- cb test perf: resolve before include switches to the next mod
 load("april_fools_probe")  -- cb test april_fools
 load("appraisal_probe")    -- cb test appraisal detail
 load("player_reset_probe") -- cb test player_reset (a measurement)

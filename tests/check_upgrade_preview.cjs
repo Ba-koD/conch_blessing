@@ -7,7 +7,7 @@ const rows=json('upgrade-data');
 const catalogKeys=Array.from(fs.readFileSync('scripts/upgrade_visual_catalog.lua','utf8').matchAll(/\{ key = "([A-Z_]+)"/g),match=>match[1]);
 assert(catalogKeys.length>0);assert.deepEqual(rows.map(row=>row.key),catalogKeys,'Every catalog item has its preview in registry order');new vm.Script(source);
 assert(!/<select\b/.test(html));assert(!/fetch\(|https?:\/\//.test(source));
-async function run(reduced=false){
+async function run(reduced=false,link=null){
  const els=new Map(),frames=new Map(),probe={},audio=[];let next=0,now=0;
  const stage=createCanvas(640,360),ctx=stage.getContext('2d'),calls=[];
  const imageDraw=ctx.drawImage.bind(ctx);ctx.drawImage=(...args)=>{for(const arg of args.slice(1))assert(Number.isFinite(arg));args.transform=ctx.getTransform();calls.push(args);imageDraw(...args);};
@@ -20,15 +20,53 @@ async function run(reduced=false){
  class Image extends CanvasImage{set src(v){this.url=v;pending.push(new Promise((resolve,reject)=>{const cb=this.onload;this.onload=()=>{try{cb?.();resolve();}catch(e){reject(e);}};this.onerror=reject;}));super.src=Buffer.from(v.split(',')[1],'base64');}get src(){return this.url;}}
  class AudioContext{constructor(){audio.push('context');this.destination={};}resume(){return Promise.resolve();}decodeAudioData(b){return Promise.resolve({byteLength:b.byteLength});}createGain(){return {gain:{},connect(){}};}createBufferSource(){const s={connect(){},start(){audio.push('start');},stop(){audio.push('stop');}};return s;}}
  const window={AudioContext,innerWidth:1280,innerHeight:900,events:{},addEventListener(k,f){this.events[k]=f;},matchMedia:()=>({matches:reduced})};
- const document={body:{},events:{},getElementById:el,createElement:t=>t==='canvas'?createCanvas(32,32):make(),addEventListener(k,f){this.events[k]=f;}};
+ const document={documentElement:{classList:{add(){}}},body:{},events:{},getElementById:el,createElement:t=>t==='canvas'?createCanvas(32,32):make(),addEventListener(k,f){this.events[k]=f;}};
  const inject='Object.assign(probe,{drawItem,rainWetness,voidMotes,itemPose,phaseTime,floodLevel,screenShake,soundCues,scenery,animations,duration,selectKronosPets,kronosTiming,ringState,ringPoint,ringBlack,kronosPhase,petCatalog,run:()=>kronosRun,setKronosStyle:(v)=>{kronosStyle=v;choose("KRONOS");},select:(key)=>choose(key),render:(key,t)=>{choose(key);time=t;draw();},setTime:(t)=>{time=t;draw();}});})();';
- vm.runInNewContext(source.replace('})();',inject),{probe,document,window,Image,atob:v=>Buffer.from(v,'base64').toString('binary'),performance:{now:()=>now},
+ vm.runInNewContext(source.replace('})();',inject),{probe,document,window,Image,URLSearchParams,location:link,atob:v=>Buffer.from(v,'base64').toString('binary'),performance:{now:()=>now},
    localStorage:{getItem(){throw Error('unavailable');},setItem(){throw Error('unavailable');}},
    getComputedStyle:e=>e===root?{rowGap:'12'}:{paddingTop:'16',paddingBottom:'16',paddingLeft:'20',paddingRight:'20'},
    requestAnimationFrame:f=>{frames.set(++next,f);return next;},cancelAnimationFrame:id=>frames.delete(id)});
  await Promise.all(pending);await Promise.resolve();assert.equal(audio.length,0,'Initial render is silent');
  function step(ms){now+=ms;const work=[...frames.values()];frames.clear();for(const fn of work)fn(now);}
  function scrub(t){el('upgrade-time').value=String(t);calls.length=0;el('upgrade-time').events.input();}
+ if(link){
+   const key=link.hash.slice(1);
+   assert.equal(el('upgrade-name').textContent,rows.find(r=>r.key===key).name);
+   assert.equal(el('upgrade-status').textContent,'인게임 적용');
+   assert.equal(probe.duration(),5.8);
+   step(10);
+   el('stage-play').events.click({stopPropagation(){}});
+   step(1100);
+   assert.equal(+el('upgrade-time').value,1.1);
+   canvas.events.click();step(100);assert.equal(+el('upgrade-time').value,1.1);
+   scrub(3.3);assert.equal(probe.itemPose(+el('upgrade-time').value).blend,1);
+   canvas.events.click();step(3000);assert.equal(+el('upgrade-time').value,5.8);
+   return;
+ }
+ probe.select('LANDMINE');
+ assert.equal(probe.phaseTime(),3.3);
+ assert.equal(probe.soundCues().length,25);
+ const throws=[];
+ for(let f=0;f<=174;f++){
+   calls.length=0; probe.setTime(f/30);
+   const dud=calls.filter(a=>a[0]===probe.scenery.mineArt&&a[1]>=119);
+   assert.equal(dud.length,Number(f>=35&&f<99),'one rusty mine through flight and landing at '+f);
+   if(dud.length){
+     const d=dud[0],u=Math.min(1,(f-35)/10);
+     assert.equal(d.transform.e,320);
+     assert.equal(d.transform.f,Math.round(160+32*u)-Math.round(128*u*(1-u)),'stationary after landing at '+f);
+     if(f<45){assert.equal(d[1],119);throws.push(d.transform.a);}
+     else assert(d[1]>=136&&Math.abs(d.transform.b)<1e-6,'landed mine cannot rotate again');
+   }
+   assert.equal(probe.itemPose(f/30).blend,Number(f>=99));
+   const blast=calls.some(a=>a[0]===probe.scenery.explosionSheet0);
+   assert.equal(blast,(f>=65&&f<84)||(f>=99&&f<118),'blast frame '+f);
+ }
+ assert.equal(new Set(throws).size,10);
+ probe.select('WAVE');
+ assert.deepEqual(Array.from(probe.soundCues(),a=>Math.round(30*a[0])),[3,31,52,67,78,86,92,96,99]);
+ assert.equal(probe.itemPose(98/30).blend,0);
+ assert.equal(probe.itemPose(99/30).blend,1);
  const cards=el('upgrade-items').children;assert.equal(cards.length,rows.length);
  for(let i=0;i<rows.length;i++){
    cards[i].events.click();assert.equal(frames.size,reduced?0:1);assert.equal(cards.filter(b=>b.attrs['aria-pressed']==='true').length,1);
@@ -220,9 +258,9 @@ async function run(reduced=false){
  el('item-search').value='no such item';el('item-search').events.input({});assert.equal(cards.filter(b=>!b.hidden).length,0);
  el('item-search').value='';el('item-search').events.input({});assert.deepEqual(cards,saved);
  assert.equal(rows.find(row=>row.key==='ATROPOS').applied,false);
- el('filter-applied').events.click();assert.equal(cards.filter(b=>!b.hidden).length,13);assert.equal(el('upgrade-status').textContent,'인게임 적용');
+ el('filter-applied').events.click();assert.equal(cards.filter(b=>!b.hidden).length,16);assert.equal(el('upgrade-status').textContent,'인게임 적용');
  el('item-search').value='연사';el('item-search').events.input({});assert.equal(cards.filter(b=>!b.hidden).length,2);
- el('item-search').value='';el('item-search').events.input({});el('filter-pending').events.click();assert.equal(cards.filter(b=>!b.hidden).length,rows.length-13);assert(el('upgrade-status').textContent.includes('보류'));
+ el('item-search').value='';el('item-search').events.input({});el('filter-pending').events.click();assert.equal(cards.filter(b=>!b.hidden).length,rows.length-16);assert(el('upgrade-status').textContent.includes('보류'));
  el('filter-all').events.click();assert.equal(cards.filter(b=>!b.hidden).length,rows.length);probe.select('SOFLAM');
  el('upgrade-repeat').checked=true;el('upgrade-play').events.click();step(4000);assert.equal(frames.size,1);step(100);assert(Number(el('upgrade-time').value)<.2);
  document.hidden=true;document.events.visibilitychange();assert.equal(frames.size,0);
@@ -233,6 +271,14 @@ async function run(reduced=false){
 (async()=>{
  fs.mkdirSync('.tmp',{recursive:true});
  const result=await run();await run(true);
+ const duo=fs.readFileSync('docs/previews/morph-wave-landmine.html','utf8');
+ const embeds=Array.from(duo.matchAll(/<iframe src="([^"]+)"/g),m=>new URL(m[1].replace(/&amp;/g,'&'),'file:///'));
+ assert.deepEqual(embeds.map(u=>u.hash),['#WAVE','#LANDMINE']);
+ for(const u of embeds){
+   assert.equal(u.pathname,'/item-upgrade-player.html');
+   assert(u.searchParams.has('ingame')&&u.searchParams.has('embed'));
+   await run(false,u);
+ }
  assert.equal(rows.find(r=>r.key==='TIME_TEAR').origin.split(',')[1],fs.readFileSync('../../extracted_resources/resources/gfx/items/trinkets/trinket_039_cancer.png').toString('base64'));
  assert.equal(json('effect-audio').lightning.split(',')[1],fs.readFileSync('resources/sfx/conch_upgrade_thunder_strike.wav').toString('base64'),'Lightning impact uses the same registered nearby strike as the game');
  // Rasterize the Canvas drawing functions directly. This is not a browser,

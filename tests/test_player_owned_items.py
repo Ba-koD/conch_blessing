@@ -339,6 +339,7 @@ class DescriptionReaders(unittest.TestCase):
             modules['scripts.lib.enemy_utils']={}
             modules['scripts.lib.player_hits']={register=function() end,watchFloor=function() end,markBroken=function() end,recover=function() end}
             modules['scripts.lib.isaacscript-common']={}
+            modules['scripts.lib.sound_volume']={volume=function(v) return v end}
             modules['scripts.lib.damage_provenance']={registerCallbacks=function() end}
             Isaac.GetItemIdByName=function(name) return ({['Sealed Demon Sword']=21,Tyrfing=22,['Utility Belt']=23,['Void Dagger']=24})[name] end
             ConchBlessing.Locale.formatPercent=function(v) return v..'%' end

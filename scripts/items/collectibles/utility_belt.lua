@@ -1,5 +1,6 @@
 local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 local RunSaveCache = require("scripts.lib.run_save_cache")
+local Sound = require("scripts.lib.sound_volume")
 ConchBlessing.utilitybelt = {}
 
 local UTILITY_BELT_ID = Isaac.GetItemIdByName("Utility Belt")
@@ -71,14 +72,16 @@ local function moveActiveToPocket(player)
     
     ConchBlessing.printDebug("Utility Belt: Moving item " .. tostring(primaryItem) .. " (charge: " .. tostring(totalCharge) .. ") from PRIMARY to POCKET")
     
-    -- Use isaacscript-common's setActiveItem function to properly move the item
-    -- First, set the item to pocket slot with charge
+    -- The primary setter always adds its argument, even when given 0.
+    -- Confirm the pocket write before removing only the original primary.
     isc:setActiveItem(player, primaryItem, ActiveSlot.SLOT_POCKET, totalCharge)
-    -- Then clear the primary slot (use 0 for NULL)
-    isc:setActiveItem(player, 0, ActiveSlot.SLOT_PRIMARY, 0)
+    if player:GetActiveItem(ActiveSlot.SLOT_POCKET) ~= primaryItem then return false end
+    if player:GetActiveItem(ActiveSlot.SLOT_PRIMARY) == primaryItem then
+        player:RemoveCollectible(primaryItem, false, ActiveSlot.SLOT_PRIMARY)
+    end
     
     -- Play sound effect
-    SFXManager():Play(SoundEffect.SOUND_POWERUP_SPEWER, require("scripts.lib.sound_volume").volume(1.0), 0, false, 1.0, 0)
+    SFXManager():Play(SoundEffect.SOUND_POWERUP_SPEWER, Sound.volume(1.0), 0, false, 1.0, 0)
     
     ConchBlessing.printDebug("Utility Belt: Successfully moved active to pocket slot!")
     return true

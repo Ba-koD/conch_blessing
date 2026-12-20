@@ -193,6 +193,10 @@ class NeglectVisualTests(unittest.TestCase):
         self.lua.execute('''
             for i=1,10 do M.onPrePlayerRender(nil,p,offset) end
             assert(#images==1 and images[1].cleared==10)
+            assert(draws[1].source==draws[10].source and draws[1].destination==draws[10].destination)
+            offset.X=offset.X+1
+            M.onPrePlayerRender(nil,p,offset)
+            assert(draws[11].source~=draws[10].source and draws[11].source.a.X==draws[10].source.a.X+1)
             width,height=853,480
             M.onPrePlayerRender(nil,p,offset); M.onPrePlayerRender(nil,p,offset)
             assert(#images==2 and images[2].width==853 and images[2].height==480)

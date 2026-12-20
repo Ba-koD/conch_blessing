@@ -904,6 +904,7 @@ end
 -- game start, save load, Glowing Hourglass).
 Rune.maps, Rune.mapsFrame = {}, -1
 function Rune.changed()
+    Rune.anyFrame = nil
     Rune.maps = {}
 end
 
@@ -931,10 +932,14 @@ function Rune.boxDouble(player)
     return player and player:HasCollectible(KRONOS_ID) and Rune.room(player).double or 0
 end
 
+function Rune.effectCount(entry, famId)
+    return (entry.counts[famId] or 0) * (1 + entry.box)
+end
+
 function ConchBlessing.kronos._getEffectCount(player, famId)
     if not player then return 0 end
     local entry = Rune.effects(player)
-    return (entry.counts[famId] or 0) * (1 + entry.box)
+    return Rune.effectCount(entry, famId)
 end
 
 -- A player's room-temporary state (player 0's without an argument).
@@ -2991,10 +2996,12 @@ local function getSpawnChance(stacks)
     return math.min(1, SPAWN_CHANCE_PER_STACK * math.max(0, tonumber(stacks) or 0))
 end
 
-local function sumEffectCounts(player, familiarIds)
+local function sumEffectCounts(player, familiarIds, entry)
+    if not player then return 0 end
+    entry = entry or Rune.effects(player)
     local total = 0
     for _, familiarId in ipairs(familiarIds) do
-        total = total + ConchBlessing.kronos._getEffectCount(player, familiarId)
+        total = total + Rune.effectCount(entry, familiarId)
     end
     return total
 end
@@ -3007,8 +3014,9 @@ local function getProjectileBlockCounts(player)
     return counts
 end
 
-local function getProcChance(player, familiarId)
-    return getStackedChance(PROC_CHANCE_PERCENT[familiarId], ConchBlessing.kronos._getEffectCount(player, familiarId))
+local function getProcChance(player, familiarId, entry)
+    if not player then return 0 end
+    return getStackedChance(PROC_CHANCE_PERCENT[familiarId], Rune.effectCount(entry or Rune.effects(player), familiarId))
 end
 
 local function isHostileTarget(npc)
@@ -3023,12 +3031,11 @@ end
 -- a proc, and each proc's output carries its key so nothing it causes re-enters it.
 -- The attack was resolved once for the hit (applyHitEffects); a proc whose
 -- chance is 0, the usual case, costs nothing more.
-local function tryAttackProc(attackEntity, player, provenance, procKey, chance, rngItem, apply)
+local function tryAttackProc(attackEntity, player, provenance, procKey, chance, rngItem)
     if chance <= 0 then return end
     if not DamageProvenance.allowsProc(provenance, procKey) then return end
     if not DamageProvenance.tryClaimAttackProc(attackEntity, procKey) then return end
-    if player:GetCollectibleRNG(rngItem):RandomFloat() >= chance then return end
-    apply(player, provenance)
+    return player:GetCollectibleRNG(rngItem):RandomFloat() < chance
 end
 
 local function spawnPlayerCreep(player, variant, position, provenance, procKey)
@@ -3083,69 +3090,69 @@ local function applyBleed(npc, player)
     npc:AddEntityFlags(EntityFlag.FLAG_BLEED_OUT)
 end
 
-local function applyHitEffects(npc, source, extraSource)
-    -- every effect below needs a player with absorbed abilities; without one,
-    -- skip the attack-provenance lookups each hit would otherwise pay for
-    if not Rune.anyEffects() then return end
-    if not isHostileTarget(npc) then return end
-    local effectCount = ConchBlessing.kronos._getEffectCount
+-- Reuse the same effect-map lifetime as _getEffectCount: a new frame,
+-- ledger edit, room, ownership or Box change discards all derived chances.
+-- Only passive inputs are cached. Each attack still claims and rolls live.
+function Rune.hitEffects(player)
+    if not Rune.hasEffects(player) then return nil end
+    local entry = Rune.effects(player)
+    if entry.hits ~= nil then return entry.hits end
+    local h = {
+        fear = Rune.effectCount(entry, CollectibleType.COLLECTIBLE_LIL_HAUNT) > 0,
+        slow = sumEffectCounts(player, SLOW_FAMILIARS, entry) > 0,
+        flies = getSpawnChance(sumEffectCounts(player, FLY_SPAWN_FAMILIARS, entry)),
+        spiders = getSpawnChance(sumEffectCounts(player, SPIDER_SPAWN_FAMILIARS, entry)),
+        stomp = getProcChance(player, CollectibleType.COLLECTIBLE_DADDY_LONGLEGS, entry),
+        bleed = getProcChance(player, CollectibleType.COLLECTIBLE_MOMS_RAZOR, entry),
+        freeze = getProcChance(player, CollectibleType.COLLECTIBLE_CUBE_BABY, entry),
+        creep = getProcChance(player, CollectibleType.COLLECTIBLE_LIL_SPEWER, entry),
+    }
+    local active = h.fear or h.slow or h.flies > 0 or h.spiders > 0 or h.stomp > 0
+        or h.bleed > 0 or h.freeze > 0 or h.creep > 0
+    entry.hits = active and h or false
+    return entry.hits
+end
 
-    -- One resolution of the attack for every effect below: each one used to
-    -- resolve and merge the attack's provenance again (seven times a hit).
-    local attack, player, provenance = DamageProvenance.getPlayerAttack(source, extraSource)
-    if not (attack and Rune.hasEffects(player)) then return end
+local function applyHitEffects(npc, source, extraSource)
+    if not Rune.anyEffects() then return end
+    local attack, player, provenance, effects = DamageProvenance.getPlayerAttack(source, extraSource, Rune.hitEffects)
+    if not attack or not isHostileTarget(npc) then return end
 
     if DamageProvenance.allowsProc(provenance, STATUS_KEY) then
-        if effectCount(player, CollectibleType.COLLECTIBLE_LIL_HAUNT) > 0 then
+        if effects.fear then
             npc:AddFear(EntityRef(player), STATUS_FRAMES)
         end
-        if sumEffectCounts(player, SLOW_FAMILIARS) > 0 then
+        if effects.slow then
             npc:AddSlowing(EntityRef(player), STATUS_FRAMES, 0.5, Color(0.5, 0.5, 0.5, 1, 0, 0, 0))
         end
     end
 
-    tryAttackProc(attack, player, provenance, FLY_PROC_KEY,
-        getSpawnChance(sumEffectCounts(player, FLY_SPAWN_FAMILIARS)),
-        CollectibleType.COLLECTIBLE_ROTTEN_BABY,
-        function(owner, snapshot)
-            local fly = owner:AddBlueFlies(1, owner.Position, nil)
-            bump("flies")
-            if fly then DamageProvenance.markTriggeredAttack(fly, FLY_PROC_KEY, snapshot, FLY_PROC_KEY) end
-        end)
-    tryAttackProc(attack, player, provenance, SPIDER_PROC_KEY,
-        getSpawnChance(sumEffectCounts(player, SPIDER_SPAWN_FAMILIARS)),
-        CollectibleType.COLLECTIBLE_JUICY_SACK,
-        function(owner, snapshot)
-            local spider = owner:AddBlueSpider(owner.Position)
-            bump("spiders")
-            if spider then DamageProvenance.markTriggeredAttack(spider, SPIDER_PROC_KEY, snapshot, SPIDER_PROC_KEY) end
-        end)
-    tryAttackProc(attack, player, provenance, DADDY_PROC_KEY,
-        getProcChance(player, CollectibleType.COLLECTIBLE_DADDY_LONGLEGS),
-        CollectibleType.COLLECTIBLE_DADDY_LONGLEGS,
-        function(owner, snapshot) daddyStomp(owner, npc.Position, snapshot) end)
-    tryAttackProc(attack, player, provenance, RAZOR_PROC_KEY,
-        getProcChance(player, CollectibleType.COLLECTIBLE_MOMS_RAZOR),
-        CollectibleType.COLLECTIBLE_MOMS_RAZOR,
-        function(owner)
-            if npc:Exists() and not npc:IsDead() then applyBleed(npc, owner) end
-        end)
-    tryAttackProc(attack, player, provenance, CUBE_PROC_KEY,
-        getProcChance(player, CollectibleType.COLLECTIBLE_CUBE_BABY),
-        CollectibleType.COLLECTIBLE_CUBE_BABY,
-        function(owner)
-            if npc:Exists() and not npc:IsDead() then
-                npc:AddFreeze(EntityRef(owner), FREEZE_FRAMES)
-                bump("freezes")
-            end
-        end)
-    tryAttackProc(attack, player, provenance, SPEWER_PROC_KEY,
-        getProcChance(player, CollectibleType.COLLECTIBLE_LIL_SPEWER),
-        CollectibleType.COLLECTIBLE_LIL_SPEWER,
-        function(owner, snapshot)
-            spawnPlayerCreep(owner, EffectVariant.PLAYER_CREEP_RED, npc.Position, snapshot, SPEWER_PROC_KEY)
-            bump("creeps")
-        end)
+    if tryAttackProc(attack, player, provenance, FLY_PROC_KEY, effects.flies, CollectibleType.COLLECTIBLE_ROTTEN_BABY) then
+        local fly = player:AddBlueFlies(1, player.Position, nil)
+        bump("flies")
+        if fly then DamageProvenance.markTriggeredAttack(fly, FLY_PROC_KEY, provenance, FLY_PROC_KEY) end
+    end
+    if tryAttackProc(attack, player, provenance, SPIDER_PROC_KEY, effects.spiders, CollectibleType.COLLECTIBLE_JUICY_SACK) then
+        local spider = player:AddBlueSpider(player.Position)
+        bump("spiders")
+        if spider then DamageProvenance.markTriggeredAttack(spider, SPIDER_PROC_KEY, provenance, SPIDER_PROC_KEY) end
+    end
+    if tryAttackProc(attack, player, provenance, DADDY_PROC_KEY, effects.stomp, CollectibleType.COLLECTIBLE_DADDY_LONGLEGS) then
+        daddyStomp(player, npc.Position, provenance)
+    end
+    if tryAttackProc(attack, player, provenance, RAZOR_PROC_KEY, effects.bleed, CollectibleType.COLLECTIBLE_MOMS_RAZOR)
+        and npc:Exists() and not npc:IsDead() then
+        applyBleed(npc, player)
+    end
+    if tryAttackProc(attack, player, provenance, CUBE_PROC_KEY, effects.freeze, CollectibleType.COLLECTIBLE_CUBE_BABY)
+        and npc:Exists() and not npc:IsDead() then
+        npc:AddFreeze(EntityRef(player), FREEZE_FRAMES)
+        bump("freezes")
+    end
+    if tryAttackProc(attack, player, provenance, SPEWER_PROC_KEY, effects.creep, CollectibleType.COLLECTIBLE_LIL_SPEWER) then
+        spawnPlayerCreep(player, EffectVariant.PLAYER_CREEP_RED, npc.Position, provenance, SPEWER_PROC_KEY)
+        bump("creeps")
+    end
 end
 
 -- ------------------------------------------------------------ hurt effects
@@ -4669,9 +4676,34 @@ local function transferDust(grain, u, hx, hy, bx, by)
     return ax + (ex - ax) * q, ay + (ey - ay) * q, 1 - 0.85 * q, 0.35 + 0.45 * q
 end
 
+-- A grain belongs to one icon or letter. Multiple renders of the same
+-- update can reuse its pose, but only while the camera and player agree.
+-- Keep at most the current pose, including during a long pause.
+function GROUP.drawGrain(sprite, grain, u, cx, cy, bx, by, repeatPose, intact, whole, r, g, b)
+    if not repeatPose or not grain.at then
+        local x, y = cx + grain.hx, cy + grain.hy
+        if u > 0 then
+            local alpha, glow
+            x, y, alpha, glow = transferDust(grain, u, x, y, bx, by)
+            if grain.sparkle then glow = glow + 0.4 end
+            grain.tint = Color(r, g, b, alpha, glow * 0.55, glow * 0.25, glow)
+        else
+            grain.tint = nil
+        end
+        grain.at = Vector(x - grain.ox, y - grain.oy)
+    end
+    if grain.tint then
+        sprite.Color = grain.tint
+    elseif not intact then
+        sprite.Color = whole
+    end
+    sprite:Render(grain.at, grain.topLeft, grain.bottomRight)
+    return not grain.tint
+end
+
 -- Draws the caption with its top centre at `anchor`: whole letters while it is
 -- readable, then each letter's grains on the same dust timeline as the icon.
-local function renderTransferCaption(effect, base, anchor, t)
+local function renderTransferCaption(effect, base, anchor, t, repeatPose)
     local caption = effect.caption
     if not caption or not captionSprite then return end
     local sprite = captionSprite
@@ -4705,20 +4737,8 @@ local function renderTransferCaption(effect, base, anchor, t)
             for _, grain in ipairs(letter.grains) do
                 local u = s - grain.delay
                 if u < grain.flight then
-                    local x, y = cx + grain.hx, cy + grain.hy
-                    if u <= 0 then
-                        if not intact then
-                            sprite.Color = CAPTION.INTACT_COLOR
-                            intact = true
-                        end
-                    else
-                        local alpha, glow
-                        x, y, alpha, glow = transferDust(grain, u, x, y, bx, by)
-                        if grain.sparkle then glow = glow + 0.4 end
-                        sprite.Color = Color(CAPTION.R, CAPTION.G, CAPTION.B, alpha, glow * 0.55, glow * 0.25, glow)
-                        intact = false
-                    end
-                    sprite:Render(Vector(x - grain.ox, y - grain.oy), grain.topLeft, grain.bottomRight)
+                    intact = GROUP.drawGrain(sprite, grain, u, cx, cy, bx, by, repeatPose, intact,
+                        CAPTION.INTACT_COLOR, CAPTION.R, CAPTION.G, CAPTION.B)
                     drawn = drawn + 1
                 end
             end
@@ -4802,8 +4822,9 @@ local function renderTransfer(effect, paused)
     local bob = t > TRANSFER_APPEAR and t < TRANSFER_APPEAR + TRANSFER_HOLD
         and math.sin((t - TRANSFER_APPEAR) * 0.6) or 0
     -- The icon's bottom edge is its centre + 16; the caption hangs just below.
+    local repeatPose = effect.poseTime == t and effect.poseX == base.X and effect.poseY == base.Y
     renderTransferCaption(effect, base,
-        iconCenter + Vector(0, bob + TRANSFER_ICON_SIZE / 2 + CAPTION.GAP), t)
+        iconCenter + Vector(0, bob + TRANSFER_ICON_SIZE / 2 + CAPTION.GAP), t, repeatPose)
 
     if t < TRANSFER_APPEAR + TRANSFER_HOLD then
         local a = math.min(1, t / TRANSFER_APPEAR)
@@ -4828,23 +4849,12 @@ local function renderTransfer(effect, paused)
         for _, grain in ipairs(icon.grains) do
             local u = s - grain.delay
             if u < grain.flight then
-                local x, y = cx + grain.hx, cy + grain.hy
-                if u <= 0 then
-                    if not intact then
-                        sprite.Color = TRANSFER_INTACT_COLOR
-                        intact = true
-                    end
-                else
-                    local alpha, glow
-                    x, y, alpha, glow = transferDust(grain, u, x, y, bx, by)
-                    if grain.sparkle then glow = glow + 0.4 end
-                    sprite.Color = Color(1, 1, 1, alpha, glow * 0.55, glow * 0.25, glow)
-                    intact = false
-                end
-                sprite:Render(Vector(x - grain.ox, y - grain.oy), grain.topLeft, grain.bottomRight)
+                intact = GROUP.drawGrain(sprite, grain, u, cx, cy, bx, by, repeatPose, intact,
+                    TRANSFER_INTACT_COLOR, 1, 1, 1)
             end
         end
     end
+    effect.poseTime, effect.poseX, effect.poseY = t, base.X, base.Y
 end
 
 local function updateTransferEffects()

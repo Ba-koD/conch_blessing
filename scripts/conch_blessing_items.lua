@@ -1907,8 +1907,7 @@ ConchBlessing.ItemData = {
         specials = { normal = 0.006 },
         callbacks = {
             evaluateCache = "timepowertrinket.onEvaluateCache",
-            gameStarted = "timepowertrinket.onGameStarted",
-            update = "timepowertrinket.onUpdate"
+            gameStarted = "timepowertrinket.onGameStarted"
         },
         synergies = {}
     },
@@ -1927,8 +1926,7 @@ ConchBlessing.ItemData = {
         specials = { normal = 0.0066 },
         callbacks = {
             evaluateCache = "timeteartrinket.onEvaluateCache",
-            gameStarted = "timeteartrinket.onGameStarted",
-            update = "timeteartrinket.onUpdate"
+            gameStarted = "timeteartrinket.onGameStarted"
         },
         synergies = {}
     },
@@ -1947,8 +1945,7 @@ ConchBlessing.ItemData = {
         specials = { normal = 0.01 },
         callbacks = {
             evaluateCache = "timelucktrinket.onEvaluateCache",
-            gameStarted = "timelucktrinket.onGameStarted",
-            update = "timelucktrinket.onUpdate"
+            gameStarted = "timelucktrinket.onGameStarted"
         },
         synergies = {}
     },

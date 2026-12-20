@@ -40,6 +40,9 @@ local function spriteOf(entry)
     return door and door:GetSprite() or nil
 end
 local watched = setmetatable({}, { __mode = "k" })
+-- Immutable pose sprites keep the same sheet until a switch or room change.
+-- The mine field alone can own dozens. Do not rescan their layers per update.
+local fixed = setmetatable({}, { __mode = "k" })
 local enabled = false
 local unloading = false
 local warned = false
@@ -144,7 +147,29 @@ local function restore(sprite, layers)
     for id, crop in pairs(crops) do sprite:GetLayer(id):SetCropOffset(Vector(crop.X, crop.Y)) end
 end
 
+-- Costume sprites are separate from player:GetSprite(). The descriptors can
+-- be replaced when a costume is removed or re-equipped. Borrow only for this
+-- call and keep a stable player reference for restoration.
+local costumeOwners = {}
+local heal
+local function visitCostumes(entity, visit)
+    local player = entity and entity:Exists() and entity:ToPlayer()
+    if not player or type(player.GetCostumeSpriteDescs) ~= "function" then return false end
+    local costumes = player:GetCostumeSpriteDescs()
+    if type(costumes) ~= "table" then return false end
+    local found = false
+    for _, desc in ipairs(costumes) do
+        local spr = type(desc.GetSprite) == "function" and desc:GetSprite()
+        if spr and type(spr.GetAllLayers) == "function" and type(spr.GetLayer) == "function" then
+            if visit(spr) then found = true end
+        end
+    end
+    return found
+end
+
 function M.RestoreAll()
+    for _, ref in pairs(costumeOwners) do visitCostumes(ref.Ref, heal) end
+    costumeOwners = {}
     for sprite, layers in pairs(standalone) do
         local ok, err = pcall(restore, sprite, layers)
         if not ok then ConchBlessing.printDebug("[AprilFools] expired sprite: %s", tostring(err)) end
@@ -160,21 +185,37 @@ function M.RestoreAll()
     owned = {}
 end
 
+local function refreshFixed()
+    if enabled then
+        for sprite in pairs(fixed) do M.Apply(sprite) end
+    end
+end
+
 function M.Refresh()
     local nextEnabled = not unloading and Config.IsAprilFools3D()
     if enabled and not nextEnabled then
         M.RestoreAll()
         healUntil = Game():GetFrameCount() + HEAL_UPDATES
     end
-    if nextEnabled and not enabled then plain = {} end
+    local starting = nextEnabled and not enabled
     enabled = nextEnabled
+    if starting then plain = {}; refreshFixed() end
     return enabled
 end
 
 -- Persistent standalone sprites (e.g. EID icons) may be created while off.
 -- Watch keeps them eligible for an immediate setting change without reloading.
-function M.Watch(sprite)
-    if sprite then watched[sprite] = true; M.Apply(sprite) end
+function M.Watch(sprite, fixedLayout)
+    if not sprite then return end
+    if fixedLayout then fixed[sprite] = true else watched[sprite] = true end
+    M.Apply(sprite)
+end
+
+-- Skin selectors must see the canonical sheet even while our companion is
+-- displayed. Only map known catalogue entries, never strip arbitrary suffixes.
+function M.OriginalSheet(actual, sprite)
+    if not enabled and not tostring(actual):lower():find("_af3d", 1, true) then return actual end
+    return reverse[path(actual, sprite)] or actual
 end
 
 local function canInspect(sprite)
@@ -195,7 +236,7 @@ end
 
 -- Off, shortly after the switch: a layer still drawn from one of our 3D
 -- sheets goes back to its original sheet, its crop into its first frame.
-local function heal(sprite)
+heal = function(sprite)
     local dirty, crops = false, {}
     for _, layer in ipairs(sprite:GetAllLayers()) do
         if type(layer.GetSpritesheetPath) == "function" and type(layer.GetLayerID) == "function" then
@@ -321,6 +362,11 @@ local REFRESH_EVERY, nextRefresh = 60, -1
 -- which applies them right before every draw.
 local RECHECK = 30
 
+local function dressCostume(sprite)
+    if enabled then return applyLayers(sprite, {}, "costume") end
+    heal(sprite)
+end
+
 local function world()
     local frame = Game():GetFrameCount()
     if frame >= nextRefresh or frame < nextRefresh - REFRESH_EVERY then
@@ -337,6 +383,12 @@ local function world()
             if not (seen and seen.until_ > frame and seen.type == entity.Type
                 and seen.variant == entity.Variant and seen.subtype == entity.SubType) then
                 M.Apply(entity:GetSprite(), entity)
+                -- Reuse the plain-player recheck interval even with a crowded
+                -- wardrobe. No per-render scans or changes to costume ownership.
+                if EntityType and entity.Type == EntityType.ENTITY_PLAYER and type(entity.ToPlayer) == "function" then
+                    if visitCostumes(entity, dressCostume) then costumeOwners[key] = EntityPtr(entity)
+                    else costumeOwners[key] = nil end
+                end
                 if not enabled then
                     plain[key] = nil
                 elseif owned[key] then
@@ -369,16 +421,16 @@ if ModCallbacks.MC_PRE_CHANGE_ROOM then
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_CHANGE_ROOM, function() M.RestoreAll() end)
 end
 if ModCallbacks.MC_POST_NEW_ROOM then
-    ConchBlessing:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, function() plain = {} end)
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, function() plain = {}; refreshFixed() end)
 end
 ConchBlessing:AddCallback(ModCallbacks.MC_POST_ENTITY_REMOVE, function(_, entity)
     local key = GetPtrHash(entity)
-    owned[key], plain[key] = nil, nil
+    owned[key], plain[key], costumeOwners[key] = nil, nil, nil
 end)
 -- The heal window counts game frames, which start again from 0 in the next
 -- run: a window left open would heal every drawn sprite for that long.
 ConchBlessing:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, function() M.RestoreAll(); enabled, healUntil = false, -1 end)
-ConchBlessing:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function() M.RestoreAll(); healUntil = -1; M.Refresh() end)
+ConchBlessing:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function() M.RestoreAll(); enabled, healUntil = false, -1; M.Refresh() end)
 if ModCallbacks.MC_PRE_MOD_UNLOAD then
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
         if mod == ConchBlessing or mod == ConchBlessing.originalMod then

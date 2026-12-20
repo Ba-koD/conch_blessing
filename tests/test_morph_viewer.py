@@ -13,10 +13,16 @@ from generate_xml import find_matching_brace, parse_lua_file
 ROOT = Path(__file__).resolve().parents[1]
 
 
+with contextlib.redirect_stdout(io.StringIO()):
+    _rows = parse_lua_file(ROOT / 'scripts/conch_blessing_items.lua')
+TRINKET_KEYS = {k: True for k, row in _rows.items() if row.get('type') == 'trinket'}
+
+
 class MorphVisualTests(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime(unpack_returned_tuples=True)
         self.lua.globals().repo = ROOT.as_posix()
+        self.lua.globals().trinkets = self.lua.table_from(TRINKET_KEYS)
         self.lua.execute('''
             package.path=repo..'/?.lua;'..package.path
             -- The host uses package internally for fixture loading. Production
@@ -26,7 +32,9 @@ class MorphVisualTests(unittest.TestCase):
             testModules['scripts.dev.test_bench']={isRunning=function() return benchRunning end}
             package=nil
             callbacks={}; errors={}; messages={}; drawings={}; sounds={}; pitches={}; paused=false; pressed={}
-            soundNames={['Conch Upgrade Thunder Strike']=901,['Conch Upgrade Rain']=902,['Conch Upgrade Clock Tick']=903,['Conch Upgrade Clock Tock']=904,['Conch Upgrade Clock Bell']=905}
+            soundNames={['Conch Upgrade Thunder Strike']=901,['Conch Upgrade Rain']=902,['Conch Upgrade Clock Tick']=903,['Conch Upgrade Clock Tock']=904,['Conch Upgrade Clock Bell']=905,
+                ['Conch Upgrade Wave Final']=906,['Conch Upgrade Mine Land']=907,['Conch Upgrade Mine Beep']=908}
+            for i=1,8 do soundNames['Conch Upgrade Wave '..i]=910+i end
             ModCallbacks={MC_POST_UPDATE=1,MC_POST_RENDER=2,MC_POST_NEW_ROOM=3,MC_POST_GAME_STARTED=4,
                 MC_PRE_GAME_EXIT=5,MC_EXECUTE_CMD=6,MC_INPUT_ACTION=7,MC_PRE_BACKDROP_RENDER_WATER=8,
                 MC_POST_BACKDROP_PRE_RENDER_WALLS=9,MC_PRE_BACKDROP_RENDER_WALLS=10}
@@ -164,7 +172,7 @@ class MorphVisualTests(unittest.TestCase):
                     if drawFails then error('render failure') end
                     assert(p.X==p.X and p.Y==p.Y)
                     if self.Scale then assert(self.Scale.X==self.Scale.X and self.Scale.Y==self.Scale.Y) end
-                    drawings[#drawings+1]={sheet=self.sheet,path=self.path,frame=self.frame,pos=p,alpha=self.Color.A,
+                    drawings[#drawings+1]={sheet=self.sheet,path=self.path,animation=self.animation,frame=self.frame,pos=p,alpha=self.Color.A,
                         scale=self.Scale,rotation=self.Rotation,color=self.Color}
                 end
                 return s
@@ -182,8 +190,9 @@ class MorphVisualTests(unittest.TestCase):
             end
             V=require('scripts.lib.upgrade_visuals')
             for i,row in ipairs(V.catalog) do
-                ConchBlessing.ItemData[row.key]={id=1000+i,type=i>=24 and 'trinket' or 'passive',
-                    flag='positive',origin={id=i,type=i>=24 and 'trinket' or 'collectible'}}
+                local trinket=trinkets[row.key]
+                ConchBlessing.ItemData[row.key]={id=1000+i,type=trinket and 'trinket' or 'passive',
+                    flag='positive',origin={id=i,type=trinket and 'trinket' or 'collectible'}}
             end
             function pickup(id)
                 local p={Position=Vector(320,180),SpriteOffset=Vector(0,0),Variant=100,SubType=id or 1,alive=true,sprite=Sprite()}
@@ -193,6 +202,54 @@ class MorphVisualTests(unittest.TestCase):
                 return p
             end
             T=require('scripts.template'); ConchBlessing.template=T
+        ''')
+
+    def test_bursts_bound_render_work_and_keep_closed_concentric_crests(self):
+        self.lua.execute('''
+            local s=V.create('WAVE',Vector(320,180))
+            local calls, draws, strokes = 0,0,0
+            ConchBlessing.AprilFools={Apply=function(sp)
+                assert(sp~=s.assets.pixel and sp~=s.assets.explosion)
+                calls=calls+1
+            end}
+            for f=1,s.duration do
+                drawings={};s.frame=f;V.render(s)
+                draws=draws+#drawings
+                -- Check rendered strip geometry, not renderer sample counters.
+                -- The final crest travels from radius 19 to 288.7.
+                if f>=99 and f<158 then
+                    local r=19+(f-99)*4.65
+                    local first,prev,edges=nil,nil,0
+                    for _,d in ipairs(drawings) do
+                        if d.scale.Y>=16 and d.scale.Y<=23 and d.color.R==64/255 then
+                            local a=math.rad(d.rotation)
+                            local u,v=math.cos(a),math.sin(a)
+                            local w,len=d.scale.Y,d.scale.X
+                            local x,y=d.pos.X-320-v*w/2,d.pos.Y-158+u*w/2
+                            local mx,my=x+u*len/2,y+v*len/2
+                            assert(math.abs(math.sqrt(mx*mx+my*my)-r)<.36, 'radius drift at '..f)
+                            local trim=len*.32*w/(r+.64*w)
+                            local px,py=x+u*trim,y+v*trim
+                            if prev then
+                                assert(math.abs(px-prev[1])+math.abs(py-prev[2])<1e-6)
+                            else first={px,py} end
+                            prev={x+u*(len-trim),y+v*(len-trim)}
+                            edges=edges+1
+                        end
+                    end
+                    assert(edges>=16 and edges<=64 and math.abs(first[1]-prev[1])+math.abs(first[2]-prev[2])<1e-6)
+                    strokes=strokes+1
+                end
+            end
+            assert(strokes==59 and draws<32000 and calls==s.duration)
+            calls=0
+            s=V.create('LANDMINE',Vector(320,180))
+            local sp=s.assets.explosion
+            local set=sp.SetFrame
+            local frames=0
+            function sp:SetFrame(...) frames=frames+1;set(self,...) end
+            for f=1,s.duration do drawings={};s.frame=f;V.render(s) end
+            assert(calls<=2*s.duration and frames==38)
         ''')
 
     def test_all_profiles_render_every_tick_without_entities_or_run_commands(self):
@@ -205,7 +262,7 @@ class MorphVisualTests(unittest.TestCase):
                     s.frame=f; V.renderFloor(s); V.render(s)
                 end
             end
-            assert(applied==14 and #errors==0 and #drawings>1000)
+            assert(applied==16 and #errors==0 and #drawings>1000)
         ''')
 
     def test_hidden_item_layer_holds_until_commit_without_hiding_pedestal(self):
@@ -823,7 +880,7 @@ class MorphVisualTests(unittest.TestCase):
         for index, row in enumerate(rows, 1):
             self.assertEqual(row['key'], catalog[index].key)
             self.assertEqual(row['applied'], bool(catalog[index].effect))
-        self.assertEqual(sum(row['applied'] for row in rows), 14)
+        self.assertEqual(sum(row['applied'] for row in rows), 16)
         self.assertFalse(next(row['applied'] for row in rows if row['key'] == 'ATROPOS'))
         self.assertIn('id="filter-applied"', html)
         self.assertIn('id="filter-pending"', html)
@@ -1410,7 +1467,9 @@ class MorphVisualTests(unittest.TestCase):
             for _,e in pairs(errors) do if tostring(e):find('Thunder Strike',1,true) then reported=reported+1 end end
             assert(reported==1, 'missing strike reported once')
             testModules['scripts.lib.upgrade_visuals']=nil; V=require('scripts.lib.upgrade_visuals')
-            soundNames={['Conch Upgrade Thunder Strike']=901,['Conch Upgrade Rain']=902,['Conch Upgrade Clock Tick']=903,['Conch Upgrade Clock Tock']=904,['Conch Upgrade Clock Bell']=905}
+            soundNames={['Conch Upgrade Thunder Strike']=901,['Conch Upgrade Rain']=902,['Conch Upgrade Clock Tick']=903,['Conch Upgrade Clock Tock']=904,['Conch Upgrade Clock Bell']=905,
+                ['Conch Upgrade Wave Final']=906,['Conch Upgrade Mine Land']=907,['Conch Upgrade Mine Beep']=908}
+            for i=1,8 do soundNames['Conch Upgrade Wave '..i]=910+i end
         ''')
         self.viewer()
         self.lua.execute('''

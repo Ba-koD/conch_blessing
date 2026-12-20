@@ -297,6 +297,56 @@ def clock_bell(seed=0xB31):
     return [v * .95 for v in normalized(out)]
 
 
+def morph_cues():
+    """One non-looping sample per event. Short tails end before the next attack.
+
+    Bake the approved pitch ramp into the individual clips: high playback
+    rates are not portable and a single long soundtrack would run on after
+    cancelling an upgrade. The shot samples themselves are left untouched.
+    """
+    import numpy as np
+
+    def save(name, values, db):
+        samples = louder(values.tolist(), db)
+        write_wav(SFX / f'conch_upgrade_{name}.wav', samples)
+
+    beats = (3, 31, 52, 67, 78, 86, 92, 96, 99)
+    for i, peak in enumerate((139, 165, 196, 233, 277, 330, 416, 524)):
+        with wave.open(str(SFX / f'conch_wave_{i % 4 + 1}.wav'), 'rb') as source:
+            assert (source.getnchannels(), source.getframerate(), source.getsampwidth()) == (1, SAMPLE_RATE, 2)
+            original = np.frombuffer(source.readframes(source.getnframes()), dtype='<i2') / 32768.
+        if not i:
+            first = original
+        rate = peak / (176, 166, 186, 173)[i % 4]
+        n = (beats[i + 1] - beats[i]) * SAMPLE_RATE // 30
+        note = np.interp(np.arange(0, len(original)-1, rate), np.arange(len(original)), original)[:n]
+        fade = min(len(note) // 3, 1700)
+        note[-fade:] *= np.cos(np.linspace(0, np.pi/2, fade)) ** 2
+        save(f'wave_{i+1}', note, -14)
+
+    # The same low Wave take plus a short onset and a long, quieter resonance.
+    t = np.arange(int(1.64 * SAMPLE_RATE)) / SAMPLE_RATE
+    def env(decay):
+        return (1 - np.exp(-t/.003)) * np.exp(-t/decay)
+    phase = 2*np.pi*(110*t + 2.1*(1-np.exp(-t/.021)))
+    noise = np.random.default_rng(27).standard_normal(len(t))
+    air = np.convolve(noise, np.hanning(29)/np.sum(np.hanning(29)), 'same')
+    hit = (.76*np.sin(phase) + .21*np.sin(2*phase) + .11*np.sin(3*phase))*env(.078) + .71*air*env(.038)
+    hit += (.29*np.sin(2*np.pi*110*t) + .11*np.sin(2*np.pi*165*t))*env(.44)
+    hit += 1.35*np.interp(t*SAMPLE_RATE*110/176, np.arange(len(first)), first, right=0)
+    hit[-8200:] *= np.cos(np.linspace(0, np.pi/2, 8200)) ** 2
+    save('wave_final', hit, -6)
+
+    # A short metal landing followed, after the first blast, by the dud alarm.
+    t = np.arange(2800) / SAMPLE_RATE
+    click = np.sin(t*418*2*np.pi)*np.exp(-43*t) + .5*np.sin(t*673*2*np.pi)*np.exp(-92*t)
+    click += np.random.default_rng(418).standard_normal(len(t))*.7*np.exp(-250*t)
+    click[:60] *= np.linspace(0, 1, 60)
+    click[-360:] *= np.linspace(1, 0, 360)
+    save('mine_land', click, -15)
+    save('mine_beep', np.sin(t*1040*2*np.pi)*np.sin(np.linspace(0, np.pi, len(t)))**2, -16)
+
+
 def write_wav(path, samples):
     with wave.open(str(path), 'wb') as out:
         out.setnchannels(1)
@@ -309,6 +359,7 @@ def write_wav(path, samples):
 if __name__ == '__main__':
     DEST.mkdir(parents=True, exist_ok=True)
     SFX.mkdir(parents=True, exist_ok=True)
+    morph_cues()
     write_wav(SFX / 'conch_upgrade_thunder_strike.wav', louder(thunder_strike(), STRIKE_LEVEL))
     write_wav(SFX / 'conch_upgrade_clock_tick.wav', louder(clock_tick(), TICK_LEVEL))
     write_wav(SFX / 'conch_upgrade_clock_tock.wav', louder(clock_tock(), TOCK_LEVEL))

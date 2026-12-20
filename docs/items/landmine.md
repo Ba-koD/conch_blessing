@@ -31,6 +31,7 @@ User decisions, verbatim text and engine facts for Landmine. Read before changin
 
 ## Text and art
 
+- The [upgrade presentation](../previews/morph-wave-landmine.html) uses the B ending. Throw the rusted mine in the same spinning arc as the others. It lands directly under Ipecac and stays planted through the surrounding blasts. Its own explosion at that exact spot changes the item. No second jump. The mines and explosions are cosmetic sprites.
 - Korean EID, kept verbatim: a line or part marked a first draft is ours and may be reworded; the rest stays word for word, and a decision that changes a number changes only that number.
   - '{{Range}} 고정 사거리 +40, {{Damage}} 공격력 x0.33, {{Tears}} 연사 x0.8, {{Shotspeed}} 탄속 -0.2'
   - '공격이 눈물로 고정되고, 눈물마다 지뢰를 2번 뿌립니다({{Luck}} 행운 5마다 +1번)'

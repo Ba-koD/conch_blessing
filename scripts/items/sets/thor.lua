@@ -744,9 +744,7 @@ end
 
 local function headOf(player)
     local s = player:GetSprite()
-    local anim = type(s.GetOverlayAnimation) == "function" and s:GetOverlayAnimation() or ""
-    local frame = type(s.GetOverlayFrame) == "function" and s:GetOverlayFrame() or 0
-    return anim, frame
+    return type(s.GetOverlayAnimation) == "function" and s:GetOverlayAnimation() or ""
 end
 
 -- The eyes' middles on screen for the player drawn at `at`: where the engine
@@ -772,10 +770,7 @@ end
 -- (user: "E2로 해줄수있나 빛나는 눈?"): off each eye's outer top corner (3
 -- out, 1.5 up from its middle) a short bolt outward and a little up, drawn
 -- anew every 2 updates two times in three (in the surge nine in ten, longer).
-local function drawEyes(player, at, st, now)
-    local anim = headOf(player)
-    local pixel = pixelSprite()
-    local eyes = eyesAt(player, at)
+local function drawEyes(pixel, anim, eyes, st, now)
     if not pixel or not eyes then return end
     local step = now // 2
     for i, e in ipairs(eyes) do
@@ -795,12 +790,17 @@ end
 local function drawTrail(pixel, st)
     local d = T.data
     local trail = st.trail
+    local prev1, prev2
     for i = 2, #trail do
         local a, b = trail[i - 1], trail[i]
         if a.anim == b.anim and #a.eyes == #b.eyes then
             local alpha = 0.12 + 0.75 * i / #trail
             for k = 1, #a.eyes do
-                local p, q = Isaac.WorldToScreen(a.eyes[k]), Isaac.WorldToScreen(b.eyes[k])
+                -- Reuse only the shared endpoint of consecutive segments
+                -- in this pass. The next pass may use a different camera.
+                local p = (k == 1 and prev1 or (k == 2 and prev2)) or Isaac.WorldToScreen(a.eyes[k])
+                local q = Isaac.WorldToScreen(b.eyes[k])
+                if k == 1 then prev1 = q elseif k == 2 then prev2 = q end
                 if p:Distance(q) >= 0.5 then
                     pixel.Color = shade(d.mid, alpha * 0.35)
                     lineXY(pixel, p.X, p.Y, q.X, q.Y, 3)
@@ -808,6 +808,8 @@ local function drawTrail(pixel, st)
                     lineXY(pixel, p.X, p.Y, q.X, q.Y, 1)
                 end
             end
+        else
+            prev1, prev2 = nil, nil
         end
     end
     pixel.Color = Color(1, 1, 1, 1)
@@ -861,30 +863,29 @@ function T.onPostPlayerRender(_, player, offset)
     local st = stateOf(player)
     local now = Isaac.GetFrameCount()
     local at = drawnAt(player, offset)
-    if lookShown() then
-        if wrapped(st) then
-            local pixel = pixelSprite()
-            if pixel then drawStrands(pixel, at, Game():GetFrameCount(), true, player.SpriteScale, T.data.coilStrands, coil) end
-        end
-        drawEyes(player, at, st, now)
-        -- the trail's spots, in the world, once an update
+    local look, pixel = lookShown(), pixelSprite()
+    if look then
         local game = Game():GetFrameCount()
+        if wrapped(st) and pixel then
+            drawStrands(pixel, at, game, true, player.SpriteScale, T.data.coilStrands, coil)
+        end
+        local anim, eyes = headOf(player), eyesAt(player, at)
+        drawEyes(pixel, anim, eyes, st, now)
+        -- the trail's spots, in the world, once an update
         if st.trailFrame ~= game then
             st.trailFrame = game
-            local eyes = eyesAt(player, at)
             if eyes then
                 local spots = {}
                 for i, e in ipairs(eyes) do spots[i] = Isaac.ScreenToWorld(e) end
-                st.trail[#st.trail + 1] = { anim = (headOf(player)), eyes = spots }
+                st.trail[#st.trail + 1] = { anim = anim, eyes = spots }
                 while #st.trail > T.data.trailLength do table.remove(st.trail, 1) end
             else
                 st.trail = {}
             end
         end
     end
-    local pixel = pixelSprite()
     if not pixel then return end
-    if lookShown() then drawTrail(pixel, st) end
+    if look then drawTrail(pixel, st) end
     drawGauge(pixel, at, st, now)
 end
 

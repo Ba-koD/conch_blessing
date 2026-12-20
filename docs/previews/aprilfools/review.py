@@ -74,13 +74,17 @@ function shader(type,src){const s=gl.createShader(type);gl.shaderSource(s,src);g
 const vs=`#version 300 es
 in vec3 pos;in vec3 nor;uniform vec3 pivot;uniform float yaw;uniform float pitch;uniform float aspect;out vec3 n;
 vec3 rotate(vec3 p){float c=cos(yaw),s=sin(yaw);vec3 q=vec3(c*p.x+s*p.z,p.y,-s*p.x+c*p.z);return vec3(q.x,cos(pitch)*q.y-sin(pitch)*q.z,sin(pitch)*q.y+cos(pitch)*q.z);}
-void main(){vec3 p=rotate(pos-pivot)+pivot;n=rotate(nor);gl_Position=vec4(p.x/(17.*aspect),p.y/17.,-p.z/80.,1.);}`;
+void main(){vec3 p=rotate(pos-pivot)+pivot;n=rotate(nor);gl_Position=vec4(p.x/(17.*max(1.,aspect)),p.y*min(1.,aspect)/17.,-p.z/80.,1.);}`;
 const fs=`#version 300 es
 precision highp float;in vec3 n;uniform vec4 color;uniform float metal;uniform float rough;out vec4 pixel;
 void main(){vec3 N=normalize(n),L=normalize(vec3(-.55,.8,1.)),V=vec3(0,0,1);float diffuse=max(0.,dot(N,L));float spec=pow(max(0.,dot(N,normalize(L+V))),mix(75.,8.,rough));vec3 c=color.rgb*(.25+.7*diffuse+.17*max(0.,N.x)) + mix(vec3(1),color.rgb,metal)*spec*.55;pixel=vec4(c,color.a);}`;
-let program;
-function initGL(){if(!gl)throw Error('이 브라우저는 WebGL 2를 지원하지 않습니다.');program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vs));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);}
+let program,dirty=true,shown=-1;
+const uniforms={};
+function initGL(){if(!gl)throw Error('이 브라우저는 WebGL 2를 지원하지 않습니다.');program=gl.createProgram();gl.attachShader(program,shader(gl.VERTEX_SHADER,vs));gl.attachShader(program,shader(gl.FRAGMENT_SHADER,fs));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+ for(const name of ['pivot','yaw','pitch','aspect','color','metal','rough'])uniforms[name]=gl.getUniformLocation(program,name);
+ gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);}
 function load(key){
+ dirty=true;shown=-1;
  for(const d of draws){gl.deleteVertexArray(d.vao);for(const b of d.buffers)gl.deleteBuffer(b)}draws=[];
  const entry=data[key],raw=bytes(entry.glb),dv=new DataView(raw.buffer),jsonLength=dv.getUint32(12,true);pivot=entry.pivot||[0,0,0];frontPitch=(entry.pitch||0)*Math.PI/180;pitch=frontPitch;
  model=JSON.parse(new TextDecoder().decode(raw.slice(20,20+jsonLength)));const bin=raw.slice(28+jsonLength);
@@ -95,12 +99,35 @@ function load(key){
  $('name').textContent=key;$('stats').textContent=triangles.toLocaleString()+' triangles · '+draws.length+' materials';
  $('original').src='data:image/png;base64,'+entry.original;$('still').src='data:image/png;base64,'+entry.still;$('spin').style.setProperty('--sheet','url(data:image/png;base64,'+entry.spin+')');yaw=0;
 }
-function frame(t){const dt=Math.min((t-last)/1000,.1);last=t;if(playing){yaw+=dt*2*Math.PI*15/32}const canvas=$('view'),dpr=Math.min(devicePixelRatio,2);canvas.width=Math.round(canvas.clientWidth*dpr);canvas.height=Math.round(canvas.clientHeight*dpr);gl.viewport(0,0,canvas.width,canvas.height);gl.clearColor(.13,.145,.18,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.useProgram(program);gl.uniform3fv(gl.getUniformLocation(program,'pivot'),pivot);for(const [k,v]of Object.entries({yaw,pitch,aspect:canvas.width/canvas.height}))gl.uniform1f(gl.getUniformLocation(program,k),v);
- for(const d of draws){gl.depthMask(d.mat.baseColorFactor[3]>=1);gl.bindVertexArray(d.vao);gl.uniform4fv(gl.getUniformLocation(program,'color'),d.mat.baseColorFactor);gl.uniform1f(gl.getUniformLocation(program,'metal'),d.mat.metallicFactor);gl.uniform1f(gl.getUniformLocation(program,'rough'),d.mat.roughnessFactor);gl.drawElements(gl.TRIANGLES,d.count,gl.UNSIGNED_INT,0)}gl.depthMask(true);$('spin').style.backgroundPosition=(-Math.floor(((yaw/(2*Math.PI))%1+1)%1*32)*128)+'px 0';requestAnimationFrame(frame)}
-let drag=null;$('view').onpointerdown=e=>{drag=[e.clientX,e.clientY];$('view').setPointerCapture(e.pointerId)};$('view').onpointermove=e=>{if(!drag)return;yaw+=(e.clientX-drag[0])*.009;pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.clientY-drag[1])*.009));drag=[e.clientX,e.clientY]};$('view').onpointerup=()=>drag=null;
-$('pause').onclick=()=>{playing=!playing;$('pause').textContent=playing?'회전 멈추기':'회전 재생'};$('front').onclick=()=>{yaw=0;pitch=frontPitch;playing=false;$('pause').textContent='회전 재생'};
+function frame(t){
+ const dt=Math.min((t-last)/1000,.1);last=t;
+ const canvas=$('view'),dpr=Math.min(devicePixelRatio,2);
+ const w=Math.max(1,Math.round(canvas.clientWidth*dpr)),h=Math.max(1,Math.round(canvas.clientHeight*dpr));
+ if(canvas.width!==w||canvas.height!==h){
+  canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);dirty=true;
+ }
+ if(playing){yaw+=dt*2*Math.PI*15/32;dirty=true}
+ if(dirty){
+  dirty=false;
+  gl.clearColor(.13,.145,.18,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  gl.uniform3fv(uniforms.pivot,pivot);gl.uniform1f(uniforms.yaw,yaw);
+  gl.uniform1f(uniforms.pitch,pitch);gl.uniform1f(uniforms.aspect,w/h);
+  for(const d of draws){
+   gl.depthMask(d.mat.baseColorFactor[3]>=1);gl.bindVertexArray(d.vao);
+   gl.uniform4fv(uniforms.color,d.mat.baseColorFactor);gl.uniform1f(uniforms.metal,d.mat.metallicFactor);
+   gl.uniform1f(uniforms.rough,d.mat.roughnessFactor);gl.drawElements(gl.TRIANGLES,d.count,gl.UNSIGNED_INT,0);
+  }
+  gl.depthMask(true);
+  const index=Math.floor(((yaw/(2*Math.PI))%1+1)%1*32);
+  if(index!==shown){shown=index;$('spin').style.backgroundPosition=(-index*128)+'px 0'}
+ }
+ requestAnimationFrame(frame);
+}
+let drag=null;$('view').onpointerdown=e=>{drag=[e.clientX,e.clientY];$('view').setPointerCapture(e.pointerId)};$('view').onpointermove=e=>{if(!drag)return;dirty=true;yaw+=(e.clientX-drag[0])*.009;pitch=Math.max(-1.4,Math.min(1.4,pitch+(e.clientY-drag[1])*.009));drag=[e.clientX,e.clientY]};$('view').onpointerup=()=>drag=null;
+$('pause').onclick=()=>{playing=!playing;$('pause').textContent=playing?'회전 멈추기':'회전 재생'};$('front').onclick=()=>{dirty=true;yaw=0;pitch=frontPitch;playing=false;$('pause').textContent='회전 재생'};
 $('download').onclick=()=>{const key=$('select').value,url=URL.createObjectURL(new Blob([bytes(data[key].glb)],{type:'model/gltf-binary'})),a=document.createElement('a');a.href=url;a.download=key+'.glb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)};
-(async()=>{try{initGL();const stream=new Blob([bytes(packed)]).stream().pipeThrough(new DecompressionStream('gzip'));data=JSON.parse(await new Response(stream).text());for(const key of Object.keys(data)){const o=new Option(key,key);$('select').append(o)}$('select').value='conch_pearl';$('select').onchange=()=>load($('select').value);load('conch_pearl');requestAnimationFrame(frame)}catch(e){$('error').textContent=e.message}})();
+(async()=>{try{initGL();const stream=new Blob([bytes(packed)]).stream().pipeThrough(new DecompressionStream('gzip'));data=JSON.parse(await new Response(stream).text());for(const key of Object.keys(data)){const o=new Option(key,key);$('select').append(o)}const preferred=location.hash.slice(1);
+$('select').value=Object.hasOwn(data,preferred)?preferred:'mjolnir';$('select').onchange=()=>load($('select').value);load($('select').value);requestAnimationFrame(frame)}catch(e){$('error').textContent=e.message}})();
 </script></html>'''
 
 if __name__=='__main__':main()

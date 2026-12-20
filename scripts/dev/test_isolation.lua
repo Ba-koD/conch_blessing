@@ -13,9 +13,10 @@ function M.group(key)
     if key=="UTILITY_BELT" then return "belt_reversible" end
     return "reversible_stats"
 end
--- These cases deliberately mutate native state that removing Kronos cannot undo.
+-- Isolate cases with irreversible native changes or a pristine starting-state requirement.
 -- Every other familiar case is admitted through the same real cleanup contract.
 local kronosSeparate = {
+    transfer_dust="queued absorption and return captions can outlive inventory cleanup and play before the measured caption",
     conversions="conversion stress acquires vanilla health/transformations and pickup rewards",
     exclusions="excluded familiars include Dead Cat lives and Strawman player state",
     buddy_in_a_box="floor pick expiry changes the native floor",

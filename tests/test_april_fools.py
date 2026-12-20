@@ -55,6 +55,63 @@ class AppearanceTests(unittest.TestCase):
 
     def run_lua(self,text):self.lua.execute(text)
 
+    def test_fixed_pose_is_checked_only_on_transitions_and_keeps_foreign_changes(self):
+        self.run_lua('''
+            local path='gfx/effects/conch_landmine.png'
+            local mine=sprite(path)
+            local scans=0
+            function mine:GetAllLayers() scans=scans+1;return {self.layer} end
+            A.Watch(mine,true)
+            assert(scans==0)
+            Isaac={GetRoomEntities=function() return {} end}
+            function Game() return {GetFrameCount=function() return tick end,
+                GetRoom=function() return {GetDoor=function() return nil end} end} end
+            ConchBlessing.Config.aprilFools3D='on';A.Refresh()
+            local active=mine.layer.path
+            assert(active=='gfx/effects/conch_landmine_af3d.png' and A.OriginalSheet(active)==path)
+            for f=1,120 do tick=f;ConchBlessing.callbacks[1]() end
+            assert(scans==1 and mine.loads==1 and mine.frame==4)
+            ConchBlessing.callbacks[6]();assert(mine.layer.path==path)
+            ConchBlessing.callbacks[7]();assert(mine.layer.path==active)
+            ConchBlessing.Config.aprilFools3D='off';A.Refresh();assert(mine.layer.path==path)
+            ConchBlessing.Config.aprilFools3D='on';A.Refresh()
+            local foreign='gfx/other/conch_landmine_af3d.png'
+            mine.layer.path=foreign
+            ConchBlessing.Config.aprilFools3D='off';A.Refresh()
+            assert(mine.layer.path==foreign and A.OriginalSheet(foreign)==foreign)
+        ''')
+
+    def test_costume_uses_current_descriptor_and_restores_without_holding_wrappers(self):
+        self.run_lua('''
+            EntityType={ENTITY_PLAYER=1}
+            local p={hash=14,Type=1,Variant=0,SubType=0,body=sprite('gfx/player.png')}
+            function p:ToPlayer() return self end
+            function p:GetSprite() return self.body end
+            function p:Exists() return true end
+            Isaac={GetRoomEntities=function() return {p} end}
+            function Game() return {GetFrameCount=function() return tick end,
+                GetRoom=function() return {GetDoor=function() return nil end} end} end
+            local frame=ConchBlessing.callbacks[1]
+            ConchBlessing.Config.aprilFools3D='on';A.Refresh()
+            frame() -- no descriptor support
+            local costume=sprite('conch_thor_head.png')
+            function costume:GetFilename() return 'gfx/characters/conch_thor.anm2' end
+            local other=sprite('gfx/another_mod/conch_thor_head.png')
+            local scans=0
+            function p:GetCostumeSpriteDescs()
+                scans=scans+1
+                return {{},{GetSprite=function() return costume end},{GetSprite=function() return other end}}
+            end
+            for i=1,62 do tick=i;frame() end
+            assert(scans==2 and costume.loads==1 and other.loads==0)
+            assert(costume.layer.path=='gfx/characters/conch_thor_head_af3d.png')
+            local old=costume
+            function old:GetAllLayers() error('stale costume access') end
+            costume=sprite('gfx/characters/conch_thor_body_af3d.png')
+            ConchBlessing.Config.aprilFools3D='off';A.Refresh()
+            assert(costume.layer.path=='gfx/characters/conch_thor_body.png' and other.loads==0)
+        ''')
+
     def test_calendar_and_override_without_mutating_preference(self):
         self.run_lua('''
             assert(not Config.IsAprilFools3D())
@@ -308,6 +365,39 @@ class AssetTests(unittest.TestCase):
                             self.assertTrue((alpha>128).any(),(row['key'],f))
                             self.assertFalse((alpha[[0,-1],:]>128).any(),(row['key'],f,'vertical clipping'))
                             self.assertFalse((alpha[:,[0,-1]]>128).any(),(row['key'],f,'horizontal clipping'))
+
+    def test_upgrade_companions_keep_sockets_and_non_object_cells(self):
+        sys.path.insert(0,str(SOURCE))
+        from upgrade_sheets import SOCKETS
+        def sheet(path):
+            with Image.open(ROOT/'resources/gfx'/f'{path}.png') as im:
+                return np.array(im.convert('RGBA'))
+        for key,sockets in SOCKETS.items():
+            path='effects/conch_mjolnir_'+key
+            a,b=sheet(path),sheet(path+'_af3d')
+            np.testing.assert_array_equal(a[128:],b[128:])
+            np.testing.assert_array_equal(a[:128,64:],b[:128,64:])
+            for i,(x,y) in enumerate(sockets):
+                l,t=32*(i%2),32*(i//2)
+                cell=b[t:t+32,l:l+32,3]
+                yy,xx=np.where(cell>100)
+                self.assertLess(np.min(np.hypot(xx+.5-x,yy+.5-y)),2.1,(key,i))
+                self.assertGreater(len(xx),130,(key,i))
+        for path,box in [('items/pick ups/pickup_gebo',(32,0,64,32)),
+                         ('items/pick ups/pickup_conch_cereal',(0,16,160,32)),
+                         ('ui/conch_cereal_ui',(132,0,152,20)),
+                         ('ui/conch_cereal_ui',(0,44,33,53)),
+                         ('characters/conch_thor_head',(128,0,192,40))]:
+            x,y,r,b=box
+            np.testing.assert_array_equal(sheet(path)[y:b,x:r],sheet(path+'_af3d')[y:b,x:r])
+        for path,w,h in [('effects/conch_landmine',17,11),('effects/conch_mjolnir_strap',24,24),
+                         ('effects/conch_mjolnir_orb_tears',32,32),('characters/conch_thor_head',32,40),
+                         ('items/pick ups/pickup_conch_cereal',16,16)]:
+            a,b=sheet(path),sheet(path+'_af3d')
+            for y in range(0,len(a),h):
+                for x in range(0,a.shape[1],w):
+                    original,posed=a[y:y+h,x:x+w,3],b[y:y+h,x:x+w,3]
+                    self.assertEqual(bool((original>128).any()),bool((posed>128).any()),(path,x,y))
 
     def test_pearl_is_a_true_sphere_not_a_height_map(self):
         sys.path.insert(0,str(SOURCE))

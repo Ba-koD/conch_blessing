@@ -11,6 +11,23 @@ import lua_data
 
 
 class EntityDefinitionsTests(unittest.TestCase):
+    def test_suppressed_tear_has_native_idle_and_no_visible_frame(self):
+        from PIL import Image
+        row = lua_data.load('scripts/entities/definitions.lua')['NEGLECT_TEAR']
+        entity = ET.parse('content/entities2.xml').find(f".//entity[@name='{row['name']}']")
+        self.assertEqual(entity.get('anm2path'), row['anm2path'])
+        path = Path('resources/gfx') / row['anm2path']
+        actor = ET.parse(path)
+        self.assertEqual(actor.find('Animations').get('DefaultAnimation'), 'Idle')
+        idle = actor.find(".//Animation[@Name='Idle']")
+        self.assertIsNotNone(idle)
+        self.assertGreater(int(idle.get('FrameNum')), 0)
+        self.assertEqual(idle.get('Loop'), 'true')
+        for layer in actor.findall('.//Spritesheet'):
+            with Image.open(path.parent / layer.get('Path')) as sheet:
+                self.assertIsNone(sheet.convert('RGBA').getchannel('A').getbbox())
+        self.assertEqual(entity.get('collisionDamage'), '0')
+
     def test_marker_and_familiar_survive_two_generations(self):
         definitions = lua_data.load('scripts/entities/definitions.lua')
         items = {'TIME_MONEY': {'type': 'familiar', 'name': 'Time = Money',

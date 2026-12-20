@@ -53,6 +53,55 @@ S.add("A_MINUS", "hit_demotes", {conditions=true}, function(plan,id)
     end
 end)
 
+-- Exercise the combined cache flags with actual engine stats. Power is
+-- removable, the other two remain smelted for the whole isolated case.
+S.add("TIME_POWER", "combined_growth", {conditions=true}, function(plan, id)
+    local luck = ConchBlessing.ItemData.TIME_LUCK.id
+    local tear = ConchBlessing.ItemData.TIME_TEAR.id
+    plan.require("smelted trinkets available", function(player)
+        return type(player.AddSmeltedTrinket) == "function" or nil, "requires AddSmeltedTrinket"
+    end)
+    plan.act(function(player, ctx)
+        H.beginClock(ctx)
+        player:AddSmeltedTrinket(luck, false)
+        player:AddSmeltedTrinket(tear, false)
+        player:AddTrinket(id, false)
+    end)
+    plan.wait(3)
+    plan.require("one of each time trinket", function(player)
+        return player:GetTrinketMultiplier(id) == 1 and player:GetTrinketMultiplier(luck) == 1
+            and player:GetTrinketMultiplier(tear) == 1, "one held, two smelted"
+    end)
+    local function observe(label, power, tears, luckRate)
+        plan.act(function(player, ctx)
+            ctx.statsBefore, ctx.statsFrame = H.stats(player), Game():GetFrameCount()
+        end)
+        plan.wait(30)
+        plan.check(label, function(player, ctx)
+            local now, before = H.stats(player), ctx.statsBefore
+            local seconds = (Game():GetFrameCount() - ctx.statsFrame) / 30
+            local d, t, l = now.Damage-before.Damage, now.Tears-before.Tears, now.Luck-before.Luck
+            return H.near(d,power*seconds) and H.near(t,tears*seconds) and H.near(l,luckRate*seconds),
+                string.format("damage/tears/luck +%.6f/+%.6f/+%.6f, expected %.6f/%.6f/%.6f",
+                    d,t,l,power*seconds,tears*seconds,luckRate*seconds)
+        end)
+    end
+    observe("all three displayed stats grow together", 0.006, 0.0066, 0.01)
+    H.hit(plan)
+    observe("all three stop after a real hit", 0, 0, 0)
+    plan.act(function(player, ctx)
+        ctx.beforeDrop = H.stats(player)
+        player:TryRemoveTrinket(id)
+    end)
+    plan.wait(2)
+    plan.check("drop preserves the three displayed stats", function(player, ctx)
+        if player:HasTrinket(id) then return false, "Power still held" end
+        return H.sameStats(player, ctx.beforeDrop)
+    end)
+    plan.act(function(_, ctx) H.clockAt(ctx, H.clockNow()+1800) end)
+    observe("only the two smelted stats resume", 0, 0.0066, 0.01)
+end)
+
 for key, spec in pairs({ TIME_POWER={"timepowertrinket","damageBonus",0.006},
     TIME_TEAR={"timeteartrinket","spsBonus",0.0066}, TIME_LUCK={"timelucktrinket","luckBonus",0.01} }) do
     S.add(key,"hit_pause_resume",{conditions=true},function(plan,id)

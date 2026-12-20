@@ -1,5 +1,31 @@
 [
   {
+    "key": "aging_curve",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/aging_curve.png",
+    "sourceSha256": "62183db1b3afbef83dab5d52f452e5baf97417919b295b021b1126bfe6f5532b",
+    "still": "gfx/items/collectibles/aging_curve_af3d.png",
+    "spin": "gfx/items/collectibles/aging_curve_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 1566,
+    "parts": 23,
+    "sourceScale": 1,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 0,
+    "construction": [
+      {
+        "name": "walnut frame and inset plot",
+        "start": 0,
+        "end": 2
+      }
+    ]
+  },
+  {
     "key": "appraisal_certificate",
     "kind": "collectibles",
     "source": "gfx/items/collectibles/appraisal_certificate.png",
@@ -90,6 +116,32 @@
         "name": "authored all-around construction",
         "start": 0,
         "end": 18
+      }
+    ]
+  },
+  {
+    "key": "cereal",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/cereal.png",
+    "sourceSha256": "eacac8934e503ccc011ff13058fe3bbc0e6f889051731e5b8fadc53595264cec",
+    "still": "gfx/items/collectibles/cereal_af3d.png",
+    "spin": "gfx/items/collectibles/cereal_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 5262,
+    "parts": 65,
+    "sourceScale": 1,
+    "rotationAxis": [
+      1.0,
+      0,
+      0
+    ],
+    "cameraPitch": 14,
+    "construction": [
+      {
+        "name": "folded breakfast carton",
+        "start": 0,
+        "end": 10
       }
     ]
   },
@@ -324,6 +376,32 @@
     ]
   },
   {
+    "key": "giveaway",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/giveaway.png",
+    "sourceSha256": "c7f3b00cbacf8ca9d74c38152cdfb1e21ad49495ceb36fa010cab32cc7e5def8",
+    "still": "gfx/items/collectibles/giveaway_af3d.png",
+    "spin": "gfx/items/collectibles/giveaway_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 2090,
+    "parts": 13,
+    "sourceScale": 1,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 0,
+    "construction": [
+      {
+        "name": "pressed shield and folded rim",
+        "start": 0,
+        "end": 2
+      }
+    ]
+  },
+  {
     "key": "goat",
     "kind": "collectibles",
     "source": "gfx/items/collectibles/goat.png",
@@ -504,6 +582,32 @@
     ]
   },
   {
+    "key": "infant_regression",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/infant_regression.png",
+    "sourceSha256": "038c71ad0813183a4492f5d8244f0b10b90f76b1f42fe304d5103fc7e0ebec48",
+    "still": "gfx/items/collectibles/infant_regression_af3d.png",
+    "spin": "gfx/items/collectibles/infant_regression_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 2644,
+    "parts": 21,
+    "sourceScale": 1,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 6,
+    "construction": [
+      {
+        "name": "milk bottle with a rolled heel",
+        "start": 0,
+        "end": 1
+      }
+    ]
+  },
+  {
     "key": "injectable_steroids",
     "kind": "collectibles",
     "source": "gfx/items/collectibles/injectable_steroids.png",
@@ -550,6 +654,52 @@
         "name": "authored all-around construction",
         "start": 0,
         "end": 36
+      }
+    ]
+  },
+  {
+    "key": "jarngreipr",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/jarngreipr.png",
+    "sourceSha256": "5c2783376b5bc46b0276b926d54d5defebe923dfc4e1216bf607141dcca32d80",
+    "still": "gfx/items/collectibles/jarngreipr_af3d.png",
+    "spin": "gfx/items/collectibles/jarngreipr_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 4764,
+    "parts": 48,
+    "sourceScale": 1,
+    "rotationAxis": [
+      -0.5,
+      0,
+      0
+    ],
+    "cameraPitch": 7,
+    "construction": [
+      {
+        "name": "articulated palm",
+        "start": 0,
+        "end": 2
+      },
+      {
+        "name": "finger plates",
+        "start": 2,
+        "end": 10
+      },
+      {
+        "name": "finger plates",
+        "start": 10,
+        "end": 18
+      },
+      {
+        "name": "finger plates",
+        "start": 18,
+        "end": 26
+      },
+      {
+        "name": "finger plates",
+        "start": 26,
+        "end": 34
       }
     ]
   },
@@ -601,6 +751,37 @@
         "name": "hanging beaded gat strings",
         "start": 56,
         "end": 71
+      }
+    ]
+  },
+  {
+    "key": "jobs_blessing",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/jobs_blessing.png",
+    "sourceSha256": "3155363f2e40dd9650b62098f0a3238038a32033b86d9065d8d18d7b85cceecb",
+    "still": "gfx/items/collectibles/jobs_blessing_af3d.png",
+    "spin": "gfx/items/collectibles/jobs_blessing_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 5388,
+    "parts": 39,
+    "sourceScale": 1,
+    "rotationAxis": [
+      0.5,
+      0,
+      0
+    ],
+    "cameraPitch": 9,
+    "construction": [
+      {
+        "name": "suspended weighing pan",
+        "start": 22,
+        "end": 23
+      },
+      {
+        "name": "suspended weighing pan",
+        "start": 35,
+        "end": 36
       }
     ]
   },
@@ -685,6 +866,37 @@
     ]
   },
   {
+    "key": "landmine",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/landmine.png",
+    "sourceSha256": "fd6f24eea895aaa5a93513b178c8830e3fbe310263ff1d9c0c2422d7cc24ed86",
+    "still": "gfx/items/collectibles/landmine_af3d.png",
+    "spin": "gfx/items/collectibles/landmine_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 2112,
+    "parts": 20,
+    "sourceScale": 0.93158,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 16,
+    "construction": [
+      {
+        "name": "elliptical pool",
+        "start": 0,
+        "end": 1
+      },
+      {
+        "name": "pressure housing",
+        "start": 1,
+        "end": 2
+      }
+    ]
+  },
+  {
     "key": "live_eye",
     "kind": "collectibles",
     "source": "gfx/items/collectibles/live_eye.png",
@@ -706,6 +918,68 @@
         "name": "eyeball sclera, cornea and iris",
         "start": 0,
         "end": 6
+      }
+    ]
+  },
+  {
+    "key": "megingjord",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/megingjord.png",
+    "sourceSha256": "bc4f916b54ba509a47f267fa9e9925c56d0ccb9783dfc3e31be8ef42c63f7a78",
+    "still": "gfx/items/collectibles/megingjord_af3d.png",
+    "spin": "gfx/items/collectibles/megingjord_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 6476,
+    "parts": 31,
+    "sourceScale": 0.99627,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 26,
+    "construction": [
+      {
+        "name": "continuous leather belt",
+        "start": 0,
+        "end": 1
+      },
+      {
+        "name": "enamel lightning clasp",
+        "start": 25,
+        "end": 31
+      }
+    ]
+  },
+  {
+    "key": "mjolnir",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/mjolnir.png",
+    "sourceSha256": "cea872c96574e0e47afc588eac2aff4692b0ed124f4a5df017f4fc88c1037409",
+    "still": "gfx/items/collectibles/mjolnir_af3d.png",
+    "spin": "gfx/items/collectibles/mjolnir_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 7000,
+    "parts": 35,
+    "sourceScale": 0.8993,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 14,
+    "construction": [
+      {
+        "name": "wrapped grip, ferrules and lanyard",
+        "start": 0,
+        "end": 13
+      },
+      {
+        "name": "forged block, striking faces and round seal",
+        "start": 13,
+        "end": 35
       }
     ]
   },
@@ -905,6 +1179,32 @@
     ]
   },
   {
+    "key": "patch_notes",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/patch_notes.png",
+    "sourceSha256": "e71d2f139b987344d42c0155210eb4027e31ca914bc42000bab24ca0dd263188",
+    "still": "gfx/items/collectibles/patch_notes_af3d.png",
+    "spin": "gfx/items/collectibles/patch_notes_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 498,
+    "parts": 17,
+    "sourceScale": 1,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 0,
+    "construction": [
+      {
+        "name": "turned down page corner",
+        "start": 12,
+        "end": 14
+      }
+    ]
+  },
+  {
     "key": "pig",
     "kind": "collectibles",
     "source": "gfx/items/collectibles/pig.png",
@@ -936,6 +1236,32 @@
         "name": "folded ear",
         "start": 5,
         "end": 8
+      }
+    ]
+  },
+  {
+    "key": "plunder",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/plunder.png",
+    "sourceSha256": "f126333003e55a12aa1cd1bd0ca1e19eb0cefec936061b3d20970d5780648185",
+    "still": "gfx/items/collectibles/plunder_af3d.png",
+    "spin": "gfx/items/collectibles/plunder_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 5292,
+    "parts": 86,
+    "sourceScale": 1,
+    "rotationAxis": [
+      0.0,
+      0,
+      0
+    ],
+    "cameraPitch": 0,
+    "construction": [
+      {
+        "name": "knitted hood",
+        "start": 0,
+        "end": 1
       }
     ]
   },
@@ -1026,6 +1352,32 @@
         "name": "long ear",
         "start": 6,
         "end": 8
+      }
+    ]
+  },
+  {
+    "key": "rainmakers_rose",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/rainmakers_rose.png",
+    "sourceSha256": "2432818be177dcc8c58443edd5e8a6f1a5f140cf34568ea1071a452273e8c47d",
+    "still": "gfx/items/collectibles/rainmakers_rose_af3d.png",
+    "spin": "gfx/items/collectibles/rainmakers_rose_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 13416,
+    "parts": 92,
+    "sourceScale": 1,
+    "rotationAxis": [
+      2.0,
+      0,
+      0
+    ],
+    "cameraPitch": 0,
+    "construction": [
+      {
+        "name": "whorls of petals",
+        "start": 11,
+        "end": 92
       }
     ]
   },
@@ -1381,6 +1733,32 @@
     ]
   },
   {
+    "key": "underdog",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/underdog.png",
+    "sourceSha256": "38eb0a5883d588c3f6e27ea54488e18a3a315ad40f04f68424cd70f581c2858a",
+    "still": "gfx/items/collectibles/underdog_af3d.png",
+    "spin": "gfx/items/collectibles/underdog_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 6792,
+    "parts": 21,
+    "sourceScale": 0.94194,
+    "rotationAxis": [
+      -0.5,
+      0,
+      0
+    ],
+    "cameraPitch": 0,
+    "construction": [
+      {
+        "name": "bronze medal and raised bone",
+        "start": 0,
+        "end": 10
+      }
+    ]
+  },
+  {
     "key": "utility_belt",
     "kind": "collectibles",
     "source": "gfx/items/collectibles/utility_belt.png",
@@ -1442,6 +1820,32 @@
         "name": "short pointed blade",
         "start": 15,
         "end": 16
+      }
+    ]
+  },
+  {
+    "key": "wave",
+    "kind": "collectibles",
+    "source": "gfx/items/collectibles/wave.png",
+    "sourceSha256": "e890ee9494ab593c11cef4df1de2f099188348cba808575ad543a9435a2822f6",
+    "still": "gfx/items/collectibles/wave_af3d.png",
+    "spin": "gfx/items/collectibles/wave_af3d_spin.png",
+    "frames": 32,
+    "delay": 2,
+    "triangles": 3456,
+    "parts": 19,
+    "sourceScale": 1,
+    "rotationAxis": [
+      -0.5,
+      0,
+      0
+    ],
+    "cameraPitch": 0,
+    "construction": [
+      {
+        "name": "spherical source",
+        "start": 0,
+        "end": 1
       }
     ]
   },

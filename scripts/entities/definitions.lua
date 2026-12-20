@@ -5,7 +5,9 @@
 return {
     NEGLECT_TEAR = {
         name = "Conch Blessing Suppressed Tear", id = 2,
-        anm2path = "002.000_Tear.anm2",
+        -- Custom tear variants request Idle after MC_POST_TEAR_INIT. The
+        -- native regular tear only supplies RegularTear1 through RegularTear13.
+        anm2path = "ui/conch_suppressed_tear.anm2",
         collisionDamage = 0, collisionMass = 8, collisionRadius = 0,
         friction = 1, numGridCollisionPoints = 0, shadowSize = 0,
     },

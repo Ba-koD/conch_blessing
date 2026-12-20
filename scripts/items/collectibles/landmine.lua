@@ -414,6 +414,7 @@ local function frameSprites()
                 local sprite = Sprite()
                 sprite:Load(SHEET, true)
                 sprite:SetFrame(name, f)
+                if ConchBlessing.AprilFools then ConchBlessing.AprilFools.Watch(sprite, true) end
                 set[name][f + 1] = sprite
             end
             local first = set[name][1]

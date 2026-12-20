@@ -58,6 +58,13 @@ local function isUpgradeablePickupVariant(variant)
     return variant == PickupVariant.PICKUP_COLLECTIBLE or variant == PickupVariant.PICKUP_TRINKET
 end
 
+-- A single pickup query keeps mixed pedestal/trinket order without walking
+-- every tear, particle and enemy in Lua. Older hosts can still supply the room.
+local function roomPickups()
+    if type(Isaac.FindByType) == "function" then return Isaac.FindByType(EntityType.ENTITY_PICKUP) end
+    return Isaac.GetRoomEntities()
+end
+
 local function normalizePickup(entity)
     if not entity or not entity.Exists or not entity:Exists() then
         return nil
@@ -107,7 +114,7 @@ local function getCanonicalCycle(itemIds)
     return "CYCLE:" .. table.concat(parts, ","), ordered
 end
 
-local function getPickupOriginInfo(pickup)
+local function getPickupOriginInfo(pickup, maps)
     if not pickup or not isUpgradeablePickupVariant(pickup.Variant) then
         return nil
     end
@@ -117,21 +124,24 @@ local function getPickupOriginInfo(pickup)
         return nil
     end
 
-    -- The logical circle is the shown SubType followed by REPENTOGON's queued
-    -- tail. Without that API a turning pedestal is read as its shown choice.
-    if pickup.Variant == PickupVariant.PICKUP_COLLECTIBLE
-        and type(pickup.GetCollectibleCycle) == "function" then
+    local isTrinket = pickup.Variant == PickupVariant.PICKUP_TRINKET
+    local baseId = (isTrinket and rawId >= 32768) and (rawId - 32768) or rawId
+    local originKey = (isTrinket and "T:" or "C:") .. tostring(baseId)
+    local eligible = tableHasEntries(maps[originKey])
+
+    -- Inspect each live tail once. With a non-upgradeable choice showing,
+    -- check for an eligible neighbour before allocating the canonical cycle.
+    if not isTrinket and type(pickup.GetCollectibleCycle) == "function" then
         local ok, queue = pcall(pickup.GetCollectibleCycle, pickup)
         if ok and type(queue) == "table" and #queue > 0 then
-            local itemIds = { rawId }
+            local valid, hasResult = true, eligible
             for _, itemId in ipairs(queue) do
-                if type(itemId) ~= "number" or itemId <= 0 then
-                    itemIds = nil
-                    break
-                end
-                itemIds[#itemIds + 1] = itemId
+                if type(itemId) ~= "number" or itemId <= 0 then valid = false; break end
+                hasResult = hasResult or tableHasEntries(maps["C:" .. itemId])
             end
-            if itemIds then
+            if valid and hasResult then
+                local itemIds = { rawId }
+                for _, itemId in ipairs(queue) do itemIds[#itemIds + 1] = itemId end
                 local identity, ordered = getCanonicalCycle(itemIds)
                 local originKeys = {}
                 for _, itemId in ipairs(ordered) do
@@ -142,10 +152,7 @@ local function getPickupOriginInfo(pickup)
         end
     end
 
-    local isTrinket = pickup.Variant == PickupVariant.PICKUP_TRINKET
-    local baseId = (isTrinket and rawId >= 32768) and (rawId - 32768) or rawId
-    local prefix = isTrinket and "T:" or "C:"
-    local originKey = prefix .. tostring(baseId)
+    if not eligible then return nil end
     return {
         identity = originKey,
         originKeys = { originKey },
@@ -153,38 +160,12 @@ local function getPickupOriginInfo(pickup)
     }
 end
 
--- Whether any choice the pickup shows (or holds in its cycle) has a Conch
--- result. Every pedestal and trinket is asked each update and most have none,
--- so this is answered before the origin's tables and strings are built.
-local function mayUpgrade(pickup, maps)
-    if not pickup or not isUpgradeablePickupVariant(pickup.Variant) then return false end
-    local rawId = pickup.SubType
-    if type(rawId) ~= "number" or rawId <= 0 then return false end
-    if pickup.Variant == PickupVariant.PICKUP_TRINKET then
-        local baseId = rawId >= 32768 and (rawId - 32768) or rawId
-        return tableHasEntries(maps["T:" .. baseId])
-    end
-    if tableHasEntries(maps["C:" .. rawId]) then return true end
-    if pickup.Variant == PickupVariant.PICKUP_COLLECTIBLE
-        and type(pickup.GetCollectibleCycle) == "function" then
-        local ok, queue = pcall(pickup.GetCollectibleCycle, pickup)
-        if ok and type(queue) == "table" then
-            for _, itemId in ipairs(queue) do
-                if type(itemId) == "number" and tableHasEntries(maps["C:" .. itemId]) then return true end
-            end
-        end
-    end
-    return false
-end
-
 local function getPickupUpgradeInfo(pickup)
     local maps = ConchBlessing.ItemMaps
     if not tableHasEntries(maps) then
         return nil
     end
-    if not mayUpgrade(pickup, maps) then return nil end
-
-    local originInfo = getPickupOriginInfo(pickup)
+    local originInfo = getPickupOriginInfo(pickup, maps)
     if not originInfo then
         return nil
     end
@@ -480,25 +461,32 @@ UpgradeHighlight._eidBox = eidBox
 -- closed, so a moving camera never flips it (user choice 2026-11-14): up when
 -- that fits, else beside or below the item, clear of the screen edges, the
 -- trees already open, every other item, EID's text and the HUD (Preview.place).
--- `chosen` holds the places of trees opening in this same update that a joint
--- try has already placed ([hash] = place); trees still waiting for theirs
--- (`rec.placing`) are left out. Returns the place and its cost.
-local function placementFor(rec, pickup, chosen)
+-- Share the room snapshot only across trees opening in this update.
+local function placementScene()
     local w, h = screenSize()
+    if not w then return nil end
+    local scene = { w = w, h = h, pickups = {}, hud = Preview.hudBoxes(w, h, hudOffset()) }
+    if type(Isaac.FindByType) == "function" then
+        for _, entity in ipairs(roomPickups()) do
+            local other = normalizePickup(entity)
+            if other then
+                local ox, oy = Preview.base(other)
+                scene.pickups[#scene.pickups + 1] = {
+                    hash = getPickupHash(other), box = Preview.artBox(Preview.kind(other), ox, oy),
+                }
+            end
+        end
+    end
+    return scene
+end
+
+local function placementFor(rec, pickup, room)
     local kind, x, y = Preview.kind(pickup), Preview.base(pickup)
     local scene
-    if w then
-        scene = { w = w, h = h, boxes = {}, trees = {}, hud = Preview.hudBoxes(w, h, hudOffset()) }
-        if type(Isaac.FindByType) == "function" then
-            for _, variant in ipairs({ PickupVariant.PICKUP_COLLECTIBLE, PickupVariant.PICKUP_TRINKET }) do
-                for _, entity in ipairs(Isaac.FindByType(EntityType.ENTITY_PICKUP, variant)) do
-                    local other = entity:ToPickup()
-                    if other and getPickupHash(other) ~= rec.hash then
-                        local ox, oy = Preview.base(other)
-                        scene.boxes[#scene.boxes + 1] = Preview.artBox(Preview.kind(other), ox, oy)
-                    end
-                end
-            end
+    if room then
+        scene = { w = room.w, h = room.h, boxes = {}, trees = {}, hud = room.hud }
+        for _, other in ipairs(room.pickups) do
+            if other.hash ~= rec.hash then scene.boxes[#scene.boxes + 1] = other.box end
         end
         local nearest
         for hash, other in pairs(UpgradeHighlight._previews) do
@@ -506,11 +494,9 @@ local function placementFor(rec, pickup, chosen)
             if otherPickup then
                 local ox, oy = Preview.base(otherPickup)
                 if math.abs(oy - y) < 60 and (not nearest or math.abs(ox - x) < math.abs(nearest - x)) then nearest = ox end
-                -- A tree that chose its place this same update (several open
-                -- together) counts too, so the order they open in cannot
-                -- put two trees in one spot.
-                local place = chosen and chosen[hash]
-                if not place and not other.placing and other.place and other.t > 0 then place = other.place end
+                -- Open trees are fixed. Jointly opening ones enter the cost
+                -- only when chosen earlier in this particular order.
+                local place = not other.placing and other.t > 0 and other.place
                 if place then
                     local tx, ty = Preview.anchor(otherPickup, place.dir)
                     scene.trees[#scene.trees + 1] = { parts = place.parts, x = tx, y = ty }
@@ -524,12 +510,12 @@ local function placementFor(rec, pickup, chosen)
         local eid = eidBox(pickup)
         scene.eid = eid and { eid } or nil
     end
-    local layout, _, _, dir, cost = Preview.place(rec.groups, rec.layout.tree, kind, x, y, scene)
-    return { layout = layout, dir = dir, parts = Preview.parts(layout) }, cost or 0
+    return Preview.placement(rec.groups, rec.layout.tree, kind, x, y, scene)
 end
 
 local function setPlace(rec, place)
-    rec.place, rec.placing = place, nil
+    -- Discard screen coordinates; rendering follows the live camera.
+    rec.place, rec.placing = { layout = place.layout, dir = place.dir, parts = place.parts }, nil
     record("PLACE", rec, place.dir .. (place.layout.shift ~= 0 and (" " .. tostring(place.layout.shift)) or ""))
 end
 
@@ -540,24 +526,16 @@ end
 -- off EID's text and left the second nowhere). More than that are placed one
 -- by one as they come.
 local JOINT_MAX = 4
-local function permutations(list)
-    local out = {}
-    local function walk(prefix, rest)
-        if #rest == 0 then out[#out + 1] = prefix return end
-        for i = 1, #rest do
-            local nextPrefix, nextRest = { table.unpack(prefix) }, { table.unpack(rest) }
-            nextPrefix[#nextPrefix + 1] = table.remove(nextRest, i)
-            walk(nextPrefix, nextRest)
-        end
-    end
-    walk({}, list)
-    return out
+local function placeOne(entry, room)
+    local choose = placementFor(entry.rec, entry.pickup, room)
+    return choose()
 end
 
 local function placeTogether(entries)
+    local room = placementScene()
     if #entries == 1 or #entries > JOINT_MAX then
         for _, entry in ipairs(entries) do
-            local ok, place = pcall(placementFor, entry.rec, entry.pickup)
+            local ok, place = pcall(placeOne, entry, room)
             if ok then setPlace(entry.rec, place)
             else
                 entry.rec.place, entry.rec.placing = nil, nil
@@ -566,17 +544,33 @@ local function placeTogether(entries)
         end
         return
     end
-    local best
-    for _, order in ipairs(permutations(entries)) do
-        local chosen, total = {}, 0
-        for _, entry in ipairs(order) do
-            local place, cost = placementFor(entry.rec, entry.pickup, chosen)
-            chosen[entry.rec.hash], total = place, total + cost
-        end
-        if not best or total < best.total then best = { chosen = chosen, total = total } end
-        if total == 0 then break end
+    for _, entry in ipairs(entries) do
+        entry.choose = placementFor(entry.rec, entry.pickup, room)
     end
-    for _, entry in ipairs(entries) do setPlace(entry.rec, best.chosen[entry.rec.hash]) end
+    -- Traverse in the same order as the permutations, sharing their prefixes.
+    -- All costs are non-negative and the first minimum wins ties.
+    local chosen, best, lowest = {}, {}, math.huge
+    local function search(left, total)
+        if left == 0 then
+            lowest = total
+            for hash, place in pairs(chosen) do best[hash] = place end
+            return
+        end
+        for _, entry in ipairs(entries) do
+            local hash = entry.rec.hash
+            if not chosen[hash] then
+                local place, cost = entry.choose(chosen)
+                if total + cost < lowest then
+                    chosen[hash] = place
+                    search(left - 1, total + cost)
+                    chosen[hash] = nil
+                    if lowest == 0 then return end
+                end
+            end
+        end
+    end
+    search(#entries, 0)
+    for _, entry in ipairs(entries) do setPlace(entry.rec, best[entry.rec.hash]) end
 end
 
 local function stepPreview(rec, pickup, clock)
@@ -694,10 +688,10 @@ function UpgradeHighlight.ScanRoom(frame)
     end
 
     local count = 0
-    for _, entity in ipairs(Isaac.GetRoomEntities()) do
+    for _, entity in ipairs(roomPickups()) do
         local pickup = normalizePickup(entity)
         local info = pickup and getPickupUpgradeInfo(pickup) or nil
-        if pickup and info then
+        if info then
             count = count + 1
             trackPreview(pickup, info)
         end

@@ -25,6 +25,9 @@ PREVIEW_SOUNDS = {
     'spin': 'SOUND_MOTHER_SPIN_START', 'summon': 'SOUND_SUMMONSOUND',
     'tick': 'Conch Upgrade Clock Tick', 'tock': 'Conch Upgrade Clock Tock', 'bell': 'Conch Upgrade Clock Bell',
     'rain': 'Conch Upgrade Rain', 'spewer': 'SOUND_POWERUP_SPEWER',
+    **{f'wave{i}': f'Conch Upgrade Wave {i}' for i in range(1, 9)},
+    'waveFinal': 'Conch Upgrade Wave Final', 'mineLand': 'Conch Upgrade Mine Land',
+    'mineBeep': 'Conch Upgrade Mine Beep',
     'whoosh': 'SOUND_SHELLGAME', 'pound': 'SOUND_HELLBOSS_GROUNDPOUND',
 }
 
@@ -80,7 +83,9 @@ class UpgradeSoundLevelTests(unittest.TestCase):
                 r'soundOnce\(scene, ([^,]+), [^,]+, ([0-9.]+)(?:, ([^)]+))?\)', self.lua):
             custom = re.match(r'customSound\("([^"]+)"\)', sound)
             name = custom[1] if custom else aliases.get(sound) or sound.strip('"')
-            result.append((name, float(volume), pitch.strip() if pitch else '1'))
+            names = [f'Conch Upgrade Wave {i}' for i in range(1, 9)] if name == 'pulse' else [name]
+            for sample in names:
+                result.append((sample, float(volume), pitch.strip() if pitch else '1'))
         return result
 
     def template_cues(self):
@@ -104,6 +109,15 @@ class UpgradeSoundLevelTests(unittest.TestCase):
                 quietest = min(loudest_db(path) for path in self.samples(sound))
                 self.assertGreaterEqual(quietest + 20 * math.log10(volume), QUIETEST_DB,
                                         f'{sound} at {volume} would be buried under gameplay audio')
+
+    def test_burst_samples_are_exactly_the_registered_clips(self):
+        import base64
+        import json
+        html = (ROOT / 'docs/previews/item-upgrade-player.html').read_text(encoding='utf-8')
+        audio = json.loads(re.search(r'id="effect-audio"[^>]*>(.*?)</script>', html)[1])
+        for key, name in PREVIEW_SOUNDS.items():
+            if key.startswith(('wave', 'mine')):
+                self.assertEqual(base64.b64decode(audio[key].split(',')[1]), self.custom[name][0].read_bytes())
 
     def test_preview_plays_the_same_sounds_at_the_same_levels(self):
         html = (ROOT / 'docs/previews/item-upgrade-player.html').read_text(encoding='utf-8')

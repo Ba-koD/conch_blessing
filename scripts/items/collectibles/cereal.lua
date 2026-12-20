@@ -414,6 +414,9 @@ local function loadSprite(path, anim, sheet)
         s:Load(path, true)
         if sheet then s:ReplaceSpritesheet(0, sheet); s:LoadGraphics() end
         s:SetFrame(anim, 0)
+        if ConchBlessing.AprilFools and path ~= "gfx/effects/conch_upgrade_pixel.anm2" then
+            ConchBlessing.AprilFools.Watch(s, not sheet)
+        end
         return s
     end)
     return ok and sprite or nil

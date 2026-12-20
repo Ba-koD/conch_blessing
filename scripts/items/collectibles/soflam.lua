@@ -470,6 +470,7 @@ end
 --- REPENTOGON path: roll only after eligible player-owned attack damage was applied.
 ConchBlessing.soflam.onPostEntityTakeDamage = function(_, entity, amount, _flags, source, _countdown, extraSource)
     if not entity or (tonumber(amount) or 0) <= 0 then return end
+    if DamageProvenance.alreadyClaimed(source, extraSource, PROC_KEY) then return end
     if not anyHolder(SOFLAM_ID) then return end
 
     local npc = entity:ToNPC()

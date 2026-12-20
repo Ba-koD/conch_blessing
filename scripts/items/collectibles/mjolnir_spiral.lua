@@ -128,10 +128,9 @@ function S.draw(st,pixel,line,current)
                 current(pixel,row.head,pos,77,tick)
             end
             if last then
-                pixel.Color=row.brim and Color(.83,.06,.11,p.alpha) or Color(.37,.78,1,p.alpha)
-                line(pixel,last,pos,row.brim and 5 or 3)
-                pixel.Color=row.brim and Color(1,.65,.51,p.alpha) or Color(.84,.95,1,p.alpha)
-                line(pixel,last,pos,1)
+                local glow=row.brim and Color(.83,.06,.11,p.alpha) or Color(.37,.78,1,p.alpha)
+                local core=row.brim and Color(1,.65,.51,p.alpha) or Color(.84,.95,1,p.alpha)
+                line(pixel,last,pos,row.brim and 5 or 3,glow,core)
             end
             last=pos
         end

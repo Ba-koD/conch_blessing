@@ -95,6 +95,7 @@ def door(sheet):
 
 
 def main():
+    import upgrade_sheets
     rows=[]
     for name in ['conch_upgrade_clock_rim','conch_upgrade_clock_hour','conch_upgrade_clock_minute',
                  'conch_ox_furrow','conch_jangseung_ground','conch_dragon_lightning','flame']:
@@ -119,6 +120,7 @@ def main():
     src=Image.open(p);m=recipe('magic_conch');m.materials=MATS;fitted(m,src,*src.size).save(dest)
     export_glb(clean(m.parts),m.materials,OUT/'models/magic_conch.glb')
     rows.append({'source':p.relative_to(ROOT/'resources').as_posix(),'still':dest.relative_to(ROOT/'resources').as_posix()})
+    rows.extend(upgrade_sheets.rows())
     (OUT/'extras.json').write_text(json.dumps(rows,indent=2)+'\n',encoding='utf-8')
 
 

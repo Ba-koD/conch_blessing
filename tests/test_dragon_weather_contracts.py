@@ -528,6 +528,40 @@ class DragonWeatherContracts(unittest.TestCase):
             end
         ''')
 
+    def test_charge_stops_at_first_target_and_finishes_list_in_order_on_strike(self):
+        self.run_lua('''
+            local p=makePlayer({delay=0}); local a=enemy(100,160); local b=enemy(450,220)
+            local visits={}
+            for i,e in ipairs({a,b}) do
+                function e:ToNPC() visits[#visits+1]=i; return self end
+            end
+            for i=1,4 do tick() end
+            assert(table.concat(visits)=='1111' and scans==4)
+            tick()
+            assert(table.concat(visits)=='111112' and scans==5)
+            assert(#a.hits>=1 and #b.hits>=1)
+            a.alive=false
+            tick()
+            assert(table.concat(visits)=='11111212')
+        ''')
+
+    def test_rain_reuses_landings_only_under_an_unchanged_projection(self):
+        self.run_lua('''
+            makePlayer({}); local count,shift=0,0
+            Isaac.WorldToScreen=function(p) count=count+1; return Vector(p.X+shift,p.Y) end
+            spriteLog={}; D.onRoomRender()
+            local before=spriteLog; local first=count
+            spriteLog={}; D.onRoomRender()
+            assert(count-first==3 and #spriteLog==#before)
+            shift=19
+            spriteLog={}; D.onRoomRender()
+            assert(#spriteLog==#before)
+            for i=2,#before do
+                near(spriteLog[i].pos.X, before[i].pos.X+19)
+                near(spriteLog[i].pos.Y, before[i].pos.Y)
+            end
+        ''')
+
     def test_dark_veil_and_rain_are_drawn_under_the_hud_while_held(self):
         self.run_lua('''
             local p=makePlayer()

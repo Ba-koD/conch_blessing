@@ -38,5 +38,80 @@
   {
     "source": "gfx/ui/MagicConch.png",
     "still": "gfx/ui/MagicConch_af3d.png"
+  },
+  {
+    "source": "gfx/effects/conch_mjolnir_club.png",
+    "still": "gfx/effects/conch_mjolnir_club_af3d.png",
+    "sourceSha256": "5b741263401c9acc0192b7bf3079bcf2c17239dae87c4732e87c9e5ce702e8f3"
+  },
+  {
+    "source": "gfx/effects/conch_mjolnir_storm.png",
+    "still": "gfx/effects/conch_mjolnir_storm_af3d.png",
+    "sourceSha256": "4827d324a2aa7d1b9e09a19a5cd0e3af6353525026fb046ad9ba02506ba5f8b9"
+  },
+  {
+    "source": "gfx/effects/conch_mjolnir_storm_cw.png",
+    "still": "gfx/effects/conch_mjolnir_storm_cw_af3d.png",
+    "sourceSha256": "4bf6302f6f501f2b4dfc9075339ed11637dff0aee84cd4ae45429d1019d72657"
+  },
+  {
+    "source": "gfx/effects/conch_mjolnir_storm_planted.png",
+    "still": "gfx/effects/conch_mjolnir_storm_planted_af3d.png",
+    "sourceSha256": "524294412f883ff47cbf441d7d1d93abaf2f0ab11d488474f278d528aa5f76fb"
+  },
+  {
+    "source": "gfx/effects/conch_mjolnir_strap.png",
+    "still": "gfx/effects/conch_mjolnir_strap_af3d.png",
+    "sourceSha256": "a57043cd831f31b8419f22087654139750b9a217dfac0dea7c196710406733b8"
+  },
+  {
+    "source": "gfx/effects/conch_mjolnir_orb_tears.png",
+    "still": "gfx/effects/conch_mjolnir_orb_tears_af3d.png",
+    "sourceSha256": "1af41234449199b5fd101b4a67734e7eb1bf500ece43860e9ddc3d6680448771"
+  },
+  {
+    "source": "gfx/effects/conch_landmine.png",
+    "still": "gfx/effects/conch_landmine_af3d.png",
+    "sourceSha256": "0cd1b56f3e81fb1627138891a20711f6b7f812b1bee065d7015105c79ba6a2ba"
+  },
+  {
+    "source": "gfx/characters/conch_thor_head.png",
+    "still": "gfx/characters/conch_thor_head_af3d.png",
+    "sourceSha256": "eceb56df021cc136374ca3f14ba4f70b155d70a2ce9b0dcfbb0396c48d4045bd"
+  },
+  {
+    "source": "gfx/characters/conch_thor_body.png",
+    "still": "gfx/characters/conch_thor_body_af3d.png",
+    "sourceSha256": "7f33c1cb6fe992fe455f15c76ee9f9258c968a943958b58f36848c1babe4466c"
+  },
+  {
+    "source": "gfx/effects/conch_jangseung_rope.png",
+    "still": "gfx/effects/conch_jangseung_rope_af3d.png",
+    "sourceSha256": "e1d01d7d0c2f97fc5fbce90006c76f3b882b5043eb4614e6834822c887a62837"
+  },
+  {
+    "source": "gfx/effects/conch_plunder_lock.png",
+    "still": "gfx/effects/conch_plunder_lock_af3d.png",
+    "sourceSha256": "403068bb54ee1f0451f45a252d9e2d4d50ae9cdd65bf102784772dc6e74e5881"
+  },
+  {
+    "source": "gfx/items/pick ups/pickup_gebo.png",
+    "still": "gfx/items/pick ups/pickup_gebo_af3d.png",
+    "sourceSha256": "180ec908b4ae27e44fbaf00bb8051a954809f8d1d99d2b8daab6e4b55a601422"
+  },
+  {
+    "source": "gfx/ui/conch_thor_set.png",
+    "still": "gfx/ui/conch_thor_set_af3d.png",
+    "sourceSha256": "baa28689ec7661779edc953c5a9ea269b2966497bb61279ae0e50359343437ba"
+  },
+  {
+    "source": "gfx/items/pick ups/pickup_conch_cereal.png",
+    "still": "gfx/items/pick ups/pickup_conch_cereal_af3d.png",
+    "sourceSha256": "73f41f2dd9dbfe8321883806126fb84b71d3a00284ddd439cbc9f7ae48ba475d"
+  },
+  {
+    "source": "gfx/ui/conch_cereal_ui.png",
+    "still": "gfx/ui/conch_cereal_ui_af3d.png",
+    "sourceSha256": "a7c4b4c5010fbbe25fbf7c3548a69ed001be529797653497a66d7ad3c7628444"
   }
 ]

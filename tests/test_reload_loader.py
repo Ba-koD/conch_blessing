@@ -70,6 +70,20 @@ class ReloadLoaderTests(unittest.TestCase):
             files['scripts/lib/shared']='return {made={}}'
         ''')
 
+    def test_dev_commands_resolve_their_probes_at_startup(self):
+        dev = ROOT / 'scripts/dev'
+        self.lua.execute("""
+            startup={}
+            ConchBlessingRequire=function(name) startup[name]=true; return {} end
+        """)
+        self.lua.execute((dev / 'init.lua').read_text(encoding='utf-8'))
+        # After startup include searches the last mod's directory. Every
+        # probe the command dispatcher requests must already be cached.
+        dispatcher = (dev / 'item_probe.lua').read_text(encoding='utf-8')
+        probes = set(re.findall(r'pcall\(require, "(scripts\.dev\.\w+_probe)"', dispatcher))
+        self.assertIn('scripts.dev.perf_probe', probes)
+        self.assertEqual(probes - set(self.lua.globals().startup.keys()), set())
+
     def test_every_load_runs_each_module_once_and_a_reload_runs_it_again(self):
         self.lua.execute('''
             reload()

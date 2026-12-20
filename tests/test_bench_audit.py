@@ -77,7 +77,9 @@ def inventory():
 class EvidenceTests(unittest.TestCase):
     def test_registered_plans(self):
         rows = {row['command']: row for row in inventory()}
-        self.assertEqual(sum(row['automatic'] for row in rows.values()), 580)
+        self.assertEqual(sum(row['automatic'] for row in rows.values()), 582)
+        self.assertEqual(rows['cb test time_power combined_growth']['checks'], 5)
+        self.assertEqual(rows['cb test kronos transfer_dust']['visual'], 1)
         self.assertFalse(rows['cb test mjolnir techblood']['automatic'])
         self.assertEqual(rows['cb test mjolnir techblood']['visual'], 2)
         self.assertEqual(rows['cb test ox lost']['visual'], 1)
