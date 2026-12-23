@@ -328,6 +328,22 @@ function S.caseIn(list, key, groups)
     end
 end
 
+-- Another mod's Mod Config Menu entry, by its category and a part of the text it
+-- shows (CurrentSetting and OnChange read and set it); nil when there is none.
+function S.menuOption(category, text)
+    if not (ModConfigMenu and ModConfigMenu.MenuData) then return nil end
+    for _, entry in ipairs(ModConfigMenu.MenuData) do
+        if entry.Name == category then
+            for _, sub in ipairs(entry.Subcategories or {}) do
+                for _, option in ipairs(sub.Options or {}) do
+                    local ok, shown = pcall(function() return option.Display and option.Display() or "" end)
+                    if ok and type(shown) == "string" and shown:find(text, 1, true) then return option end
+                end
+            end
+        end
+    end
+end
+
 -- Moves `name` to the end of a shared-run list: a case that leaves what no
 -- reset undoes (another room, a placed rock, a stat earned for good) closes
 -- its run, and the run's closing restart clears it.

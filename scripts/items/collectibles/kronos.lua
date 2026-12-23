@@ -4216,7 +4216,6 @@ local TRANSFER_BODY_Y = -14
 -- (-16, -24) to (16, 8) around the render position; grains are 2x2 cuts of it.
 local TRANSFER_ICON_SIZE = 32
 local TRANSFER_GRAIN = 2
-local TRANSFER_GRID = TRANSFER_ICON_SIZE // TRANSFER_GRAIN
 local TRANSFER_INTACT_COLOR = Color(1, 1, 1, 1, 0, 0, 0)
 -- Copies of one familiar absorbed at once, or familiars released at once, play as
 -- one effect: their icons in a grid of at most MAX_PER_ROW per row, rows kept even
@@ -4246,7 +4245,7 @@ local CAPTION = {
     FALLBACK = { [0x2212] = 0x2D },
     MISSING = 0x3F,
     -- Long captions crumble into coarser grains so one caption stays within this
-    -- many draws per frame (the icon adds TRANSFER_GRID^2 more).
+    -- many draws per frame (the icon adds (TRANSFER_ICON_SIZE / TRANSFER_GRAIN)^2 more).
     GRAIN_BUDGET = 1000,
     MAX_MERGE = 3,
     R = 1, G = 0.94, B = 0.8,

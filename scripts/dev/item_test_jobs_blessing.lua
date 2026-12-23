@@ -1952,19 +1952,7 @@ S.link(KEY, "cb test jobs_blessing coop", GROUPS, { "coop" })
 -- through Mod Config Menu; this measurement turns it on (collectibles x2)
 -- through that menu entry, records what happens with and without Job's
 -- Blessing, and restores its saved settings. Run by name only.
-local function multiplierSetting(name)
-    if not (ModConfigMenu and ModConfigMenu.MenuData) then return nil end
-    for _, category in ipairs(ModConfigMenu.MenuData) do
-        if category.Name == "Multiplier Get" then
-            for _, sub in ipairs(category.Subcategories or {}) do
-                for _, option in ipairs(sub.Options or {}) do
-                    local ok, text = pcall(function() return option.Display and option.Display() or "" end)
-                    if ok and type(text) == "string" and text:find(name, 1, true) then return option end
-                end
-            end
-        end
-    end
-end
+local function multiplierSetting(name) return S.menuOption("Multiplier Get", name) end
 
 S.add(KEY, "multiplier_get", {}, function(plan)
     requireModule(plan)

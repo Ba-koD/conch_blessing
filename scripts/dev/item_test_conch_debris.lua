@@ -5,6 +5,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- afterwards; pickups are touched by moving Isaac onto them, and what counts
 -- is the engine's own smelted-trinket list (REPENTOGON GetSmeltedTrinkets).
 local S = require("scripts.dev.item_scenarios")
+local TrinketUtils = require("scripts.lib.trinket_utils")
 local C = {}
 
 local GOLDEN = TrinketType.TRINKET_GOLDEN_FLAG
@@ -153,6 +154,93 @@ case("ticket", function(plan)
     plan.section("CONCH_DEBRIS / ticket", "a poof and a thumbs-up as the Conch Ticket appeared beside Isaac")
 end)
 
+-- Two held trinkets (Mom's Purse; one normal, one golden) through three touches
+-- and the ticket: neither may be smelted, dropped or swapped (user report
+-- 2026-12-24: taking a debris also absorbed the trinket already held).
+-- `copies` are the debris smelted after each touch.
+local function heldThroughTicket(plan, copies)
+    requireModule(plan)
+    plan.act(function(player, ctx)
+        ctx.penny, ctx.toe = TrinketType.TRINKET_SWALLOWED_PENNY, TrinketType.TRINKET_LUCKY_TOE
+        player:AddCollectible(CollectibleType.COLLECTIBLE_MOMS_PURSE, 0, false)
+        player:AddTrinket(ctx.penny, false)
+        player:AddTrinket(ctx.toe | GOLDEN, false)
+    end)
+    plan.wait(2)
+    local function state(player, ctx)
+        local out = { player:GetTrinket(0) .. "," .. player:GetTrinket(1) }
+        for _, id in ipairs({ ctx.penny, ctx.toe }) do
+            local normal, golden = TrinketUtils.getSmeltedCounts(player, id)
+            local floor = 0
+            for _, flag in ipairs({ 0, GOLDEN }) do
+                floor = floor + #Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_TRINKET, id | flag)
+            end
+            out[#out + 1] = string.format("%d smelted=%d+%dg floor=%d", id, normal, golden, floor)
+        end
+        return table.concat(out, " ")
+    end
+    plan.require("Isaac holds Swallowed Penny and a golden Lucky Toe", function(player, ctx)
+        ctx.before = state(player, ctx)
+        local hand = { [player:GetTrinket(0)] = true, [player:GetTrinket(1)] = true }
+        return hand[ctx.penny] and hand[ctx.toe | GOLDEN] and player:GetMaxTrinkets() == 2, ctx.before
+    end)
+    for index, y in ipairs({ -60, 60, 0 }) do
+        touch(plan, index == 3 and 140 or 80, y, "debris " .. index .. " is smelted", index)
+        plan.wait(15) -- another mod may answer the smelt on a later update
+        plan.check("both held trinkets stay in the hand after debris " .. index, function(player, ctx)
+            local now = state(player, ctx)
+            return now == ctx.before, "before " .. ctx.before .. "; now " .. now .. "; " .. describe(player)
+        end)
+        plan.check("smelted debris after touch " .. index .. ": " .. copies[index], function(player)
+            return smelted(player) == copies[index], describe(player)
+        end)
+    end
+end
+
+case("held", function(plan)
+    heldThroughTicket(plan, { 1, 2, 0 })
+    plan.check("the three copies became one Conch Ticket", function(player)
+        return smelted(player) == 0 and evidence().tickets == 1, describe(player)
+    end)
+end)
+
+-- The same with the mod Multiplier Get's trinket multiplier at 2: it answered a
+-- smelt by adding the trinket and using the Smelter, which takes the whole
+-- hand. It must double the debris (the second touch makes three, one ticket) and
+-- still double what the player smelts. Run by name only; its saved settings are
+-- put back.
+S.add("CONCH_DEBRIS", "doubled", {}, function(plan)
+    local function option(name) return S.menuOption("Multiplier Get", name) end
+    plan.require("Multiplier Get's menu entries", function()
+        return option("Mod Enabled") and option("Trinket: x") and true or nil, "not found"
+    end)
+    plan.act(function(_, ctx)
+        local enabled, multiplier = option("Mod Enabled"), option("Trinket: x")
+        local wasEnabled, wasMultiplier = enabled.CurrentSetting(), multiplier.CurrentSetting()
+        ctx.cleanupFns = ctx.cleanupFns or {}
+        table.insert(ctx.cleanupFns, function()
+            multiplier.OnChange(wasMultiplier)
+            enabled.OnChange(wasEnabled)
+        end)
+        multiplier.OnChange(2)
+        enabled.OnChange(true)
+    end)
+    plan.wait(2)
+    heldThroughTicket(plan, { 2, 0, 2 })
+    plan.act(function(player)
+        player:UseActiveItem(CollectibleType.COLLECTIBLE_SMELTER, UseFlag.USE_NOANIM)
+    end)
+    plan.wait(30)
+    plan.check("a Smelter used by the player absorbs both held trinkets twice", function(player, ctx)
+        local penny, goldenPenny = TrinketUtils.getSmeltedCounts(player, ctx.penny)
+        local toe, goldenToe = TrinketUtils.getSmeltedCounts(player, ctx.toe)
+        return player:GetTrinket(0) == 0 and player:GetTrinket(1) == 0
+            and penny == 2 and goldenPenny == 0 and toe == 0 and goldenToe == 2,
+            string.format("%s penny=%d+%dg toe=%d+%dg", held(player), penny, goldenPenny, toe, goldenToe)
+    end)
+end)
+S.rows[#S.rows].manual = true
+
 -- A copy that reaches the hand (bought, given) is smelted on the next update;
 -- a golden copy counts as one.
 case("hand", function(plan, id)
@@ -236,6 +324,21 @@ local function origins(kind, flag, has)
     return list[1]
 end
 
+-- A plain food item this mod gives no evolution. Asked of the conversion map, not
+-- named: Breakfast was the fixture until Cereal made it evolvable (2026-11-24).
+local function requirePlainItem(plan)
+    plan.require("a vanilla collectible that cannot evolve", function(_, ctx)
+        for _, id in ipairs({ CollectibleType.COLLECTIBLE_LUNCH, CollectibleType.COLLECTIBLE_DINNER,
+            CollectibleType.COLLECTIBLE_DESSERT, CollectibleType.COLLECTIBLE_ROTTEN_MEAT }) do
+            if ConchBlessing.ItemMaps["C:" .. id] == nil then
+                ctx.plainId = id
+                return true
+            end
+        end
+        return false, "every candidate evolves now"
+    end)
+end
+
 local function spot(x, y) return Game():GetRoom():GetCenterPos() + Vector(x, y) end
 
 local function spawn(variant, subtype, x, y)
@@ -258,12 +361,12 @@ end
 case("drop", function(plan)
     requireModule(plan)
     conchSetup(plan, true)
-    plan.require("vanilla items that fail, pass and cannot evolve on a neutral answer", function(_, ctx)
+    requirePlainItem(plan)
+    plan.require("vanilla items that fail and pass on a neutral answer", function(_, ctx)
         ctx.failC = origins("C", "neutral", false)
         ctx.failT = origins("T", "neutral", false)
         ctx.passT = origins("T", "neutral", true)
-        ctx.plain = CollectibleType.COLLECTIBLE_BREAKFAST
-        return ctx.failC and ctx.failT and ctx.passT and ConchBlessing.ItemMaps["C:" .. ctx.plain] == nil and true or false,
+        return ctx.failC and ctx.failT and ctx.passT and true or false,
             string.format("failC=%s failT=%s passT=%s", tostring(ctx.failC), tostring(ctx.failT), tostring(ctx.passT))
     end)
     park(plan)
@@ -274,7 +377,7 @@ case("drop", function(plan)
         ctx.a.OptionsPickupIndex = 7
         ctx.b = spawn(PickupVariant.PICKUP_TRINKET, ctx.failT | GOLDEN, 140, -80)
         ctx.c = spawn(PickupVariant.PICKUP_TRINKET, ctx.passT, 40, 80)
-        ctx.d = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.plain, 140, 80)
+        ctx.d = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.plainId, 140, 80)
     end)
     plan.wait(5)
     plan.act(function(_, ctx)
@@ -306,7 +409,7 @@ case("drop", function(plan)
             describe(player)
     end)
     plan.check("the item that cannot evolve stays", function(_, ctx)
-        return ctx.d:Exists() and ctx.d.SubType == ctx.plain, "Breakfast exists=" .. tostring(ctx.d:Exists())
+        return ctx.d:Exists() and ctx.d.SubType == ctx.plainId, "plain item exists=" .. tostring(ctx.d:Exists())
     end)
     plan.section("CONCH_DEBRIS / drop", "the two failed items vanished with a poof and a broken-shell trinket lay on each spot")
 end)
@@ -318,6 +421,7 @@ end)
 case("negative", function(plan)
     requireModule(plan)
     conchSetup(plan, true)
+    requirePlainItem(plan)
     plan.require("vanilla collectibles without and with a negative result", function(_, ctx)
         ctx.fail = origins("C", "negative", false)
         ctx.pass = origins("C", "negative", true)
@@ -326,7 +430,7 @@ case("negative", function(plan)
     park(plan)
     plan.act(function(player, ctx)
         ctx.old = spawnDebris(40, 80)
-        ctx.plain = spawn(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BREAKFAST, 140, 80)
+        ctx.plain = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.plainId, 140, 80)
         ctx.failed = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.fail, 40, -80)
         ctx.passed = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.pass, 140, -80)
     end)
@@ -339,7 +443,7 @@ case("negative", function(plan)
     end)
     answer(plan, "negative")
     plan.check("the item that cannot evolve stays: the room has evolvable items", function(player, ctx)
-        return ctx.plain:Exists() and ctx.plain.SubType == CollectibleType.COLLECTIBLE_BREAKFAST, describe(player)
+        return ctx.plain:Exists() and ctx.plain.SubType == ctx.plainId, describe(player)
     end)
     plan.check("the debris already on the floor stays", function(player, ctx)
         return ctx.old:Exists() and debrisAt(ctx.oldPos) ~= nil, describe(player)
@@ -363,10 +467,11 @@ end)
 case("negative_plain", function(plan)
     requireModule(plan)
     conchSetup(plan, true)
+    requirePlainItem(plan)
     park(plan)
     plan.act(function(_, ctx)
         ctx.old = spawnDebris(40, 80)
-        ctx.plain = spawn(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BREAKFAST, 140, 80)
+        ctx.plain = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.plainId, 140, 80)
     end)
     plan.wait(5)
     plan.act(function(_, ctx)
@@ -389,13 +494,14 @@ end)
 case("all_fail", function(plan)
     requireModule(plan)
     conchSetup(plan, true)
+    requirePlainItem(plan)
     plan.require("a vanilla collectible with no neutral result", function(_, ctx)
         ctx.fail = origins("C", "neutral", false)
         return ctx.fail ~= nil, "none found"
     end)
     park(plan)
     plan.act(function(_, ctx)
-        ctx.plain = spawn(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BREAKFAST, 140, 80)
+        ctx.plain = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.plainId, 140, 80)
         ctx.failed = spawn(PickupVariant.PICKUP_COLLECTIBLE, ctx.fail, 40, -80)
     end)
     plan.wait(5)
