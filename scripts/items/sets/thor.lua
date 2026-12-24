@@ -995,6 +995,14 @@ end
 function T.onGameStarted()
     states, seconds, flash, steps, field = {}, {}, 0, {}, nil
     completeFrame = -1
+    -- StatsAPI saves the set's range with the run: a set that is no longer
+    -- complete would keep it. The next update puts a complete set's back.
+    local um = ConchBlessing.stats and ConchBlessing.stats.unifiedMultipliers
+    if not um or type(um.RemovePlayerMultiplier) ~= "function" then return end
+    for i = 0, Game():GetNumPlayers() - 1 do
+        local player = Isaac.GetPlayer(i)
+        if player then um:RemovePlayerMultiplier(player, STAT_SOURCE, "Range") end
+    end
 end
 
 function T.onGameExit()

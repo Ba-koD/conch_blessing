@@ -207,9 +207,9 @@ function ConchBlessing.timelucktrinket.onEvaluateCache(_, player, cacheFlag)
 	end
 	ConchBlessing.printDebug("[Time=Luck] onEvaluateCache: bonus=%.6f (perm=%.6f, temp=%.6f)", bonus, ps.permanentBonus or 0.0, ps.luckBonus or 0.0)
 	if bonus ~= 0 then
-		local minL = (ConchBlessing.stats and ConchBlessing.stats.BASE_STATS and ConchBlessing.stats.BASE_STATS.luck or 0.1) * 0.4
 		if ConchBlessing.stats and ConchBlessing.stats.luck and ConchBlessing.stats.luck.applyAddition then
-			ConchBlessing.stats.luck.applyAddition(player, bonus, minL)
+			-- No minimum: it is a floor for the whole stat and would lift a negative luck.
+			ConchBlessing.stats.luck.applyAddition(player, bonus, nil)
 		else
 			player.Luck = player.Luck + bonus
 		end

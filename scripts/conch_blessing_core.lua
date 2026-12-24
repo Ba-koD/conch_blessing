@@ -369,6 +369,30 @@ function ConchBlessing.getUnifiedMultiplierState(player, unifiedMultipliers)
     return nil
 end
 
+-- Takes this mod's own rows out of StatsAPI's table and leaves every other mod's.
+-- StatsAPI has just loaded all of them when a run is continued; our items put
+-- their own back afterwards, some by adding to what is there.
+function ConchBlessing.clearOwnMultipliers(player, unifiedMultipliers)
+    local state = ConchBlessing.getUnifiedMultiplierState(player, unifiedMultipliers)
+    if not state then return end
+    local own = {}
+    for _, item in pairs(ConchBlessing.ItemData or {}) do
+        if type(item) == "table" and type(item.id) == "number" and item.id > 0 then own[item.id] = true end
+    end
+    local rows = {}
+    for _, field in ipairs({ "itemMultipliers", "itemAdditions", "itemAdditiveMultipliers" }) do
+        for id, stats in pairs(state[field] or {}) do
+            if own[id] then
+                for stat in pairs(stats) do rows[#rows + 1] = { id = id, stat = stat } end
+            end
+        end
+    end
+    for _, row in ipairs(rows) do
+        unifiedMultipliers:RemoveItemMultiplier(player, row.id, row.stat)
+        unifiedMultipliers:RemoveItemAddition(player, row.id, row.stat)
+    end
+end
+
 function ConchBlessing.getUnifiedStatTotal(player, statType, fallbackTotal, unifiedMultipliers)
     local total = fallbackTotal
     if type(total) ~= "number" then
@@ -400,21 +424,26 @@ Isaac.ConsoleOutput("[Core] Registering MC_POST_GAME_STARTED callback\n")
 mod:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, function(_, isContinued)
     Isaac.ConsoleOutput("[Core] Game started, trying to load MCM config\n")
     
-    -- Reset multiplier display data for new game
-    if ConchBlessing.stats and ConchBlessing.stats.multiplierDisplay then
-        Isaac.ConsoleOutput("[Core] Resetting multiplier display data\n")
-        ConchBlessing.stats.multiplierDisplay:ResetForNewGame()
-    end
-    
-    -- Reset unified multiplier system for new game
+    -- The table and its HUD rows are shared with every StatsAPI mod, so only our
+    -- rows are dropped; the items register theirs again. StatsAPI empties both
+    -- between runs, except 1.0.7 and older (no GetPlayerSlot): there a new run on
+    -- the last run's seed still holds that run's rows, and all of them must go.
     if ConchBlessing.stats and ConchBlessing.stats.unifiedMultipliers then
+        local staleTable = not isContinued and type(StatsAPI.GetPlayerSlot) ~= "function"
+        if staleTable and ConchBlessing.stats.multiplierDisplay then
+            ConchBlessing.stats.multiplierDisplay:ResetForNewGame()
+        end
         Isaac.ConsoleOutput("[Core] Resetting unified multiplier system\n")
         local um = ConchBlessing.stats.unifiedMultipliers
         local numPlayers = Game():GetNumPlayers()
         for i = 0, numPlayers - 1 do
             local player = Isaac.GetPlayer(i)
             if player then
-                um:ResetPlayer(player)
+                if staleTable then
+                    um:ResetPlayer(player)
+                else
+                    ConchBlessing.clearOwnMultipliers(player, um)
+                end
             end
         end
         -- Clear any pending deferred cache updates

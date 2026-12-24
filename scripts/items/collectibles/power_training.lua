@@ -333,11 +333,9 @@ ConchBlessing.powertraining.onGameStarted = function(_)
         if player then
             local playerSave = SaveManager.GetRunSave(player)
             local haveArrays = playerSave and playerSave.powerTraining
-            local haveUnified = playerSave and playerSave.unifiedMultipliers
-            if haveUnified then
-                ConchBlessing.stats.unifiedMultipliers:LoadFromSaveManager(player)
-                ConchBlessing.printDebug("Power Training: Unified multipliers loaded from SaveManager (player " .. i .. ")")
-            elseif haveArrays and #haveArrays > 0 then
+            -- The saved rolls are the record. StatsAPI's LoadFromSaveManager would put
+            -- every mod's rows back to what they were when the run was saved.
+            if haveArrays and #haveArrays > 0 then
                 rebuildPowerTrainingUnified(player)
                 ConchBlessing.printDebug("Power Training: Unified multipliers reconstructed from arrays (player " .. i .. ")")
             end

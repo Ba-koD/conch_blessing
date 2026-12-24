@@ -210,9 +210,9 @@ function ConchBlessing.timepowertrinket.onEvaluateCache(_, player, cacheFlag)
     ConchBlessing.printDebug("[Time=Power] onEvaluateCache: bonus=%.6f (perm=%.6f, temp=%.6f)", bonus, ps.permanentBonus or 0.0, ps.damageBonus or 0.0)
      if bonus ~= 0 then
         -- Apply via stats library to keep consistency with other modifiers
-        local minD = (ConchBlessing.stats and ConchBlessing.stats.BASE_STATS and ConchBlessing.stats.BASE_STATS.damage or 0.1) * 0.4
         if ConchBlessing.stats and ConchBlessing.stats.damage and ConchBlessing.stats.damage.applyAddition then
-            ConchBlessing.stats.damage.applyAddition(player, bonus, minD)
+            -- No minimum: it is a floor for the whole stat and would lift a low damage.
+            ConchBlessing.stats.damage.applyAddition(player, bonus, nil)
         else
             player.Damage = player.Damage + bonus
         end
