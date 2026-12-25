@@ -28,6 +28,7 @@ ConchBlessing.cereal = M
 local View = require("scripts.lib.conch_answer_view")
 local Sound = require("scripts.lib.sound_volume")
 local RunSaveCache = require("scripts.lib.run_save_cache")
+local SeedHash = require("scripts.lib.seed_hash")
 local isc = require("scripts.lib.isaacscript-common")
 
 local ID = Isaac.GetItemIdByName("Cereal")
@@ -1387,19 +1388,10 @@ end
 -- gives after such seeds leans one way (measured 2026-11-24: with seeds a fixed
 -- step apart, one milk turned every draw into Breakfast). The seed is hashed
 -- first, as Underdog's is.
-local function mixSeed(seed)
-    local h = math.floor(tonumber(seed) or 0) & 0xffffffff
-    h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
-    h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
-    h = h ~ (h >> 16)
-    if h == 0 then h = 1 end
-    return h
-end
-
 function M.onPreGetCollectible(_, poolType, decrease, seed)
     if nested() or not M.anyHolder() then return nil end
     local rng = RNG()
-    rng:SetSeed(mixSeed(seed), POOL_RNG_SHIFT)
+    rng:SetSeed(SeedHash.forRng(seed), POOL_RNG_SHIFT)
     if rng:RandomFloat() < M.milkChance(M.milk()) then
         ConchBlessing.printDebug("[Cereal] pool %s draw became Breakfast (milk %d)", tostring(poolType), M.milk())
         return BREAKFAST

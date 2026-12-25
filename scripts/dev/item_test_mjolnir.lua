@@ -3359,10 +3359,10 @@ S.add("MJOLNIR", "switch", { core = true }, function(plan, id)
             local st = state(player)
             local k = clubs(player)[1]
             local aim = player:GetShootingInput()
-            local body = string.format("in%.0f,%.0f %s aim%s%s%s%s%s", aim.X, aim.Y, tostring(st and st.phase),
+            local body = string.format("in%.0f,%.0f %s aim%s%s%s%s", aim.X, aim.Y, tostring(st and st.phase),
                 st and st.aim and string.format("%.0f,%.0f", st.aim.X, st.aim.Y) or "-",
                 st and st.spinAt and " spin" or "", k and k:IsFlying() and " fly" or "",
-                st and st.locked and " lock" or "", st and st.carried and " carried" or "")
+                st and st.locked and " lock" or "")
             if st and st.phase ~= "hand" and not ctx.leftAt then ctx.leftAt = ctx.t end
             if body ~= ctx.last then
                 ctx.rows[#ctx.rows + 1] = string.format("%d h%s %s", ctx.t, tostring(st and st.hold), body)
@@ -6277,11 +6277,19 @@ end)
 -- charges from the catch as a fresh press, nothing thrown before letting go,
 -- and throws when let go 50 later (user: "날아가는 중에 캔슬하고 다시 던지는키 누르면
 -- 차징이 안되고 던진다", then "캔슬시킨 키 꾹누르면 차징안되는것도 좀 부자연스러워서
--- 근본적인 원인을 해결해줘"); the next press charges as usual. Plain bone and Brimstone.
+-- 근본적인 원인을 해결해줘"); the next press charges as usual. Plain bone,
+-- Brimstone, and Epic Fetus, whose rocket went up at the catch with the press
+-- still held (user: "에픽 망치 회수하고 꾹누르면 바로 돌아와서 발사되는 문제").
 local M_THROW_HOLD = 12 -- mjolnir.data.throwHold, the charge's lock and spin
 S.add("MJOLNIR", "spent", { core = true }, function(plan, id)
     setup(plan, id)
-    for _, set in ipairs({ "NOTHING", "BRIMSTONE" }) do
+    -- thrown: a club or hammer out, or Epic Fetus's lob up
+    local function thrown(player, st)
+        local club = clubs(player)[1]
+        return club ~= nil and club:IsFlying() or st ~= nil and (st.phase == "out" or st.phase == "lob")
+    end
+    for _, set in ipairs({ "NOTHING", "BRIMSTONE", "EPIC_FETUS" }) do
+        local lobbed = set == "EPIC_FETUS"
         plan.act(function(player, ctx)
             if ctx.held then player:RemoveCollectible(ctx.held) end
             ctx.held = set ~= "NOTHING" and CollectibleType["COLLECTIBLE_" .. set] or nil
@@ -6300,8 +6308,7 @@ S.add("MJOLNIR", "spent", { core = true }, function(plan, id)
             player.Velocity = Vector.Zero
             local st = state(player)
             local phase = st and st.phase or "?"
-            local main = clubs(player)
-            local flying = main[1] ~= nil and main[1]:IsFlying() or phase == "out"
+            local flying = thrown(player, st)
             if flying and not ctx.flying then
                 ctx.throws = ctx.throws + 1
                 if ctx.throws == 2 then ctx.secondAt = ctx.t end
@@ -6311,7 +6318,8 @@ S.add("MJOLNIR", "spent", { core = true }, function(plan, id)
             if ctx.stage == 0 then
                 if ctx.t >= 50 then rig.hold, ctx.stage = nil, 1 end
             elseif ctx.stage == 1 then
-                if phase == "out" then ctx.stage, ctx.mark = 2, ctx.t end
+                -- a lob is called back only once it has landed
+                if phase == (lobbed and "planted" or "out") then ctx.stage, ctx.mark = 2, ctx.t end
             elseif ctx.stage == 2 then
                 if ctx.t - ctx.mark >= 4 then rig.hold, ctx.stage = RIGHT, 3 end
             elseif ctx.stage == 3 then
@@ -6326,10 +6334,11 @@ S.add("MJOLNIR", "spent", { core = true }, function(plan, id)
         plan.check(set .. ": the held press charges from the catch and throws only when let go", function(player, ctx)
             local st = state(player)
             local spun = ctx.spunAt and ctx.caughtAt and ctx.spunAt - ctx.caughtAt
-            return ctx.throws == 2 and ctx.secondAt ~= nil and ctx.secondAt >= ctx.releasedAt and spun ~= nil
-                and spun >= M_THROW_HOLD and st ~= nil and not st.carried,
-                string.format("throws %d, second at %s (let go at %s), spun %s after the catch, carried %s", ctx.throws,
-                    tostring(ctx.secondAt), tostring(ctx.releasedAt), tostring(spun), tostring(st and st.carried))
+            -- Epic Fetus holds its rocket ready instead of the spin
+            return ctx.throws == 2 and ctx.secondAt ~= nil and ctx.secondAt >= ctx.releasedAt
+                and (lobbed or spun ~= nil and spun >= M_THROW_HOLD) and st ~= nil,
+                string.format("throws %d, second at %s (caught at %s, let go at %s), spun %s after the catch", ctx.throws,
+                    tostring(ctx.secondAt), tostring(ctx.caughtAt), tostring(ctx.releasedAt), tostring(spun))
         end)
         plan.act(function(_, ctx) ctx.t = 0 end)
         plan.waitUntil(function(player, ctx)
@@ -6343,9 +6352,7 @@ S.add("MJOLNIR", "spent", { core = true }, function(plan, id)
             ctx.t = ctx.t + 1
             player.Velocity = Vector.Zero
             if ctx.t == 50 then rig.hold = nil end
-            local st = state(player)
-            local main = clubs(player)
-            local flying = main[1] ~= nil and main[1]:IsFlying() or (st ~= nil and st.phase == "out")
+            local flying = thrown(player, state(player))
             if flying and not ctx.flying then ctx.throws = ctx.throws + 1 end
             ctx.flying = flying
             return ctx.t > 50 and ctx.throws > 0 or ctx.t > 90
@@ -6751,6 +6758,7 @@ S.add("MJOLNIR", "fetus_wave", { core=true }, function(plan,id)
             ("children=%d hammers=%d triples=%d direct=%s weapon=%s"):format(ctx.count,ctx.volley,ctx.triples,tostring(ctx.direct),weaponsOn(player))
     end)
     plan.check("the fetuses themselves discharge and the hammers send waves",function(player,ctx)
+        if not rawget(_G,"ISP") then return nil,"the Thor set needs ISP" end
         local n=(ConchBlessing.wave._test.evidence().fired or 0)-ctx.first
         local arcs=0
         for _,h in ipairs(hitsOn("section")) do

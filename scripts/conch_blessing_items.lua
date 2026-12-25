@@ -881,6 +881,7 @@ ConchBlessing.ItemData = {
         flag = "positive",
         script = "scripts/items/collectibles/conch_pearl",
         callbacks = {
+            preGetCollectible = "conchpearl.onPreGetCollectible",
             postGetCollectible = "conchpearl.onPostGetCollectible",
             postPickupInit = "conchpearl.onPickupInit",
             postUpdate = "conchpearl.onUpdate",

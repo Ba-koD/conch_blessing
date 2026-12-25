@@ -1,3 +1,4 @@
+local require = ConchBlessingRequire or require -- reloadable loader, see main.lua
 -- Decisions: docs/items/giveaway.md (read before changing this file)
 -- 무료 배포 (Giveaway): Steam Sale's positive Magic Conch answer (user design
 -- 2026-11-30, after the weekly free games a game store gives away, which are
@@ -38,6 +39,7 @@
 -- needs a restart) the vanilla font writes it instead. It is cosmetic and drawn
 -- only.
 ConchBlessing.giveaway = {}
+local SeedHash = require("scripts.lib.seed_hash")
 local M = ConchBlessing.giveaway
 
 local ITEM_ID = Isaac.GetItemIdByName("Giveaway")
@@ -90,13 +92,7 @@ M.chanceFor = chanceFor
 -- three different items on one seed), and a new item must roll anew. The seed
 -- is mixed first: the engine's RNG returns a small first value for a small
 -- seed, and a plain seed fraction would follow the seed's low bits.
-local function roll(seed, earlier)
-    local h = (math.floor(tonumber(seed) or 0) ~ M.data.salt ~ ((earlier or 0) * 0x9e3779b9)) & 0xffffffff
-    h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
-    h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
-    h = h ~ (h >> 16)
-    return h / 4294967296
-end
+local function roll(seed, earlier) return SeedHash.roll(seed, M.data.salt, earlier) end
 M.roll = roll
 
 -- This room visit: every pickup looked at (pointer -> seed), the ones given

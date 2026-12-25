@@ -712,6 +712,29 @@ class DragonWeatherContracts(unittest.TestCase):
             p.items=1; tick(); D.onGameStarted(); assert(not playing[RAIN], 'a new game starts quiet')
         ''')
 
+    def test_quitting_unloads_after_the_engine_and_calls_none_of_it(self):
+        # On quit the game frees itself and its sound manager before it unloads the
+        # mods: Game() is nil by then, and a sound call crashes the process.
+        self.run_lua('''
+            room.water=0
+            function room:GetWaterAmount() return self.water end
+            function room:SetWaterAmount(n) self.water=n end
+            local function quit()
+                local game,manager,find=Game,SFXManager,Isaac.GetSoundIdByName
+                local function gone() error('the engine is already freed') end
+                Game=function() return nil end
+                SFXManager,Isaac.GetSoundIdByName=gone,gone
+                D.onModUnload(nil,ConchBlessing)
+                Game,SFXManager,Isaac.GetSoundIdByName=game,manager,find
+            end
+            quit()                      -- from the menu: no sound looked up yet
+            makePlayer(); tick()
+            assert(playing[RAIN] and room.water==1)
+            quit()                      -- in a run: rain and water still there
+            D.onModUnload(nil,ConchBlessing)
+            assert(not playing[RAIN] and room.water==0, 'a reload still takes both back')
+        ''')
+
     def test_the_sound_settings_scale_the_storm_and_restart_the_rain(self):
         self.run_lua('''
             local function last(id)

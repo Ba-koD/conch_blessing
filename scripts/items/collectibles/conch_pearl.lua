@@ -13,6 +13,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- A replaced item's icon floats over its new pedestal and crumbles into the air
 -- so the player sees what it was. It works whatever the MCM Spawn Collectibles
 -- setting says: it picks from the registry, not from the pools that setting empties.
+local EidDraws = require("scripts.lib.eid_draws")
+local SeedHash = require("scripts.lib.seed_hash")
 local M = {}
 ConchBlessing.conchpearl = M
 
@@ -38,6 +40,7 @@ local ROOM_POOL_NAMES = {
 
 local registry -- { own = { [id] = true }, candidates = { ... } }, built once
 local drawing = false -- inside our own redraw: those draws are filtered by the outer call
+local known -- what EID had noted when the current draw began
 local pending = {} -- conversions waiting for the pickup they were drawn for
 local effects = {}
 local warned = {}
@@ -188,14 +191,7 @@ function M.currentChance() return chanceFor(M.copiesHeld()) end
 -- small seed stays small (sequential seeds 7919*i+13 rolled < 0.1 26% of the
 -- time, measured in game 2026-10-28). Mixing the draw seed first keeps the 10%
 -- exact whatever seed a caller passes.
-local function mixSeed(seed)
-    local h = math.floor(tonumber(seed) or 0) & 0xffffffff
-    h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
-    h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
-    h = h ~ (h >> 16)
-    if h == 0 then h = 1 end
-    return h
-end
+local mixSeed = SeedHash.forRng
 
 -- { quality, quest, own } of a drawn collectible, or nil when it cannot be told.
 local function describe(id)
@@ -240,10 +236,8 @@ end
 --- Cereal's leave those draws alone).
 function M.isRedrawing() return drawing end
 
--- MC_POST_GET_COLLECTIBLE(selected, poolType, decrease, seed). Returns the ID that
--- appears instead, or nil to keep the pool's choice.
-function M.onPostGetCollectible(_, selected, poolType, decrease, seed)
-    if drawing then return nil end
+-- The ID that appears instead of `selected`, or nil to keep the pool's choice.
+local function replacement(selected, poolType, decrease, seed)
     local copies = M.copiesHeld()
     if copies <= 0 then return nil end
     local info = describe(selected)
@@ -294,6 +288,19 @@ function M.onPostGetCollectible(_, selected, poolType, decrease, seed)
     return nil
 end
 
+-- MC_PRE_GET_COLLECTIBLE: a draw of the engine begins.
+function M.onPreGetCollectible()
+    if not drawing then known = M.isActive() and EidDraws.before() or nil end
+end
+
+-- MC_POST_GET_COLLECTIBLE(selected, poolType, decrease, seed).
+function M.onPostGetCollectible(_, selected, poolType, decrease, seed)
+    if drawing then return nil end
+    local id = replacement(selected, poolType, decrease, seed)
+    if id then EidDraws.settle(known, poolType, id) end
+    return id
+end
+
 -- ------------------------------------------------------------------ dust visual
 -- The replaced item's icon rises over the new pedestal, holds a moment, then
 -- crumbles from the top into 2x2 grains that drift up and fade. Cosmetic only:
@@ -307,12 +314,7 @@ local DUST = {
 }
 DUST.TOTAL = DUST.APPEAR + DUST.HOLD + DUST.CRUMBLE + DUST.FLIGHT + DUST.FLIGHT_JITTER
 
--- Cosmetic jitter from an integer hash, never math.random or game RNG.
-local function noise(seed, i, j, salt)
-    local h = (seed ~ (i * 374761393) ~ (j * 668265263) ~ (salt * 2246822519)) & 0x7fffffff
-    h = ((h ~ (h >> 13)) * 1274126177) & 0x7fffffff
-    return (h ~ (h >> 16)) / 0x7fffffff
-end
+local noise = SeedHash.noise -- cosmetic jitter
 
 local function buildGrains(seed)
     local grains, half, cells = {}, DUST.ICON_SIZE / 2, DUST.ICON_SIZE // DUST.GRAIN

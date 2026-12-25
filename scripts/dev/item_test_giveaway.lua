@@ -645,8 +645,11 @@ S.add("GIVEAWAY", "restock", { conditions = true }, function(plan, id)
         ctx.seeds = {}
         for _, p in ipairs(pricedPickups()) do ctx.seeds[p.InitSeed] = true end
     end)
+    -- not a heart: at full health the engine never sells one
     buy(plan, "a shop item with Restock held", function()
-        return pricedPickups(function(p) return p.Price > 0 or p.Price == FREE end)[1]
+        return pricedPickups(function(p)
+            return p.Variant ~= PickupVariant.PICKUP_HEART and (p.Price > 0 or p.Price == FREE)
+        end)[1]
     end)
     plan.wait(30)
     plan.act(function(_, ctx)

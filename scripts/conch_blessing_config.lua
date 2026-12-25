@@ -114,15 +114,12 @@ function ConchBlessing_Config.GetBaseLanguage()
     if selected ~= "auto" then return selected end
     local normalize = ConchBlessing_Config.NormalizeLanguage
 
-    -- Priority 1: EID language setting (if EID is available)
+    -- Priority 1: the language EID shows. Under its "auto" that is the game's, or
+    -- what a translation mod answers to EID_EVALUATE_AUTO_LANG (Repentance+ Korean
+    -- answers Korean while the game itself runs in English).
     if EID then
-        local eidLang = (EID.Config and EID.Config.Language) or (EID.UserConfig and EID.UserConfig.Language)
-        if eidLang and eidLang ~= "auto" then
-            local c = normalize(eidLang)
-            if isSupported(c) then
-                return c
-            end
-        end
+        local c = normalize(ConchBlessing_Config.GetEIDLanguage())
+        if isSupported(c) then return c end
     end
 
     -- Priority 2: Game language setting

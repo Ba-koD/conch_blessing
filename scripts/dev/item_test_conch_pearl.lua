@@ -13,7 +13,11 @@ local POOLS = { "POOL_TREASURE", "POOL_BOSS", "POOL_DEVIL", "POOL_SHOP" }
 
 local function pearl() return ConchBlessing.conchpearl end
 
-local function seedAt(i) return i * 7919 + 13 end
+-- Every pool has seeds of its own: a roll follows only the seed, so four pools on
+-- the same 400 seeds are 400 rolls counted four times (they convert 11.75%).
+local POOL_NUMBER = {}
+for n, name in ipairs(POOLS) do POOL_NUMBER[name] = n - 1 end
+local function seedAt(i, name) return ((POOL_NUMBER[name] or 0) * SEEDS + i) * 7919 + 13 end
 
 local function info(id)
     local config = id and id > 0 and Isaac.GetItemConfig():GetCollectible(id)
@@ -22,9 +26,9 @@ local function info(id)
         own = pearl()._test.getRegistry().own[id] == true }
 end
 
-local function drawAll(poolType)
+local function drawAll(name)
     local pool, list = Game():GetItemPool(), {}
-    for i = 1, SEEDS do list[i] = pool:GetCollectible(poolType, false, seedAt(i)) end
+    for i = 1, SEEDS do list[i] = pool:GetCollectible(ItemPoolType[name], false, seedAt(i, name)) end
     return list
 end
 
@@ -64,7 +68,7 @@ C.CONCH_PEARL = { stage = function(plan, _, n)
     plan.check(n > 0 and "treasure draws never show quality 0-1" or "no holder: draws are left alone", function()
         local module = pearl()
         module._test.resetEvidence()
-        local shown = lowQualityShown(drawAll(ItemPoolType.POOL_TREASURE))
+        local shown = lowQualityShown(drawAll("POOL_TREASURE"))
         local evidence = module._test.evidence()
         if n > 0 then
             return shown == 0 and evidence.redraws > 0,
@@ -80,13 +84,13 @@ conditionsCase("draws", function(plan, id)
     plan.act(function(_, ctx)
         -- The same seeds without a holder are the vanilla answer for each draw.
         ctx.control = {}
-        for _, name in ipairs(POOLS) do ctx.control[name] = drawAll(ItemPoolType[name]) end
+        for _, name in ipairs(POOLS) do ctx.control[name] = drawAll(name) end
     end)
     plan.act(function(player, ctx)
         player:AddCollectible(id, 0, false)
         pearl()._test.resetEvidence()
         ctx.held = {}
-        for _, name in ipairs(POOLS) do ctx.held[name] = drawAll(ItemPoolType[name]) end
+        for _, name in ipairs(POOLS) do ctx.held[name] = drawAll(name) end
     end)
     plan.check("every draw keeps, redraws or converts by its vanilla quality", function(_, ctx)
         for _, name in ipairs(POOLS) do
@@ -154,7 +158,7 @@ conditionsCase("draws", function(plan, id)
         player:AddCollectible(id, 0, false)
         player:AddCollectible(id, 0, false)
         ctx.held3 = {}
-        for _, name in ipairs(POOLS) do ctx.held3[name] = drawAll(ItemPoolType[name]) end
+        for _, name in ipairs(POOLS) do ctx.held3[name] = drawAll(name) end
     end)
     plan.check("three copies convert 30%, keeping every one-copy conversion", function(_, ctx)
         return conversionRate(ctx, ctx.held3, 0.3)
@@ -176,9 +180,10 @@ conditionsCase("exclusions", function(plan, id)
         player:AddCollectible(ctx.dragon, 0, false)       -- copies stack
     end)
     plan.wait(4)
+    -- No pool named: a pool that lists some of our items offers only those.
     plan.check("held single-copy items and held actives are never offered; stacking ones and the pearl are", function(_, ctx)
         local offered = {}
-        for _, candidate in ipairs(pearl().candidatesFor(ItemPoolType.POOL_BOSS)) do offered[candidate] = true end
+        for _, candidate in ipairs(pearl().candidatesFor(nil)) do offered[candidate] = true end
         return not offered[ctx.kronos] and not offered[ctx.power] and offered[id] == true and offered[ctx.dragon] == true,
             "kronos=" .. tostring(offered[ctx.kronos]) .. " power=" .. tostring(offered[ctx.power])
                 .. " pearl=" .. tostring(offered[id]) .. " dragon=" .. tostring(offered[ctx.dragon])
@@ -186,7 +191,7 @@ conditionsCase("exclusions", function(plan, id)
     plan.check("real draws never become an excluded item", function(_, ctx)
         local dragon, total = 0, 0
         for _, name in ipairs(POOLS) do
-            for _, result in ipairs(drawAll(ItemPoolType[name])) do
+            for _, result in ipairs(drawAll(name)) do
                 if result == ctx.kronos or result == ctx.power then
                     return false, name .. " drew excluded " .. result
                 end
@@ -199,7 +204,7 @@ conditionsCase("exclusions", function(plan, id)
     plan.act(function(player, ctx) player:RemoveCollectible(ctx.kronos) end)
     plan.wait(2)
     plan.check("dropping the single-copy item makes it a candidate again", function(_, ctx)
-        for _, candidate in ipairs(pearl().candidatesFor(ItemPoolType.POOL_BOSS)) do
+        for _, candidate in ipairs(pearl().candidatesFor(nil)) do
             if candidate == ctx.kronos then return true, "Kronos offered again" end
         end
         return false, "Kronos still excluded"
@@ -207,7 +212,7 @@ conditionsCase("exclusions", function(plan, id)
     -- A stacking item stops coming once more copies change nothing (its stackCap):
     -- Tiger at three (1/3 a copy), the pearl itself at ten (10% a copy).
     local function offered(candidateId)
-        for _, candidate in ipairs(pearl().candidatesFor(ItemPoolType.POOL_BOSS)) do
+        for _, candidate in ipairs(pearl().candidatesFor(nil)) do
             if candidate == candidateId then return true end
         end
         return false
@@ -227,7 +232,7 @@ conditionsCase("exclusions", function(plan, id)
     plan.check("Tiger at its cap (3) is left out, and real draws never give it", function(_, ctx)
         if offered(ctx.tiger) then return false, "tiger still offered" end
         for _, name in ipairs(POOLS) do
-            for _, result in ipairs(drawAll(ItemPoolType[name])) do
+            for _, result in ipairs(drawAll(name)) do
                 if result == ctx.tiger then return false, name .. " drew Tiger" end
             end
         end
@@ -256,7 +261,7 @@ poolCase("empty_pool", function(plan, id)
         local pool, count, other = Game():GetItemPool(), 0, nil
         for _, name in ipairs(POOLS) do
             for i = 1, DRAWS do
-                local drawn = pool:GetCollectible(ItemPoolType[name], decrease, seedAt(i))
+                local drawn = pool:GetCollectible(ItemPoolType[name], decrease, seedAt(i, name))
                 if drawn == BREAKFAST then count = count + 1 else other = other or (name .. " drew " .. drawn) end
             end
         end
@@ -356,6 +361,13 @@ poolCase("pedestal", function(plan, id)
             .. " spawnCollectibles=" .. tostring(ConchBlessing.Config and ConchBlessing.Config.spawnCollectibles)
     end)
     plan.waitUntil(function() return #pearl()._test.effects() == 0 end, 200, "the dust ends after its timeline")
+end)
+
+-- EID notes the pool's own pick before the pearl replaces it.
+S.add("CONCH_PEARL", "eid_flip", {}, function(plan, id)
+    requireModule(plan)
+    plan.act(function(player) player:AddCollectible(id, 0, false) end)
+    H.flipNames(plan, 8, function() local e = pearl()._test.evidence(); return e.redraws + e.conversions end)
 end)
 
 -- draws and exclusions only preview draws (no pool is spent), so they share a

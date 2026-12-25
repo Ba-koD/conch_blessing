@@ -33,6 +33,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- Motion and drawing are cosmetic; damage always goes through
 -- Entity:TakeDamage with the familiar as its source.
 local Lightning = require("scripts.lib.lightning")
+local SeedHash = require("scripts.lib.seed_hash")
 ConchBlessing.azureDragon = {}
 
 local DRAGON_ID = Isaac.GetItemIdByName("Azure Dragon")
@@ -512,7 +513,7 @@ end
 -- ------------------------------------------------------------------ sparks
 -- Cosmetic dice from the dragon's own seed (a small LCG), never gameplay RNG.
 local function cosmeticRoll(seed)
-    seed = (seed * 1103515245 + 12345) % 2147483648
+    seed = (SeedHash.multiply(seed, 1103515245) + 12345) % 2147483648
     return seed, seed / 2147483648
 end
 

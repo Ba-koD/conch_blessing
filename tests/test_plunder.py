@@ -328,6 +328,31 @@ class PlunderTests(unittest.TestCase):
         ''')
         self.assertEqual(result, (None, None, True, False, None, None, '9,7,0,14', False, True, True))
 
+    def test_a_spawner_without_getdata_is_still_the_fights_enemy(self):
+        # Without REPENTOGON, MC_PRE_ENTITY_SPAWN hands over a spawner that has no
+        # GetData (measured 2026-12-25: the Fallen came, Satan stayed a statue and
+        # Greed's shots stayed shots): the same entity in the room answers for it.
+        result = self.run_lua('''
+            EntityType.ENTITY_PROJECTILE=9
+            ProjectileVariant={PROJECTILE_COIN=7}
+            function GetPtrHash(e) return e.real or e end
+            function Isaac.FindByType(t,v)
+                local out={}
+                for _,e in ipairs(spawned) do if e.Type==t and e.Variant==v then out[#out+1]=e end end
+                return out
+            end
+            M.onPickupCollision(nil,pickup(15),player(0))
+            local greed=spawned[1]
+            local stranger={Type=50,Variant=0,data={}}; function stranger:GetData() return self.data end
+            table.insert(spawned,1,stranger)
+            local function bare(e) return {Type=e.Type,Variant=e.Variant,real=e} end
+            local drop=M.onEntitySpawn(nil,5,20,1,nil,nil,bare(greed),11)
+            local shot=M.onEntitySpawn(nil,9,0,0,nil,nil,bare(greed),12)
+            local other=M.onEntitySpawn(nil,5,20,1,nil,nil,bare(stranger),13)
+            return T.stopped()[11]==true, drop, table.concat(shot or {},','), T.stopped()[13]==nil, other
+        ''')
+        self.assertEqual(result, (True, None, '9,7,0,12', True, None))
+
     def test_drops_are_stopped_for_a_while_after_the_fight_then_not(self):
         result = self.run_lua('''
             local k=pickup(15)
@@ -434,6 +459,58 @@ class PlunderTests(unittest.TestCase):
                 st[6]==true and leech==nil, st[7]==true and legs==nil, shot, laser
         ''')
         self.assertEqual(result, (1, True, 600, 0, 528.0, 600, True, True, True, None, None))
+
+    def test_a_dead_satan_stays_the_engines_when_it_makes_him_alive_again(self):
+        # Measured 2026-12-25: the update after his death he is alive again with
+        # 0.00001 health while the engine plays the death.
+        result = self.run_lua('''
+            local seed=1; while M.satanRoll(seed) >= 0.5 or M.freeRoll(seed) < M.data.freeChance do seed=seed+1 end
+            local p=player(0,2,2,0); p.Damage=4; local k=pickup(-2); k.InitSeed=seed
+            M.onPickupCollision(nil,k,p)
+            local s=spawned[1]
+            s.MaxHitPoints=0; s.HitPoints=0; tick()     -- the statue: not dying
+            local statue=T.fight()~=nil and not M.devils.dying(s)
+            s.MaxHitPoints=600; s.HitPoints=600; tick()
+            local standing=T.fight()~=nil and not T.fight().won
+            s.State=4; s.Variant=0
+            M.devils._test.runs()[GetPtrHash(s)]=nil
+            s.dead=true
+            local first=M.devils.onPreNpcUpdate(nil,s)
+            s.dead=false; s.HitPoints=0.00001
+            local again=M.devils.onPreNpcUpdate(nil,s)
+            local known=M.devils._test.runs()[GetPtrHash(s)]
+            tick()
+            return statue, standing, first, again, known, T.fight()==nil or T.fight().won
+        ''')
+        self.assertEqual(result, (True, True, None, None, None, True))
+
+    def test_the_summoning_sound_is_silent_until_satan_stands_up(self):
+        # Measured 2026-12-25: his statue wakes on the fight's 7th update and the
+        # engine plays 265 at twice the volume with it, past the "first 3 updates".
+        result = self.run_lua('''
+            local seed=1; while M.satanRoll(seed) >= 0.5 or M.freeRoll(seed) < M.data.freeChance do seed=seed+1 end
+            local p=player(0,2,2,0); p.Damage=4; local k=pickup(-2); k.InitSeed=seed
+            M.onPickupCollision(nil,k,p)
+            local s=spawned[1]
+            tick(7)
+            local waking=M.onPreSfx(nil,265)
+            local blast,again=M.onPreSfx(nil,239),M.onPreSfx(nil,239)
+            tick(40)
+            local rising=M.onPreSfx(nil,265)
+            M.devils._test.runs()[GetPtrHash(s)]={awake=true}
+            return waking, blast, again, rising, M.onPreSfx(nil,265)
+        ''')
+        self.assertEqual(result, (False, None, False, False, None))
+
+    def test_the_summoning_sound_of_greed_is_silent_on_his_first_updates_only(self):
+        result = self.run_lua('''
+            M.onPickupCollision(nil,pickup(15),player(0))
+            tick(3)
+            local first=M.onPreSfx(nil,265)
+            tick(1)
+            return first, M.onPreSfx(nil,265)
+        ''')
+        self.assertEqual(result, (False, None))
 
     def test_the_cells_his_statue_blocks_are_freed_and_others_left_alone(self):
         # Measured 2026-12-03: Satan's statue sets the cell under him to path
@@ -724,6 +801,33 @@ class PlunderTests(unittest.TestCase):
             for part in line.groups():
                 self.assertIn(word, part, lang)
 
+    def test_quitting_unloads_after_the_engine_and_calls_none_of_it(self):
+        # On quit the game frees itself and its sound manager before it unloads the
+        # mods: Game() is nil by then, and a sound call crashes the process.
+        result = self.run_lua('''
+            local ids={['Conch Plunder Mega Blast Start']=901,['Conch Plunder Mega Blast Loop']=900,['Conch Plunder Mega Blast End']=902}
+            Isaac.GetSoundIdByName=function(name) return ids[name] or -1 end
+            local playing={}
+            function SFXManager() return {IsPlaying=function(_,id) return playing[id]==true end,
+                Play=function(_,id) playing[id]=true end, Stop=function(_,id) playing[id]=nil end} end
+            ModCallbacks={MC_PRE_MOD_UNLOAD=74}
+            local unload
+            function ConchBlessing:AddCallback(id,fn) if id==74 then unload=fn end end
+            local devils=load(loadsource('scripts.items.collectibles.plunder'),'plunder')().devils
+            local satan={data={},Exists=function() return true end,IsDead=function() return false end,
+                GetData=function(self) return self.data end}
+            devils._test.runs()[satan]={ptr=EntityPtr(satan),pattern={},firedBrimstone=true}
+            devils.update(frame)
+            local before=playing[900]
+            local game,manager=Game,SFXManager
+            Game=function() return nil end
+            SFXManager=function() error('the engine is already freed') end
+            unload(nil,ConchBlessing)
+            Game,SFXManager=game,manager
+            unload(nil,ConchBlessing)   -- a reload still stops the blast
+            return before, next(playing)==nil
+        ''')
+        self.assertEqual(result, (True, True))
 
 if __name__ == '__main__':
     unittest.main()

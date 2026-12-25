@@ -836,16 +836,78 @@ class MjolnirTests(unittest.TestCase):
             throw(p, 40); tick()
             p.aim=Vector(1,0); tick()                              -- a press calls it back...
             local st=T.state(p)
-            local back = st.phase=='back' and st.carried==true
+            local back = st.phase=='back'
             p.charge=40                                             -- ...held on its way home, the engine's charge running on
             home(p)                                                 -- caught, still held
-            local caught = st.phase=='hand' and p:CanShoot()
+            -- nothing charged the moment the attack is back, before the engine's next update
+            local caught = st.phase=='hand' and p:CanShoot() and p.charge==0 and st.hold==0
             tick()
-            local fresh = p.charge==0 and st.hold==1 and st.carried==nil
+            local fresh = p.charge==0 and st.hold==1
             for i=1,13 do tick() end
             local charging = st.hold==14 and st.spinAt~=nil and not p:CanShoot()
             return back, caught, fresh, charging''')
         self.assertEqual(tuple(got), (True, True, True, True))
+
+    def test_with_epic_fetus_a_press_held_from_the_recall_lobs_only_when_let_go(self):
+        # User: "에픽 망치 회수하고 꾹누르면 바로 돌아와서 발사되는 문제". The bone's
+        # weapon as the engine runs it (Weapon_Bone::Fire): held at charge 0 it
+        # swings and sends a rocket in the hand off, at 1 it makes the rocket once
+        # the swing is over, then counts up; let go, the rocket goes up and the
+        # charge is left at 1. SetCanShoot(false) keeps it as it is.
+        got = self.run_lua('''
+            CollectibleType={COLLECTIBLE_EPIC_FETUS=168}
+            local p=player(1); club(p); p.epic=true; p.charge=0; tick()
+            local ready, flying, swinging, lobs, made = nil, nil, 0, 0, 0
+            local function launch()
+                flying, ready = ready, nil
+                flying.PositionOffset=Vector(0,-64); flying.left=20; lobs=lobs+1
+            end
+            local function step()
+                if flying then
+                    flying.left=flying.left-1
+                    if flying.left<=0 then flying.removed=true; flying=nil end
+                end
+                if p:CanShoot() then
+                    swinging=math.max(0,swinging-1)
+                    if p.aim.X==0 then
+                        if ready then launch(); p.charge=1 else p.charge=0 end
+                    elseif p.charge<=0 then
+                        if ready then launch() end
+                        p.charge, swinging = 1, 11
+                    elseif swinging==0 then
+                        if p.charge==1 and not ready then
+                            made=made+1
+                            ready={hash=40000+made,data={},Type=1000,Variant=118,SubType=0,SpawnerEntity=p,
+                                Position=Vector(150,300),PositionOffset=Vector(0,-4),Visible=true}
+                            function ready:GetData() return self.data end
+                            function ready:Exists() return not self.removed end
+                            M.onEffectInit(nil,ready)
+                        end
+                        p.charge=p.charge+1
+                    end
+                end
+                tick()
+            end
+            local st=T.state(p)
+            p.aim=Vector(1,0); for i=1,40 do step() end
+            local held = lobs==0 and made==1
+            p.aim=Vector(0,0); step()
+            local up = st.phase=='lob' and lobs==1
+            for i=1,30 do step() end
+            local planted = st.phase=='planted'
+            p.aim=Vector(1,0); step()                    -- the press that calls it back, held on
+            local back = st.phase=='back'
+            for i=1,60 do if st.phase=='hand' then break end step() end
+            local caught = st.phase=='hand'
+            for i=1,50 do step() end
+            local waits = st.phase=='hand' and lobs==1 and made==2 and st.hold==50
+            p.aim=Vector(0,0); step()
+            local letGo = st.phase=='lob' and lobs==2 and p.charge==1
+            -- a room change with the hammer away gives the attack back the same way
+            p.aim=Vector(1,0); M.onNewRoom()
+            local room = st.phase=='hand' and p:CanShoot() and p.charge==0
+            return held, up, planted, back, caught, waits, letGo, room''')
+        self.assertEqual(tuple(got), (True,) * 8)
 
     def test_an_item_charge_is_held_short_of_full_from_the_moment_it_shows(self):
         # User: "soy milk 먹고 몬폐먹고 하면 눈물이 바로나가네": with a charge that fills

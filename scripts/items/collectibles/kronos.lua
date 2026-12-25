@@ -2,6 +2,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- Decisions: docs/items/kronos.md (read before changing this file)
 local hiddenItemManager = require("scripts.lib.hidden_item_manager")
 local DamageProvenance = require("scripts.lib.damage_provenance")
+local SeedHash = require("scripts.lib.seed_hash")
 DamageProvenance.registerCallbacks(ConchBlessing)
 
 ConchBlessing.kronos = ConchBlessing.kronos or {}
@@ -4429,13 +4430,9 @@ local function newTransferSprite(itemId)
     return sprite
 end
 
--- Cosmetic per-grain jitter from an integer hash, so the visual never draws on
--- math.random or any game RNG.
-local function grainNoise(seed, i, j, salt)
-    local h = (seed ~ (i * 374761393) ~ (j * 668265263) ~ (salt * 2246822519)) & 0x7fffffff
-    h = ((h ~ (h >> 13)) * 1274126177) & 0x7fffffff
-    return (h ~ (h >> 16)) / 0x7fffffff
-end
+-- Cosmetic per-grain jitter, so the visual never draws on math.random or any
+-- game RNG.
+local grainNoise = SeedHash.noise
 
 -- Loose float direction, start delay (top rows first, with jitter), flight time
 -- and swirl for a grain whose centre is (hx, hy) from the centre of what it is

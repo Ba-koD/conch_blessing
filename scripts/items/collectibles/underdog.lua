@@ -20,6 +20,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- item pool draws favour low qualities by `M.pool.weights` (5, 4, 3, 2, 1 for
 -- quality 0-4), multiplied once per copy held (see "item pools" below).
 -- Base API only.
+local EidDraws = require("scripts.lib.eid_draws")
+local SeedHash = require("scripts.lib.seed_hash")
 local M = {}
 ConchBlessing.underdog = M
 
@@ -67,10 +69,10 @@ local function change(rule, count, copies)
     return rule.step * whole(count) * (copies == nil and 1 or whole(copies))
 end
 
--- "+1", "-0.1", "+0.5" as the preview shows it (range in tiles), for one item
--- with `copies` of Underdog held (1 when not given).
-local function signed(rule, copies)
-    local step = rule.step * (copies == nil and 1 or whole(copies))
+-- "+1", "-0.1", "+0.5" as the preview shows it (range in tiles), for `times` the
+-- change of one item (1 when not given).
+local function signed(rule, times)
+    local step = rule.step * (times == nil and 1 or whole(times))
     local value = rule.field == "range" and step / 40 or step
     local text = string.format("%.2f", value):gsub("0+$", ""):gsub("%.$", "")
     return (value >= 0 and "+" or "") .. text
@@ -223,14 +225,7 @@ end
 
 -- The draw's seed mixed before seeding our RNG, so a small or sequential seed
 -- still gives an even first roll (see Conch Pearl).
-local function mixSeed(seed)
-    local h = math.floor(tonumber(seed) or 0) & 0xffffffff
-    h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
-    h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
-    h = h ~ (h >> 16)
-    if h == 0 then h = 1 end
-    return h
-end
+local mixSeed = SeedHash.forRng
 
 -- The copies of Underdog the living players hold together (pools are shared).
 local function livingCopies()
@@ -302,9 +297,11 @@ function M.onPreGetCollectible(_, poolType, decrease, seed)
         return config and config.Quality
     end
     local function roll() return rng:RandomFloat() end
+    local known = EidDraws.before()
     peeking = true
     local ok, chosen, fallback = pcall(choose, draw, quality, roll, copies, M.pool.peeksPerCopy * copies)
     peeking = false
+    EidDraws.settle(known, poolType, ok and chosen or nil)
     if not ok then
         if not poolWarned then
             poolWarned = true
@@ -333,8 +330,9 @@ function M.totals(player)
 end
 
 -- ------------------------------------------------------------------ EID
--- On a pedestal, what taking it would add for the closest holder (times the
--- copies of Underdog they hold).
+-- On a pedestal, what taking it would add for the closest holder: its quality's
+-- stat times the copies of Underdog they hold, and for another Underdog also what
+-- the new copy adds to every item already held.
 function M.describe(descObj)
     local pickup = descObj.Entity and descObj.Entity:ToPickup()
     if not pickup or type(EID.ClosestPlayerTo) ~= "function" then return descObj end
@@ -343,10 +341,15 @@ function M.describe(descObj)
     if not holds(player) then return descObj end
     local config = Isaac.GetItemConfig():GetCollectible(descObj.ObjSubType)
     if not counts(config) then return descObj end
-    local index = bucket(config.Quality)
-    descObj.Description = (descObj.Description or "")
-        .. ConchBlessing.Locale.text("ui.underdog.q" .. (index - 1), tostring(ID),
-            signed(M.data[index], player:GetCollectibleNum(ID)))
+    local index, held = bucket(config.Quality), current(player)
+    local copies = held.copies + (descObj.ObjSubType == ID and 1 or 0)
+    for i, rule in ipairs(M.data) do
+        local times = (held[i] + (i == index and 1 or 0)) * copies - held[i] * held.copies
+        if times > 0 then
+            descObj.Description = (descObj.Description or "")
+                .. ConchBlessing.Locale.text("ui.underdog.q" .. (i - 1), tostring(ID), signed(rule, times))
+        end
+    end
     return descObj
 end
 

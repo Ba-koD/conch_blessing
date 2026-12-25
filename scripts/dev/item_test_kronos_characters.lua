@@ -5,7 +5,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- thrown body, Azazel's charged beam, two bodies, ...) and with every kind of
 -- absorbed ability, not only Brother Bobby's fire rate (user request
 -- 2026-11-07): copies that fire the character's own weapon (Incubus, Twisted
--- Pair), a fixed laser (Bloodshot Eye), a damage aura (Succubus), a prism
+-- Pair), outward tears (Bloodshot Eye), a damage aura (Succubus), a prism
 -- (Angelic Prism), an item conversion (Robo-Baby -> Technology) and a stat
 -- (Brother Bobby -> fire rate).
 --
@@ -16,8 +16,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   3. Kronos holding them: every pet taken for +2, each absorbed ability hurts
 --      the target wherever the real pet did, the conversion and the stat land;
 --   4. Kronos lost: every pet comes back, the +2s and the conversion go.
--- A character whose own attack or a pet that does not reach the target in
--- this setup is a SKIP for that check, never a pass.
+-- Remeasure missed ranged controls in their own firing lanes. An unavailable
+-- comparison is never a pass.
 local S = require("scripts.dev.item_scenarios")
 local H = require("scripts.dev.item_test_support")
 local Provenance = require("scripts.lib.damage_provenance")
@@ -94,9 +94,28 @@ local function category(entity)
     return "other"
 end
 
+local function traceProjectile(trial, entity, amount)
+    if not (trial and entity and entity.InitSeed ~= nil) then return end
+    if entity.Type ~= EntityType.ENTITY_LASER and entity.Type ~= EntityType.ENTITY_TEAR then return end
+    local hash = GetPtrHash(entity)
+    if amount == nil then
+        if category(entity) == trial.key and trial.born[hash] ~= entity.InitSeed then
+            trial.born[hash] = entity.InitSeed
+            trial.shots = trial.shots + 1
+            if entity.Type == EntityType.ENTITY_TEAR then trial.tears = trial.tears + 1 end
+        end
+    elseif amount > 0 and trial.born[hash] == entity.InitSeed and category(entity) == trial.key then
+        trial.hits, trial.hp = trial.hits + 1, trial.hp + amount
+    end
+end
+
+M._traceProjectile = traceProjectile
+
 local function onHit(entity, amount, source, extraSource)
-    if not (hits and pin and pin.npc and GetPtrHash(entity) == GetPtrHash(pin.npc)) or amount <= 0 then return end
-    local from = category(Provenance.getSourceEntity(source, extraSource))
+    if not (pin and pin.npc and (hits or pin.trial)) or amount <= 0 or GetPtrHash(entity) ~= GetPtrHash(pin.npc) then return end
+    local attack = Provenance.getSourceEntity(source, extraSource)
+    if pin.trial then return traceProjectile(pin.trial, attack, amount) end
+    local from = category(attack)
     local row = hits[from] or { hp = 0, n = 0 }
     row.hp, row.n = row.hp + amount, row.n + 1
     hits[from] = row
@@ -106,6 +125,7 @@ end
 -- "fired and missed".
 local fired = nil
 local function onFired(entity)
+    if pin and pin.trial then return traceProjectile(pin.trial, entity) end
     if not fired or not entity then return end
     local from = category(entity.SpawnerEntity or entity.Parent)
     fired[from] = (fired[from] or 0) + 1
@@ -377,6 +397,87 @@ local function attack(plan, field, label)
     end)
 end
 
+-- The ordinary target is on the player's axis, inside some orbits. If a
+-- real pet missed, compare it and its anchor in a separate, identical window.
+-- Keep the Soul holding the body for the orbit, release a charge for the pair.
+-- Only a projectile born here and credited with damage here counts (no contact).
+local function projectileControl(plan, field, anchor, x, y, charge)
+    local label = field .. " " .. anchor .. " projectiles"
+    plan.act(function(_, ctx)
+        local original
+        for _, pet in ipairs(ctx.pets) do
+            if pet.anchor == anchor then original = "pet:" .. pet.variant end
+        end
+        assert(original, "unknown control " .. anchor)
+        if hpFrom(ctx.real, original) > 0 then return end
+        ctx.controlKey = field == "real" and original or "anchor:" .. anchor
+        for _, p in ipairs(players()) do p.Position, p.Velocity = ctx.home, Vector.Zero end
+        pin.pos = ctx.home + Vector(x, y)
+        ctx.settle = 20
+    end)
+    plan.waitUntil(function(_, ctx)
+        if not ctx.controlKey then return true end
+        ctx.settle = ctx.settle - 1
+        return ctx.settle <= 0
+    end, 22, label .. " setup")
+    plan.act(function(_, ctx)
+        local key = ctx.controlKey
+        if not key then return end
+        ctx.projectileTrials = ctx.projectileTrials or {}
+        ctx.projectileTrials[key] = { shots = 0, tears = 0, hits = 0, hp = 0, key = key, born = {}, age = 0 }
+        pin.trial = ctx.projectileTrials[key]
+        shooting = charge
+    end)
+    plan.waitUntil(function(_, ctx)
+        if not ctx.controlKey then return true end
+        local trial = pin.trial
+        if Game():GetLevel():GetCurrentRoomIndex() ~= ctx.roomIndex or not H.targetReady(ctx.target)
+            or ctx.target.Position:Distance(pin.pos) > READY_SLACK then
+            error("projectile control lost its room or pinned target")
+        end
+        if not charge then
+            for _, pair in ipairs(soulsAndBodies()) do
+                if holding(pair.soul, pair.body) == false then error("the Soul dropped the body during the orbit") end
+            end
+        end
+        for _, p in ipairs(players()) do
+            if p.Position:Distance(ctx.home) > READY_SLACK then error("projectile control lost its starting position") end
+        end
+        trial.age = trial.age + 1
+        if charge and trial.age == 60 then shooting = false end
+        return trial.age >= (charge and 90 or 150)
+    end, 155, label .. " observation")
+    plan.act(function(_, ctx)
+        if not ctx.controlKey then return end
+        shooting, pin.trial, ctx.controlKey = false, nil, nil
+        pin.pos = ctx.home + Vector(TARGET_DISTANCE, 0)
+    end)
+end
+
+local function compareAttack(ctx, pet)
+    local original, anchor = "pet:" .. pet.variant, "anchor:" .. pet.anchor
+    local real, absorbed = hpFrom(ctx.real, original), hpFrom(ctx.kronos, anchor)
+    if real > 0 then return absorbed > 0, string.format("real %.1f, absorbed %.1f", real, absorbed) end
+    local trials = ctx.projectileTrials or {}
+    local before, after = trials[original], trials[anchor]
+    if not before and not after and pet.variant ~= FamiliarVariant.TWISTED_BABY and pet.variant ~= FamiliarVariant.BLOODSHOT_EYE then
+        return nil, "the real " .. pet.name .. " did not hurt the target for this character"
+    end
+    local function describe(t)
+        return t and string.format("shots=%d tears=%d hits=%d damage=%.1f", t.shots, t.tears, t.hits, t.hp) or "missing"
+    end
+    local detail = "paired projectile control: real " .. describe(before) .. ", absorbed " .. describe(after)
+    local function landed(t) return t ~= nil and t.shots > 0 and t.hits > 0 and t.hp > 0 end
+    return landed(before) and landed(after), detail
+end
+M._compareAttack = compareAttack
+
+local function supplementaryControls(plan, field)
+    -- Offset the target between the pair's outside lane and the tighter anchors.
+    projectileControl(plan, field, "__kronosTwistedPair", 65, -13, true)
+    projectileControl(plan, field, "__kronosBloodshotEye", 80, 0, false)
+end
+
 local function characterCase(plan, character)
     local name, playerType = character[1], character[2]
     plan.section("KRONOS / " .. name)
@@ -407,7 +508,7 @@ local function characterCase(plan, character)
         pin = { npc = npc, pos = ctx.home + Vector(TARGET_DISTANCE, 0) }
         ctx.cleanupFns = ctx.cleanupFns or {}
         ctx.cleanupFns[#ctx.cleanupFns + 1] = function()
-            shooting, pin, hits = false, nil, nil
+            shooting, pin, hits, fired = false, nil, nil, nil
             if npc:Exists() then npc:Remove() end
         end
     end)
@@ -437,6 +538,7 @@ local function characterCase(plan, character)
             .. " | familiar items " .. ctx.heldText
     end)
     attack(plan, "real", "with the real pets")
+    supplementaryControls(plan, "real")
 
     plan.act(function(player) player:AddCollectible(kronosId(), 0, false) end)
     plan.waitUntil(function(_, ctx)
@@ -510,6 +612,7 @@ local function characterCase(plan, character)
         return ok, "type=" .. player:GetPlayerType() .. " players=" .. Game():GetNumPlayers()
     end)
     attack(plan, "kronos", "with Kronos")
+    supplementaryControls(plan, "kronos")
     -- +2 damage per pet: each hit of the character's own attack lands harder.
     -- Per hit, because how many swings or throws land depends on charge speed.
     plan.check("with Kronos each hit of the character's own attack is stronger", function(_, ctx)
@@ -523,10 +626,7 @@ local function characterCase(plan, character)
         plan.check("the absorbed " .. petName .. " attacks like the real one", function(_, ctx)
             local pet
             for _, p in ipairs(ctx.pets) do if p.name == petName then pet = p end end
-            local real = hpFrom(ctx.real, "pet:" .. tostring(pet.variant))
-            local absorbed = hpFrom(ctx.kronos, "anchor:" .. pet.anchor)
-            if real <= 0 then return nil, "the real " .. petName .. " did not hurt the target for this character" end
-            return absorbed > 0, string.format("real %.1f, absorbed %.1f", real, absorbed)
+            return compareAttack(ctx, pet)
         end)
     end
 
@@ -562,7 +662,7 @@ local function characterCase(plan, character)
         return after > 0, string.format("after %.1f, alone %.1f", after, alone)
     end)
     plan.act(function(_, ctx)
-        shooting, pin, hits = false, nil, nil
+        shooting, pin, hits, fired = false, nil, nil, nil
         if ctx.target:Exists() then ctx.target:Remove() end
     end)
 end
@@ -577,7 +677,7 @@ for _, character in ipairs(CHARACTERS) do
         duration = "a fresh run as one character", restartCommand = "restart " .. character[2],
         finalRestartCommand = "restart 0",
         resetReason = "every character needs its own fresh run", cleanup = function(ctx)
-            shooting, pin, hits = false, nil, nil
+            shooting, pin, hits, fired = false, nil, nil, nil
             return H.cleanup(ctx)
         end,
         build = function(plan) characterCase(plan, character) end })

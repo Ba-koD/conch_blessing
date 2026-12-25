@@ -27,7 +27,8 @@ class DamageWindows(unittest.TestCase):
             Vector=setmetatable({},{__call=function(_,x,y) return setmetatable({X=x,Y=y},V) end})
             Vector.Zero=Vector(0,0)
             Game=function() return {GetFrameCount=function() return frame end,
-                GetRoom=function() return {GetCenterPos=function() return Vector(320,280) end} end} end
+                GetRoom=function() return {GetCenterPos=function() return Vector(320,280) end,
+                    HasWater=function() return dryRoom~=true end} end} end
             function f32(x) return (string.unpack('f',string.pack('f',x))) end
             player.Type=1; player.Damage=3.5; player.MaxFireDelay=10; player.Position=Vector(0,0)
             player.HasCollectible=function() return false end
@@ -140,7 +141,8 @@ class DamageWindows(unittest.TestCase):
             assert(timedOut and timedOut:find('no dragon hit in flight before the HP window',1,true),tostring(timedOut))
         ''')
 
-    def weather(self, scale=1, shock=0.35, flags=1 << 30, copies=1):
+    def weather(self, scale=1, shock=0.35, flags=1 << 30, copies=1, dry=False):
+        self.lua.globals().dryRoom = dry
         self.lua.globals().lossScale = scale
         self.lua.globals().shock = shock
         self.lua.globals().shockFlags = flags
@@ -211,6 +213,17 @@ class DamageWindows(unittest.TestCase):
             assert(results['the twister stays where it rose and pulls enemies in'].pass)
             assert(results['a twister hurts what it touches for 5% of damage a tick'].pass)
         ''')
+
+    def test_weather_expects_no_shock_in_a_dry_room(self):
+        # Without REPENTOGON the rain cannot flood the room, so the bolts alone are right.
+        for copies in (0, 1):
+            with self.subTest(copies=copies):
+                self.weather(copies=copies, dry=True)
+                self.run_lua('''
+                    assert(timedOut==nil,timedOut)
+                    local r=results['every bolt hits for 1x current damage and HP loss matches']
+                    assert(r and r.pass==(shockCopies==0),tostring(r and r.detail))
+                ''')
 
     def test_weather_hp_trimmed_after_the_applied_callback_is_caught(self):
         self.weather(scale=0.99)

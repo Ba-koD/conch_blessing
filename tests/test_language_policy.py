@@ -99,6 +99,19 @@ class LanguagePolicyTests(unittest.TestCase):
             assert(EID.Config.Language=='auto' and Options.Language=='en')
         ''')
 
+    def test_auto_follows_the_language_eid_shows_under_its_own_auto(self):
+        # Repentance+ Korean answers EID_EVALUATE_AUTO_LANG with ko_kr while the game
+        # runs in English: our lines must not stay English in a Korean EID.
+        self.run_lua('''
+            Options.Language='en'
+            EID={Config={Language='auto'},getLanguage=function() return 'ko_kr' end}
+            assert(Config.GetBaseLanguage()=='kr' and Config.GetCurrentLanguage()=='kr')
+            EID.getLanguage=function() return 'pl' end
+            assert(Config.GetCurrentLanguage()=='en')
+            Config.SetLanguage('en');EID.getLanguage=function() return 'ko_kr' end
+            assert(Config.GetCurrentLanguage()=='en' and EID.Config.Language=='auto' and Options.Language=='en')
+        ''')
+
     def test_missing_or_failing_date_api_leaves_korean_and_manual_urimal_usable(self):
         self.run_lua('''
             for _,provider in ipairs({false,{}, {date=function() error('sandbox') end},

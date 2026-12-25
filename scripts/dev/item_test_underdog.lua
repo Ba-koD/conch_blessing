@@ -332,6 +332,43 @@ case("loss", function(plan, id)
     end)
 end)
 
+-- EID's lines on a pedestal say what taking the item changes for the holder. A
+-- second Underdog raises every quality held, not only its own.
+case("eid_preview", function(plan, id)
+    requireModule(plan, { 0, 1 })
+    plan.require("EID available", function() return EID and type(EID.getDescriptionObj) == "function" or nil, "no EID" end)
+    plan.act(function(player)
+        give(player, id, 1)
+        player:AddCollectible(fixture(0), 0, true)
+    end)
+    local function takes(label, pick)
+        plan.wait(2)
+        plan.act(function(player, ctx)
+            local item = pick()
+            local pedestal = H.pickup(player, item)
+            local text = EID:getDescriptionObj(pedestal.Type, pedestal.Variant, item, pedestal).Description or ""
+            pedestal:Remove()
+            ctx.shown, ctx.before = {}, H.stats(player)
+            for stat, value in text:gmatch("{{Collectible" .. id .. "}}[^#]-{{(%a+)}}[^#]-([+-][%d.]+)") do
+                ctx.shown[stat] = (ctx.shown[stat] or 0) + tonumber(value)
+            end
+            player:AddCollectible(item, 0, true)
+        end)
+        plan.wait(2)
+        plan.check(label .. ": EID's lines equal the change of every stat", function(player, ctx)
+            local now, ok, parts = H.stats(player), next(ctx.shown) ~= nil, {}
+            for _, stat in ipairs({ "Damage", "Tears", "Range", "Luck", "Speed" }) do
+                local shown, real = ctx.shown[stat] or 0, now[stat] - ctx.before[stat]
+                if math.abs(shown - real) > 0.005 then ok = false end
+                parts[#parts + 1] = string.format("%s %+.2f/%+.2f", stat, shown, real)
+            end
+            return ok, "shown/real " .. table.concat(parts, " ")
+        end)
+    end
+    takes("a quality 1 item", function() return fixture(1) end)
+    takes("a second Underdog", function() return id end)
+end)
+
 -- ------------------------------------------------------------------ item pools
 -- Item pool draws weigh quality 0-4 by 5, 4, 3, 2, 1, raised to the power of
 -- the copies held, while a living player holds Underdog (user decision
@@ -619,6 +656,15 @@ S.add("UNDERDOG", "pool_weight", { conditions = true }, function(plan, id)
         if not (ctx.pearl and ctx.pearl > 0) then return nil, "Conch Pearl not registered" end
         return ctx.pearlDraws == 0, string.format("Underdog answered %d of 20 draws", ctx.pearlDraws)
     end)
+end)
+
+-- EID must name the item a draw gives, never a peek Underdog turned down.
+S.add("UNDERDOG", "eid_flip", { conditions = true }, function(plan, id)
+    plan.require("Underdog's pool hook loaded", function()
+        return (U() and U()._test and type(U().onPreGetCollectible) == "function") or nil, "module or pool hook missing"
+    end)
+    plan.act(function(player) give(player, id, 2) end)
+    H.flipNames(plan, 8, function() local e = evidence(); return e.peeks - e.draws end)
 end)
 
 -- Every item pool, not only the treasure pool (by name only: about 30 pools).

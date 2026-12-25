@@ -785,7 +785,8 @@ end
 
 ConchBlessing.dragon.onModUnload = function(_, mod)
     if mod == ConchBlessing or (ConchBlessing.originalMod and mod == ConchBlessing.originalMod) then
-        ConchBlessing.dragon.onPreGameExit()
+        -- On quit the game frees itself and its sound manager before the mods: Game() is nil by then.
+        if Game() then ConchBlessing.dragon.onPreGameExit() end
     end
 end
 

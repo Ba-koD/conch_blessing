@@ -123,6 +123,15 @@ local function raiseShield()
     shield = true
 end
 
+-- The engine sounds that were really played (REPENTOGON's MC_POST_SFX_PLAY
+-- comes after every mod had its chance to cancel one).
+local heard = {}
+if type(ModCallbacks.MC_POST_SFX_PLAY) == "number" then
+    ConchBlessing:AddCallback(ModCallbacks.MC_POST_SFX_PLAY, function(_, id)
+        heard[id] = (heard[id] or 0) + 1
+    end)
+end
+
 local function setup(plan, id, fn)
     requireModule(plan)
     plan.act(function(player, ctx)
@@ -172,17 +181,59 @@ local function healthOk(npc, want)
     return npc and math.abs(npc.MaxHitPoints - want) < 0.05 and math.abs(npc.HitPoints - want) < 0.05
 end
 
+-- What keeps a fight from ending: its enemies as they are now.
+local function fightState(kind)
+    local fight, out = P()._test.fight(), {}
+    for _, e in ipairs(Isaac.FindByType(kind)) do
+        out[#out + 1] = string.format("%s%d.%d state %d health %.0f/%.0f%s%s", P().isFightEnemy(e) and "" or "other ",
+            e.Type, e.Variant, e:ToNPC() and e:ToNPC().State or -1, e.HitPoints, e.MaxHitPoints,
+            e:IsDead() and " dead" or "", e:IsInvincible() and " invincible" or "")
+    end
+    return string.format(", fight %s, %s", fight and (fight.won and "won" or "on") or "over",
+        #out > 0 and table.concat(out, "; ") or "no enemy")
+end
+
 -- Kills every enemy of the fight and waits for the pickup to reach its owner
 -- where it stood; nothing else may appear.
 local function win(plan, label, kind)
     plan.act(function(player, ctx)
         ctx.pickups0 = pickupsBesideTarget(ctx)
+        if kind == SATAN then return end
         for _, npc in ipairs(enemies(kind, true)) do npc:Kill() end
     end)
+    if kind == SATAN then
+        -- by damage, as in play: the engine makes him alive again the update after
+        plan.waitUntil(function(player, ctx)
+            local s = enemies(SATAN, true)[1]
+            if not s or P().devils.dying(s) then return true end
+            ctx.dead = EntityPtr(s)
+            s.HitPoints = 1
+            s:TakeDamage(100, 0, EntityRef(player), 0)
+            return false, string.format("health %.2f", s.HitPoints)
+        end, 60, label .. ": damage kills him")
+        plan.wait(20)
+        plan.check(label .. ": the engine plays his death and he does nothing else", function(_, ctx)
+            local s = ctx.dead and ctx.dead.Ref
+            local anim = s and s:GetSprite():GetAnimation() or "gone"
+            return anim == "Death", anim
+        end)
+    end
+    -- REPENTOGON's ForceCollide hands it over; without it the item is left free
+    -- where it stands, and the player walks onto it.
+    local walks = type(Isaac.GetPlayer(0).ForceCollide) ~= "function"
+    if walks then
+        plan.waitUntil(function(_, ctx)
+            local p = ctx.target
+            return p and p:Exists() and p.SubType == ctx.item and p.Price == PickupPrice.PRICE_FREE and P()._test.fight() == nil,
+                (p and p:Exists() and string.format("price %d", p.Price) or "gone") .. fightState(kind)
+        end, 240, label .. ": the item is left free where it stood")
+        plan.wait(30)
+        plan.act(function(player, ctx) player.Position = ctx.target.Position end)
+    end
     plan.waitUntil(function(player, ctx)
         return player:GetCollectibleNum(ctx.item) > ctx.held0 and not (player.QueuedItem and player.QueuedItem.Item),
             string.format("held %d", player:GetCollectibleNum(ctx.item))
-    end, 240, label .. ": the item reaches the player where it stood")
+    end, 240, label .. (walks and ": touching the free item takes it" or ": the item reaches the player where it stood"))
     -- a dying Satan keeps the doors shut through his death (about 120 updates)
     plan.waitUntil(function() return Game():GetRoom():IsClear() end, 240, label .. ": the doors open again")
     plan.wait(30)
@@ -313,12 +364,14 @@ S.add("PLUNDER", "cycle", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         player:AddCoins(5 - player:GetNumCoins())
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1, 15)
+        if type(ctx.target.AddCollectibleCycle) ~= "function" then return end
         ctx.target:AddCollectibleCycle(CollectibleType.COLLECTIBLE_INNER_EYE)
         ctx.target:AddCollectibleCycle(CollectibleType.COLLECTIBLE_SPOON_BENDER)
         ctx.circle = { CollectibleType.COLLECTIBLE_SAD_ONION, CollectibleType.COLLECTIBLE_INNER_EYE,
             CollectibleType.COLLECTIBLE_SPOON_BENDER }
     end)
     plan.require("REPENTOGON's collectible cycle", function(_, ctx)
+        if type(ctx.target.GetCollectibleCycle) ~= "function" then return nil, "no such call without it" end
         local ok, cycle = pcall(ctx.target.GetCollectibleCycle, ctx.target)
         return ok and type(cycle) == "table" and #cycle == 2, "cycle " .. tostring(ok and cycle and #cycle)
     end)
@@ -708,6 +761,7 @@ S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
     setup(plan, id, function(player, ctx)
         setHealth(player, 4, 4, 0)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_BRIMSTONE, -2, nil, "satan")
+        heard = {}
     end)
     plan.check("a deadly two-heart deal, and its description names Satan at 66 times", function(player, ctx)
         local times = 2 * FALLEN_TIMES
@@ -732,6 +786,12 @@ S.add("PLUNDER", "satan", { conditions = true }, function(plan, id)
             s and string.format("%s, health %.1f", s:GetSprite():GetAnimation(), s.MaxHitPoints) or "no Satan"
     end, 150, "Satan stands up")
     plan.wait(2)
+    if type(ModCallbacks.MC_POST_SFX_PLAY) == "number" then
+        plan.check("he appears with one blast and without the engine's summoning sound", function()
+            return (heard[239] or 0) == 1 and (heard[265] or 0) == 0,
+                string.format("blast %d, summoning sound %d", heard[239] or 0, heard[265] or 0)
+        end)
+    end
     plan.check("he does not jump back to the item and no invisible wall is left (2026-12-02, 2026-12-03)",
         function(_, ctx)
         local s = enemies(SATAN, true)[1]
@@ -1189,7 +1249,10 @@ S.add("PLUNDER", "other_drops", { conditions = true }, function(plan, id)
         ctx.target = spawnPedestal(CollectibleType.COLLECTIBLE_SAD_ONION, -1)
     end)
     touch(plan, "15-coin item with 0 coins")
-    win(plan, "the fight's Greed killed", GREED)
+    -- its drops are stopped for a while from here on, too short a while to pick
+    -- the item up first where the player has to walk to it
+    plan.act(function() for _, npc in ipairs(enemies(GREED, true)) do npc:Kill() end end)
+    plan.waitUntil(function() return P()._test.fight() == nil, "fight on" end, 240, "the fight's Greed killed")
     plan.act(function(_, ctx)
         ctx.pickupsBefore = pickupsBesideTarget(ctx)
         ctx.stranger = Game():Spawn(GREED, 0, Game():GetRoom():GetCenterPos() + Vector(0, -110), Vector.Zero, nil, 0, 7)

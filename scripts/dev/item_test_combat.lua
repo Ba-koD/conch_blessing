@@ -409,6 +409,8 @@ end, stage = function(plan, _, n)
         plan.check("every bolt hits for 1x current damage and HP loss matches", function(player, ctx)
             local wrong = {}
             local bolts = ConchBlessing.dragon._sky.bolts - ctx.boltsStart
+            -- the rain floods the room only with REPENTOGON, and a dry room has no shock
+            local wanted = Game():GetRoom():HasWater() and bolts or 0
             for i, target in ipairs(ctx.targets) do
                 local hits, shocks = H.playerHits(target), 0
                 for _, hit in ipairs(hits) do
@@ -419,14 +421,14 @@ end, stage = function(plan, _, n)
                         wrong[#wrong + 1] = i .. ":unexpected " .. hit.amount .. " flags=" .. tostring(hit.flags)
                     end
                 end
-                if shocks ~= bolts then
-                    wrong[#wrong + 1] = string.format("%d:10%% shocks=%d expected=%d", i, shocks, bolts)
+                if shocks ~= wanted then
+                    wrong[#wrong + 1] = string.format("%d:10%% shocks=%d expected=%d", i, shocks, wanted)
                 end
                 local same, detail = DamageOracle.hpSum(ctx.hp[i], target.HitPoints, amounts(hits))
                 if not same then wrong[#wrong + 1] = i .. ":" .. detail end
             end
             return bolts > 0 and #wrong == 0, string.format("bolts=%d expected 10%% shocks per target=%d wrong=%s",
-                bolts, bolts, #wrong > 0 and table.concat(wrong, ",") or "none")
+                bolts, wanted, #wrong > 0 and table.concat(wrong, ",") or "none")
         end)
     end
     local weather = ConchBlessing.dragon and ConchBlessing.dragon.data

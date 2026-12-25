@@ -805,7 +805,7 @@ class BenchTests(unittest.TestCase):
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'kronos detail')
             assert(started=='cb test kronos detail')
             dispatch(ModCallbacks.MC_EXECUTE_CMD,'cb','test '..'all')
-            assert(label=='cb test' and #selected==582,'update the documented suite count when it changes (got '..#selected..')')
+            assert(label=='cb test' and #selected==584,'update the documented suite count when it changes (got '..#selected..')')
             local chargeCount=0
             for _,command in ipairs(selected) do
                 if command=='cb test mjolnir techcharge' then chargeCount=chargeCount+1 end

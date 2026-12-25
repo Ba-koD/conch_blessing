@@ -27,6 +27,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- and luck below 0 grows further below on a buff). Copies change nothing.
 -- Base API only.
 local SaveManager = ConchBlessing.SaveManager or require("scripts.lib.save_manager")
+local SeedHash = require("scripts.lib.seed_hash")
 
 local M = {}
 ConchBlessing.patchNotes = M
@@ -62,14 +63,8 @@ local started = false
 local shown = {}   -- player hash -> the multipliers last handed to StatsAPI (a key string)
 
 -- ------------------------------------------------------------------ pure rules
--- A roll in [0, 1) from a seed and a draw number (murmur3's finaliser).
-local function roll(seed, n)
-    local h = (math.floor(tonumber(seed) or 0) ~ M.data.salt ~ ((n or 0) * 0x9e3779b9)) & 0xffffffff
-    h = h ~ (h >> 16); h = (h * 0x85ebca6b) & 0xffffffff
-    h = h ~ (h >> 13); h = (h * 0xc2b2ae35) & 0xffffffff
-    h = h ~ (h >> 16)
-    return h / 4294967296
-end
+-- A roll in [0, 1) from a seed and a draw number.
+local function roll(seed, n) return SeedHash.roll(seed, M.data.salt, n) end
 
 -- The kind of patch a roll in [0, 1) falls on: a special's key or "patch".
 local function kindOf(value)
@@ -379,7 +374,7 @@ function M.onNewLevel()
         if player and living(player) and player:GetCollectibleNum(ID) > 0 then
             local record = M.record(player, true)
             if record then
-                local playerSeed = (seed ~ ((player.InitSeed or 0) * 0x27d4eb2d)) & 0xffffffff
+                local playerSeed = (seed ~ SeedHash.multiply(player.InitSeed or 0, 0x27d4eb2d)) & 0xffffffff
                 local floor = applyFloor(record, playerSeed, level:GetCurses() ~= 0, forced)
                 forced = nil
                 lastFloor = floor

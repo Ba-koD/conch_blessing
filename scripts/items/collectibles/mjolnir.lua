@@ -1582,6 +1582,20 @@ local function landHammer(player, st, at, scale, terrain, origin)
     plantHammer(player, st, h, scale, at)
 end
 
+-- The hammer is in the hand again. A press still held from the recall charges
+-- from here as a fresh press would: the engine's weapon charge and our count of
+-- the hold are at nothing before the attack comes back. The lock keeps the
+-- charge as it was, 1 after Epic Fetus's rocket went up, and at 1 a held bone
+-- makes the next rocket at once; emptied an update later instead, with that
+-- rocket already in the hand, the engine swung the bone and let the rocket go
+-- (user: "에픽 망치 회수하고 꾹누르면 바로 돌아와서 발사되는 문제").
+function M.backInHand(player, club, st)
+    st.phase = "hand"
+    st.hold, st.trigAt, st.chargeMode, st.lastHold, st.swings, st.lastCharge = 0, nil, nil, 0, nil, nil
+    clearCharge(player)
+    unlockBone(player, club, st)
+end
+
 -- Let go: the hammers are in the air. Each lands where its rocket explodes;
 -- once every rocket is gone the hammers are planted.
 local function startLob(player, club, st)
@@ -1644,8 +1658,7 @@ local function updateLob(player, club, st, scale)
             return
         end
     end
-    st.phase = "hand"
-    unlockBone(player, club, st)
+    M.backInHand(player, club, st)
 end
 
 -- Flat Stone (user: "Flat Stone은 퉁퉁 튕기잖아. 튕길때마다 번개치고 마지막에
@@ -1946,14 +1959,6 @@ local function updatePlayer(player, frame)
     local press = firing(player, st)
     local edge = press and not st.fired
     st.fired = press
-    -- A press made while the hammer is away (the one that calls it back, or
-    -- one on its way home) is carried: held on into the hand it charges from
-    -- the catch as a fresh press would, the engine's charge and the hold both
-    -- starting at nothing there (user: "날아가는 중에 캔슬하고 다시 던지는키 누르면
-    -- 차징이 안되고 던진다": the engine's charge had run on while the hammer
-    -- was away and threw at once when let go; then "캔슬시킨 키 꾹누르면 차징안되는것도
-    -- 좀 부자연스러워서 근본적인 원인을 해결해줘").
-    if press and st.phase ~= "hand" then st.carried = true end
     st.scale = scale
     local club = clubOf(player, st)
     if not club then
@@ -1982,13 +1987,6 @@ local function updatePlayer(player, frame)
             startLob(player, club, st)
             updateLob(player, club, st, scale)
         else
-            if st.carried then
-                st.carried = nil
-                if press then
-                    clearCharge(player)
-                    st.hold, st.trigAt, st.chargeMode, st.lastHold, st.swings, st.lastCharge = 0, nil, nil, 0, nil, nil
-                end
-            end
             if autoThrowing(player) or (st.autoOn and press) then
                 autoHold(player, club, st, scale, press)
             else
@@ -2018,7 +2016,7 @@ local function updatePlayer(player, frame)
         end
         if not away then
             catch(player, st, scale)
-            unlockBone(player, club, st)
+            M.backInHand(player, club, st)
         elseif st.phase == "out" and down then
             st.phase = "planted"
         end
@@ -3653,12 +3651,16 @@ local function resetRoom()
         -- taken for an item's and the throw came short (user: "방넘어갈때 차징
         -- 초기화됨"). Its lock stays; the spin starts again in the new room.
         local holding = st.phase == "hand" and (st.hold or 0) > 0 and st.fired
-        if not holding then unlockBone(owner and owner:ToPlayer(), club, st) end
+        if not holding then
+            local holder = owner and owner:ToPlayer()
+            if st.locked and holder then clearCharge(holder) end -- as `M.backInHand`
+            unlockBone(holder, club, st)
+        end
         dropHammers(st)
         st.spiralHeads, st.spirals = nil, nil
         st.lobs = nil
         if not holding then
-            st.hold, st.trigAt, st.chargeMode, st.carried, st.swings, st.lastCharge = 0, nil, nil, nil, nil, nil
+            st.hold, st.trigAt, st.chargeMode, st.swings, st.lastCharge = 0, nil, nil, nil, nil
             st.autoOn, st.autoPrev = nil, nil
         end
         st.autoPrev = nil

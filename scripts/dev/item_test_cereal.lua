@@ -24,6 +24,7 @@ local function breakfast() return CollectibleType.COLLECTIBLE_BREAKFAST end
 
 local function requireModule(plan)
     plan.require("Cereal module ready", function()
+        if not REPENTOGON then return nil, "Cereal needs REPENTOGON (its description says so)" end
         return M() and M()._test and M()._test.variant() and true or nil, "module or pickup missing"
     end)
 end

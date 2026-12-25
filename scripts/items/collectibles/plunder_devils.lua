@@ -291,9 +291,20 @@ function D.onPreSfx(_, id)
     return nil
 end
 
+-- Whether a guard is dying: once dead, he stays the engine's until he is gone.
+-- The update after Satan's death the engine makes him alive again, with 0.00001
+-- health, and plays his death for about 124 updates (measured 2026-12-25, any
+-- Satan, on 1.9.7.20 and, when damage killed him, on 1.9.7.12); taken for a
+-- living guard, he went back to his patterns and the fight could not end.
+local DYING = "ConchPlunderDying"
+function D.dying(npc)
+    if npc:IsDead() then npc:GetData()[DYING] = true end
+    return npc:GetData()[DYING] == true
+end
+
 local function live(ptr)
     local e = ptr and ptr.Ref
-    if e and e:Exists() and not e:IsDead() then return e end
+    if e and e:Exists() and not D.dying(e) then return e end
     return nil
 end
 
@@ -1505,10 +1516,16 @@ local function step(npc, run, frame)
     if done then finish(npc, run, frame) end
 end
 
+-- Whether Satan has stood up from his statue (his patterns run from then on).
+function D.standing(npc)
+    local run = runs[GetPtrHash(npc)]
+    return run ~= nil and run.awake == true
+end
+
 function D.onPreNpcUpdate(_, npc)
     if npc.Variant ~= 0 or not bound.isOurs(npc) then return nil end
     -- his death is the engine's; his pattern went with him (D.update)
-    if type(npc.IsDead) == "function" and npc:IsDead() then return nil end
+    if D.dying(npc) then return nil end
     local frame = Game():GetFrameCount()
     local run = runOf(npc)
     if npc.Type == SATAN and not run.awake then

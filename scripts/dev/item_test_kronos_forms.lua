@@ -453,7 +453,11 @@ local function expectForms(plan, label, idOf, offset)
     plan.check(label, function(player, ctx)
         local id = idOf(ctx)
         local mine, ok, parts = {}, true, {}
-        for _, name in ipairs((formsOf(id))) do mine[name] = true end
+        local active = formsOf(id)
+        if ctx.formItem and ctx.formItem.id == id and table.concat(active, "+") ~= table.concat(ctx.formItem.forms, "+") then
+            return false, "transformation tags changed during the comparison"
+        end
+        for _, name in ipairs(active) do mine[name] = true end
         local names = {}
         for name in pairs(ALL_FORMS) do names[#names + 1] = name end
         table.sort(names)
@@ -467,6 +471,57 @@ local function expectForms(plan, label, idOf, offset)
         end
         return ok, table.concat(parts, " ")
     end)
+end
+
+-- Prefer a native multi-set familiar. Some builds only ship multi-set
+-- passives. In that case give one real familiar a second transformation
+-- tag for this isolated run. Never seed or patch the transformation counters.
+local restoreTag
+local function restoreFixture()
+    if restoreTag then restoreTag() end
+end
+if ModCallbacks.MC_PRE_MOD_UNLOAD then
+    ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
+        if mod == ConchBlessing or (ConchBlessing.originalMod and mod == ConchBlessing.originalMod) then
+            restoreFixture()
+        end
+    end)
+end
+if ModCallbacks.MC_PRE_GAME_EXIT then ConchBlessing:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, restoreFixture) end
+
+local function chooseFamiliar(ctx)
+    for _, row in ipairs(ctx.multi) do
+        if row.absorbable then
+            ctx.formItem = row
+            return true, string.format("native %d %s [%s]", row.id, row.name, table.concat(row.forms, "+"))
+        end
+    end
+    local id = C("BROTHER_BOBBY")
+    local forms, item = formsOf(id)
+    local tag = ItemConfig.TAG_FLY
+    if not item or item.Type ~= ItemType.ITEM_FAMILIAR or (ConchBlessing.kronos.data.blacklist or {})[id]
+        or #forms ~= 1 or forms[1] ~= "BABY" or not tag or item.Tags == nil then -- a uint64 on REPENTOGON 2.0
+        return false, "the single-set familiar fixture is unavailable"
+    end
+    local original = item.Tags
+    local function restore()
+        local current = Isaac.GetItemConfig():GetCollectible(id) or item
+        if current.Tags ~= original then current.Tags = original end
+        assert(current.Tags == original, "familiar tags were not restored")
+        restoreTag = nil
+    end
+    assert(not restoreTag, "previous familiar tags still pending")
+    restoreTag = restore
+    ctx.cleanupFns = ctx.cleanupFns or {}
+    ctx.cleanupFns[#ctx.cleanupFns + 1] = restoreFixture
+    local ok, err = pcall(function() item.Tags = original | tag end)
+    local active, fresh = formsOf(id)
+    if not ok or not fresh or fresh.Tags ~= (original | tag) or #active ~= 2 then
+        restoreFixture()
+        return false, "cannot verify two active tags on the test familiar: " .. tostring(err)
+    end
+    ctx.formItem = { id = id, forms = active, original = original }
+    return true, "fixture: Brother Bobby with temporary FLY tag [" .. table.concat(active, "+") .. "]"
 end
 
 S.add("KRONOS", "transformation_multi", GROUPS, function(plan, id)
@@ -502,12 +557,16 @@ S.add("KRONOS", "transformation_multi", GROUPS, function(plan, id)
     -- A familiar of this install that counts toward several sets, through Kronos.
     plan.act(function(_, ctx)
         ctx.multi = {}
-        local blacklist = ConchBlessing.kronos.data.blacklist or {}
+        local blacklist, optedIn = ConchBlessing.kronos.data.blacklist or {}, {}
+        for _, row in pairs(ConchBlessing.ItemData) do
+            if type(row) == "table" and row.kronosAbsorb == true and row.id then optedIn[row.id] = true end
+        end
         for itemId = 1, Isaac.GetItemConfig():GetCollectibles().Size - 1 do
             local forms, config = formsOf(itemId)
             if config and #forms >= 2 then
                 ctx.multi[#ctx.multi + 1] = { id = itemId, name = tostring(config.Name), forms = forms,
-                    absorbable = config.Type == ItemType.ITEM_FAMILIAR and config.Hidden ~= true and not blacklist[itemId] }
+                    absorbable = config.Type == ItemType.ITEM_FAMILIAR and config.Hidden ~= true
+                        and not blacklist[itemId] and (itemId < CollectibleType.NUM_COLLECTIBLES or optedIn[itemId] == true) }
             end
         end
     end)
@@ -520,29 +579,39 @@ S.add("KRONOS", "transformation_multi", GROUPS, function(plan, id)
         return #parts > 0 and table.concat(parts, "; ") or "none"
     end)
     plan.require("an absorbable familiar counts toward several sets", function(_, ctx)
-        for _, row in ipairs(ctx.multi) do
-            if row.absorbable then
-                ctx.target = row
-                return true, string.format("%d %s [%s]", row.id, row.name, table.concat(row.forms, "+"))
-            end
-        end
-        return nil, "no familiar in this install counts toward two sets at run time"
+        return chooseFamiliar(ctx)
     end)
-    local function target(ctx) return ctx.target.id end
+    local function target(ctx) return ctx.formItem.id end
     snapshotForms(plan)
     pickUp(plan, target)
     expectForms(plan, "picking the familiar up counts it toward each of its sets", target, 1)
     giveKronos(plan, id)
     plan.waitUntil(function(player, ctx)
-        return player:GetCollectibleNum(ctx.target.id, true) == 0 and ConchBlessing.kronos._getAbsorbedCount(player, ctx.target.id) >= 1,
-            "familiar still owned"
+        local owned = player:GetCollectibleNum(target(ctx), true)
+        local count = ConchBlessing.kronos._getAbsorbedCount(player, target(ctx))
+        return owned == 0 and count == 1, string.format("owned=%d absorbed=%d", owned, count)
     end, 120, "Kronos absorbs the familiar")
     plan.wait(4)
     expectForms(plan, "absorbing it keeps every one of its sets", target, 1)
     plan.act(function(player) while player:HasCollectible(id) do player:RemoveCollectible(id) end end)
-    plan.waitUntil(function(player, ctx) return player:GetCollectibleNum(ctx.target.id, true) == 1 end, 120, "losing Kronos returns it")
+    plan.waitUntil(function(player, ctx)
+        local owned = player:GetCollectibleNum(target(ctx), true)
+        local count = ConchBlessing.kronos._getAbsorbedCount(player, target(ctx))
+        return owned == 1 and count == 0, string.format("owned=%d absorbed=%d", owned, count)
+    end, 120, "losing Kronos returns it")
     plan.wait(4)
     expectForms(plan, "losing Kronos returns it without counting any set twice", target, 1)
+    plan.act(function(player, ctx) player:RemoveCollectible(target(ctx)) end)
+    plan.wait(2)
+    plan.require("the returned familiar leaves the inventory", function(player, ctx)
+        return H.expect(player:GetCollectibleNum(target(ctx), true), 0)
+    end)
+    expectForms(plan, "removing the returned familiar withdraws all its contributions", target, 0)
+    plan.guard("the original familiar tags are restored", function(_, ctx)
+        restoreFixture()
+        local config = Isaac.GetItemConfig():GetCollectible(target(ctx))
+        return ctx.formItem.original == nil or config.Tags == ctx.formItem.original, "tags=" .. tostring(config.Tags)
+    end)
 end)
 
 return {}

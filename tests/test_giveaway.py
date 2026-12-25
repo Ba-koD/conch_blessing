@@ -68,6 +68,9 @@ class GiveawayTests(unittest.TestCase):
     def setUp(self):
         self.lua = LuaRuntime()
         self.lua.execute(SETUP)
+        self.lua.globals().seedHash = self.lua.execute(
+            (ROOT / 'scripts/lib/seed_hash.lua').read_text(encoding='utf-8'))
+        self.lua.execute("function ConchBlessingRequire(name) assert(name=='scripts.lib.seed_hash') return seedHash end")
         src = (ROOT / 'scripts/items/collectibles/giveaway.lua').read_text(encoding='utf-8')
         self.lua.execute(src)
         self.lua.execute('M=ConchBlessing.giveaway')

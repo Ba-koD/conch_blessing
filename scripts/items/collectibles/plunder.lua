@@ -81,6 +81,7 @@ ConchBlessing.plunder = {}
 local M = ConchBlessing.plunder
 
 local Sound = require("scripts.lib.sound_volume")
+local SeedHash = require("scripts.lib.seed_hash")
 local GreedAI = require("scripts.items.collectibles.plunder_greed")
 M.greed = GreedAI
 local Devils = require("scripts.items.collectibles.plunder_devils")
@@ -211,21 +212,14 @@ function M.tooDear(price, health)
     return left == nil or left < M.priceOf(price)
 end
 
--- A pickup's own roll in [0, 1) from its seed (the murmur3 finaliser,
--- salted): no gameplay RNG, and the same deal always rolls alike.
-local function roll(seed, salt)
-    local h = (math.floor(tonumber(seed) or 0) ~ salt) & 0xffffffff
-    h = ((h ~ (h >> 16)) * 0x85ebca6b) & 0xffffffff
-    h = ((h ~ (h >> 13)) * 0xc2b2ae35) & 0xffffffff
-    h = h ~ (h >> 16)
-    return h / 4294967296
-end
+-- A pickup's own roll in [0, 1) from its seed, salted: no gameplay RNG, and the
+-- same deal always rolls alike.
 
 -- Satan or the Fallen for a heart deal.
-function M.satanRoll(seed) return roll(seed, M.data.satanSalt) end
+function M.satanRoll(seed) return SeedHash.roll(seed, M.data.satanSalt) end
 
 -- Taken for free instead of a fight.
-function M.freeRoll(seed) return roll(seed, M.data.freeSalt) end
+function M.freeRoll(seed) return SeedHash.roll(seed, M.data.freeSalt) end
 
 -- What touching a pickup of this price with these coins and this health
 -- starts, or nil when it is bought as usual (or has no price): { kind =
@@ -646,7 +640,7 @@ end
 local function enemiesLeft()
     for _, ptr in ipairs(fight.enemies) do
         local npc = live(ptr)
-        if npc and not npc:IsDead() then return true end
+        if npc and not Devils.dying(npc) then return true end
     end
     return false
 end
@@ -674,9 +668,17 @@ local function handOver()
     end
 end
 
--- Whether an entity is one of a fight's own enemies.
+-- Whether an entity is one of a fight's own enemies. Without REPENTOGON the
+-- spawner MC_PRE_ENTITY_SPAWN hands over has no GetData: the same entity taken
+-- from the room answers for it.
 local function isFightEnemy(entity)
     if not entity then return false end
+    if entity.GetData == nil then
+        local hash = GetPtrHash(entity)
+        for _, other in ipairs(Isaac.FindByType(entity.Type, entity.Variant)) do
+            if GetPtrHash(other) == hash then entity = other break end
+        end
+    end
     local ok, data = pcall(entity.GetData, entity)
     return ok and type(data) == "table" and (data[DATA_KEY] == true or data[DATA_KEY .. "Minion"] == true)
 end
@@ -706,7 +708,7 @@ Devils.bind({
         if not fight then return list end
         for _, ptr in ipairs(fight.enemies) do
             local npc = live(ptr)
-            if npc and npc.Type == M.data.fallen.type and not npc:IsDead() then list[#list + 1] = npc:ToNPC() or npc end
+            if npc and npc.Type == M.data.fallen.type and not Devils.dying(npc) then list[#list + 1] = npc:ToNPC() or npc end
         end
         return list
     end,
@@ -724,12 +726,22 @@ end
 -- the engine's own laser sound for the guards' beams (REPENTOGON; without it
 -- that sound stays)
 -- A fight's appearance sounds once (user report 2026-12-03, "등장음도
--- 두번"): the engine's summoning sound (265) on the fight's first updates gives
--- way to this mod's poof, and Satan's blast (239), which his statue and his
--- standing up each played, is heard once a fight.
+-- 두번"): the engine's summoning sound (265) gives way to this mod's poof while
+-- the enemies appear, and Satan's blast (239), which his statue and his
+-- standing up each played, is heard once a fight. The Fallen and Greed appear
+-- on the fight's first updates; Satan until he stands up (his statue woke, with
+-- 265 at twice the volume, on the 7th update, measured 2026-12-25).
+local function appearing()
+    if fight.kind == "satan" then
+        local satan = live(fight.enemies[1])
+        return satan ~= nil and not Devils.standing(satan)
+    end
+    return Game():GetFrameCount() - (fight.begun or 0) <= 3
+end
+
 function M.onPreSfx(_, id)
     if not fight then return nil end
-    if id == 265 and Game():GetFrameCount() - (fight.begun or 0) <= 3 then return false end
+    if id == 265 and appearing() then return false end
     if id == 239 and fight.kind == "satan" then
         if fight.blasted then return false end
         fight.blasted = true
@@ -900,7 +912,8 @@ end
 if ModCallbacks and ModCallbacks.MC_PRE_MOD_UNLOAD then
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
         if mod ~= ConchBlessing and mod ~= ConchBlessing.originalMod then return end
-        Devils.stopBrimstoneSounds()
+        -- On quit the engine is freed before the mods: Game() is nil by then, and a sound call crashes.
+        if Game() then Devils.stopBrimstoneSounds() end
         giveCycleBack()
         dropLook()
     end)

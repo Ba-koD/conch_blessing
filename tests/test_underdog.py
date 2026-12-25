@@ -276,9 +276,39 @@ class UnderdogTests(unittest.TestCase):
             local d=M.describe(obj(1)).Description
             return a,b,c,d,e
         ''')
-        # A quest item and another Underdog show their quality's line too.
+        # A quest item shows its quality's line too, and another Underdog what both
+        # copies then give for both of them: (2 items x 2 copies - 1) x 0.5 tiles.
         self.assertEqual(result, ('baseui.underdog.q4|12|-0.1', 'baseui.underdog.q0|12|+1.5',
-                                  'baseui.underdog.q2|12|+0.5', 'base', 'baseui.underdog.q0|12|+3'))
+                                  'baseui.underdog.q2|12|+1.5', 'base', 'baseui.underdog.q0|12|+3'))
+
+    def test_eid_preview_equals_what_taking_the_item_gives(self):
+        # Every quality, and another Underdog, on top of an uneven inventory and with
+        # one to three copies: the previewed amounts are the change of M.totals.
+        result = self.run_lua('''
+            ConchBlessing.Locale.text=function(path,_,amount) return path:match("q(%d)$")..amount.." " end
+            local wrong,lines={},0
+            for copies=1,3 do for _,id in ipairs({1,2,3,4,5,8,UNDERDOG}) do
+                local p=player()
+                for _=1,copies do give(p,UNDERDOG) end
+                for i,n in ipairs({3,1,0,2,1}) do for _=1,n do give(p,i) end end
+                EID={ClosestPlayerTo=function() return p end}
+                local pickup={} function pickup:ToPickup() return self end
+                local text=M.describe({ObjType=5,ObjVariant=100,ObjSubType=id,Entity=pickup,Description=""}).Description
+                local before=M.totals(p); give(p,id); tick(p)
+                local after,want=M.totals(p),""
+                for i,rule in ipairs(M.data) do
+                    local d=(after[rule.field]-before[rule.field])/(rule.field=="range" and 40 or 1)
+                    if math.abs(d)>1e-9 then
+                        want=want..(i-1)..(d>=0 and "+" or "")..(string.format("%.2f",d):gsub("0+$",""):gsub("%.$","")).." "
+                        lines=lines+1
+                    end
+                end
+                if text~=want then wrong[#wrong+1]=copies.."/"..id..": "..text.."~= "..want end
+            end end
+            return table.concat(wrong,"; "),lines
+        ''')
+        # Six items show one line each and another Underdog all five, for each copy count.
+        self.assertEqual(result, ('', 3 * (6 + 5)))
 
 
     # ----------------------------------------------------------- item pools

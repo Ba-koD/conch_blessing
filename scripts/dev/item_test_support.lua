@@ -129,6 +129,66 @@ function H.pickup(player, id)
         Game():GetRoom():GetCenterPos() + Vector(140, 0), Vector.Zero, nil):ToPickup()
 end
 
+-- EID names the item Flip would turn a pedestal into. Enters `rooms` treasure
+-- rooms holding Flip, notes the names, uses Flip and compares them with the items
+-- that appear (docs/items/underdog.md, EID). `refused()` counts the drawn items
+-- the item under test has turned down or replaced: with none, every name would be
+-- right without it too and the case would prove nothing.
+function H.flipNames(plan, rooms, refused)
+    local FLIP = CollectibleType.COLLECTIBLE_FLIP
+    local function pedestals()
+        local room, found = Game():GetRoom(), {}
+        for _, entity in ipairs(Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE)) do
+            found[room:GetGridIndex(entity.Position)] = entity
+        end
+        return found
+    end
+    plan.require("EID keeps the item behind a pedestal", function()
+        return EID and type(EID.getEntityData) == "function" and type(EID.flipItemPositions) == "table" or nil,
+            "no EID, or it keeps that item elsewhere"
+    end)
+    plan.act(function(player, ctx)
+        ctx.flip = { count = 0, wrong = {}, refused = refused() }
+        player:AddCollectible(FLIP, H.fullGauge(FLIP), false)
+    end)
+    for i = 1, rooms do
+        plan.act(function(_, ctx)
+            ctx.flip.entered = ctx.rooms
+            Isaac.ExecuteCommand("goto s.treasure." .. i)
+        end)
+        plan.waitUntil(function(_, ctx) return ctx.rooms > ctx.flip.entered end, 180, "treasure room " .. i .. " loaded")
+        plan.wait(10)
+        plan.act(function(player, ctx)
+            ctx.flip.named = {}
+            for spot, pedestal in pairs(pedestals()) do
+                ctx.flip.named[spot] = EID:getEntityData(pedestal, "EID_FlipItemID") or 0
+            end
+            H.use(player, FLIP)
+        end)
+        plan.wait(3)
+        plan.act(function(_, ctx)
+            for spot, pedestal in pairs(pedestals()) do
+                local named = ctx.flip.named[spot]
+                if named then
+                    ctx.flip.count = ctx.flip.count + 1
+                    if named ~= pedestal.SubType then
+                        table.insert(ctx.flip.wrong, string.format("room %d: EID %d, real %d", i, named, pedestal.SubType))
+                    end
+                end
+                pedestal:Remove()
+            end
+        end)
+    end
+    plan.require("some of these draws turned an item down or replaced it", function(_, ctx)
+        local count = refused() - ctx.flip.refused
+        return count > 0 or nil, count .. " items over " .. rooms .. " rooms"
+    end)
+    plan.check("EID names the item Flip turns each pedestal into", function(_, ctx)
+        return ctx.flip.count >= rooms and #ctx.flip.wrong == 0,
+            string.format("%d of %d pedestals wrong [%s]", #ctx.flip.wrong, ctx.flip.count, table.concat(ctx.flip.wrong, "; "))
+    end)
+end
+
 -- Keep ordinary cycle fixtures deterministic with Golden Items installed. The
 -- golden integration case separately upgrades the held active with SetGoldenItem.
 function H.suppressRandomGoldenPedestals(ctx)
