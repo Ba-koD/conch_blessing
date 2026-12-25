@@ -23,6 +23,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- vanilla rune with no target (user decision). While anyone holds it, a
 -- pedestal's EID lists every item it may become.
 local Sound = require("scripts.lib.sound_volume")
+local EidSubject = require("scripts.lib.eid_subject")
 
 ConchBlessing.gebo = ConchBlessing.gebo or {}
 local M = ConchBlessing.gebo
@@ -301,7 +302,7 @@ end
 if type(EID) == "table" and type(EID.addDescriptionModifier) == "function" and CARD > 0 then
     EID:addDescriptionModifier("ConchBlessing_GeboRearrangements", function(descObj)
         return descObj.ObjType == PICKUP and descObj.ObjVariant == COLLECTIBLE and (descObj.ObjSubType or 0) > 0
-            and M.anyHolder()
+            and not EidSubject.isGrid(descObj) and M.anyHolder()
     end, M.describe)
 end
 

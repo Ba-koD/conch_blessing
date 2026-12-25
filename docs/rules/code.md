@@ -32,6 +32,7 @@ Subsystem owners (paths under `scripts/`):
 - `lib/seed_hash.lua`: rolls, RNG seeds and cosmetic noise that follow a seed, the same on Lua 5.3 and on REPENTOGON 2.0's LuaJIT.
 - `lib/player_hits.lua`: what counts as the player being hit (`docs/systems/player_hits.md`).
 - `lib/eid_draws.lua`: what EID notes of an item pool draw. An item that draws several times or replaces a draw's result calls `before()` and `settle()` (`docs/items/underdog.md`, EID).
+- `lib/eid_subject.lua`: what a description modifier's `descObj.Entity` is. EID describes the spikes of Sanguine Bond as item 692 with the spikes (a GridEntity, no `ToPickup`) as Entity, a crane prize with the machine and a held item with none, so a modifier never calls a method on `descObj.Entity` itself (`tests/test_eid_subject.py` checks every module).
 - `scripts/rooms/`: Appraisal's backends; `gallery_manager.lua` dispatches between native version-11 Death Certificate visits and continued version-9 StageAPI galleries (`docs/systems/appraisal.md`).
 - StatsAPI's `StatsAPI.stats` owns unified stat multipliers and their display (there is no local `lib/stats.lua`).
 - `ConchBlessing` is the ISC-upgraded mod object; `ConchBlessing.originalMod` is the raw `RegisterMod` object for support libraries and legacy call sites.

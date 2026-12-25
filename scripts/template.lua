@@ -653,7 +653,8 @@ Template.forItem = function(key, flag)
         if not bound then
             -- Older/foreign sprites without exact layer access keep the native
             -- flag animation. Never conceal the whole pedestal as a fallback.
-            if not state.morphFallback then
+            -- Without REPENTOGON that animation is the design, not an error.
+            if not state.morphFallback and PickupVisual.supported(pickup) then
                 ConchBlessing.printError("[ConchMorph] " .. key .. ": " .. tostring(pickupVisual))
             end
             if debugOn() then

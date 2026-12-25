@@ -82,6 +82,7 @@ local M = ConchBlessing.plunder
 
 local Sound = require("scripts.lib.sound_volume")
 local SeedHash = require("scripts.lib.seed_hash")
+local EidSubject = require("scripts.lib.eid_subject")
 local GreedAI = require("scripts.items.collectibles.plunder_greed")
 M.greed = GreedAI
 local Devils = require("scripts.items.collectibles.plunder_devils")
@@ -1011,7 +1012,7 @@ local function reader(entity)
 end
 
 function M.describe(descObj)
-    local pickup = descObj.Entity and descObj.Entity:ToPickup()
+    local pickup = EidSubject.pickup(descObj)
     if pickup then
         local ok, line = pcall(M.eidLine, pickup, reader(pickup))
         if ok and type(line) == "string" then descObj.Description = (descObj.Description or "") .. "#" .. line end
@@ -1028,8 +1029,7 @@ end
 
 if type(EID) == "table" and type(EID.addDescriptionModifier) == "function" and ITEM_ID > 0 then
     EID:addDescriptionModifier("ConchBlessing_PlunderFight", function(descObj)
-        local entity = descObj.Entity
-        local pickup = entity and entity.ToPickup and entity:ToPickup()
+        local pickup = EidSubject.pickup(descObj)
         return pickup ~= nil and pickup.Price ~= 0 and pickup.Price ~= FREE and anyHolder()
     end, M.describe)
 end

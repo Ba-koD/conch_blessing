@@ -21,6 +21,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- quality 0-4), multiplied once per copy held (see "item pools" below).
 -- Base API only.
 local EidDraws = require("scripts.lib.eid_draws")
+local EidSubject = require("scripts.lib.eid_subject")
 local SeedHash = require("scripts.lib.seed_hash")
 local M = {}
 ConchBlessing.underdog = M
@@ -334,7 +335,7 @@ end
 -- stat times the copies of Underdog they hold, and for another Underdog also what
 -- the new copy adds to every item already held.
 function M.describe(descObj)
-    local pickup = descObj.Entity and descObj.Entity:ToPickup()
+    local pickup = EidSubject.pickup(descObj)
     if not pickup or type(EID.ClosestPlayerTo) ~= "function" then return descObj end
     local player = EID:ClosestPlayerTo(pickup)
     player = player and player:ToPlayer()

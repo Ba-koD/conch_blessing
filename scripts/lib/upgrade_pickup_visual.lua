@@ -21,6 +21,11 @@ local function requireMethods(value, names)
     end
 end
 
+-- Sprite layers are a REPENTOGON API: without it no pickup can be bound.
+function PickupVisual.supported(pickup)
+    return type(pickup:GetSprite().GetLayer) == "function"
+end
+
 function PickupVisual.bind(pickup)
     local s = pickup:GetSprite()
     requireMethods(s, { "GetLayer", "GetLayerFrameData", "RenderLayer" })

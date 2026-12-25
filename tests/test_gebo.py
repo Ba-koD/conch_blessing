@@ -94,7 +94,8 @@ function player(x,y,cards)
     players[#players+1]=p
     return p
 end
-local stubs={['scripts.lib.sound_volume']={volume=function(v) return v end}}
+local stubs={['scripts.lib.sound_volume']={volume=function(v) return v end},
+    ['scripts.lib.eid_subject']=dofile(root..'/scripts/lib/eid_subject.lua')}
 require=function(name) return assert(stubs[name],'unexpected require '..name) end
 M=dofile(root..'/scripts/items/cards/gebo.lua')
 T=M._test

@@ -497,6 +497,22 @@ class MorphVisualTests(unittest.TestCase):
             assert(p.sprite.Color.original and #T._activeAnimations==0)
         ''')
 
+    def test_without_repentogon_the_flag_animation_is_no_error(self):
+        # Repentance+ alone has no sprite layers: every upgrade there plays the
+        # flag animation by design, so none of them may print an error.
+        self.lua.execute('''
+            local p=pickup(); p.sprite.GetLayer=nil
+            for _,key in ipairs({'VOID_DAGGER','DRAGON'}) do
+                local state={}
+                local custom=T.forItem(key,'positive')
+                assert(custom.onBeforeChange(p.Position,p,state)==60 and state.morphFallback)
+                T.cancelForPickup(p)
+                custom.onAfterChange(p.Position,p,{})
+                T.cancelForPickup(p)
+            end
+            assert(#errors==0, tostring(errors[1]))
+        ''')
+
     def test_item_frame_disappearance_releases_all_applied_visuals_to_native_animation(self):
         self.lua.execute('''
             for _,row in ipairs(V.catalog) do

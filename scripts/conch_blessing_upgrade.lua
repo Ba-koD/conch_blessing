@@ -417,7 +417,13 @@ local function _mapCycleItem(itemId, resultType)
     return mappings and mappings[resultType] or nil
 end
 
+-- Only the choice on show when the answer comes evolves (user decision
+-- 2026-10-29): the player has to time the Conch to the choice they want, even
+-- when the circle holds other evolvable ones. So a pedestal whose shown item has
+-- no evolution is no cycle job, nor an error.
 local function _buildCollectibleCyclePlan(pickup, resultType)
+    local upgradeData = _mapCycleItem(pickup.SubType, resultType)
+    if not upgradeData then return nil end
     local snapshot, snapshotError = _readCollectibleCycle(pickup)
     if not snapshot then
         return nil, snapshotError
@@ -430,28 +436,15 @@ local function _buildCollectibleCyclePlan(pickup, resultType)
         return nil, "collectible cycle mutation methods are unavailable"
     end
 
-    local plan = {
-        sourceCycle = _copySequence(snapshot.items),
-        replacements = {},
-        matched = false,
-    }
-
-    -- Only the choice on show when the answer comes evolves (user decision
-    -- 2026-10-29): the player has to time the Conch to the choice they want,
-    -- even when the circle holds other evolvable ones.
-    local shownId = plan.sourceCycle[1]
-    local upgradeData = _mapCycleItem(shownId, resultType)
-    if not upgradeData then
-        return plan
-    end
     if upgradeData.itemData and upgradeData.itemData.type == "trinket" then
         return nil, "a collectible cycle target cannot be a trinket"
     end
 
-    plan.matched = true
-    plan.primaryUpgradeData = upgradeData
-    plan.replacements[shownId] = upgradeData.upgradeId
-    return plan
+    return {
+        sourceCycle = _copySequence(snapshot.items),
+        primaryUpgradeData = upgradeData,
+        replacements = { [pickup.SubType] = upgradeData.upgradeId },
+    }
 end
 
 -- Where the choice that was on show at the answer sits in the live circle. The
@@ -1376,9 +1369,11 @@ local function queueResult(result, explicitPickups)
             -- enter this same pipeline only through its explicit target list,
             -- including before queueing and after its pending lock is released.
             and (explicitPickups or not ownedByViewer(entity))
+        -- A pedestal whose item was taken stays in the room showing item 0.
+        local emptied = itemPickup and entity.Variant == PickupVariant.PICKUP_COLLECTIBLE and entity.SubType == 0
         if itemPickup and _isPickupPending(entity:ToPickup()) then
             evolvablePresent, evolving = true, true
-        elseif itemPickup then
+        elseif itemPickup and not emptied then
             local pickup = entity:ToPickup()
             local cycleHandled = false
             if pickup and entity.Variant == PickupVariant.PICKUP_COLLECTIBLE then
@@ -1388,7 +1383,7 @@ local function queueResult(result, explicitPickups)
                         "[Upgrade] Skipping an incompatible collectible cycle: " .. tostring(cycleError)
                     )
                     cycleHandled = true
-                elseif cyclePlan and cyclePlan.matched then
+                elseif cyclePlan then
                     evolvablePresent = true
                     table.insert(upgradeableItems, {
                         entity = entity,

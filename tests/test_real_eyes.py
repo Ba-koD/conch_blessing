@@ -171,7 +171,8 @@ class RealEyesTests(unittest.TestCase):
             MagicConch.Config.language='KR'; MagicConch.Config.forcedReply='None'
             MagicConch.Config.chances={positive=40,neutral=20,negative=40}
             MagicConch.GetCurrentRoomUsage=function() return usage end
-            MagicConch.RecordRoomUse=function() usage=usage+1 end
+            MagicConch.RecordUse=function() usage=usage+1 end
+            MagicConch.GetReachedLimit=function() return nil end
             MagicConch.printDebug=function() end; MagicConch.printError=function() end
             state={state='idle',timer=0,canInput=true,lastInputTime=-100}
             lang=include('magic_conch_lang'); apiModule=include('magic_conch_api')

@@ -150,6 +150,22 @@ class RotatingPedestalUpgradeTests(unittest.TestCase):
             assert(#morphs==0 and #titles==0 and #errors==0)
         ''')
 
+    def test_an_emptied_pedestal_and_a_glitched_item_are_no_error(self):
+        # Every pedestal answers GetCollectibleCycle under REPENTOGON, also one
+        # whose item was taken (it stays in the room showing item 0).
+        self.lua.execute('''
+            empty=rotating(0,{}); glitched=rotating(4294967295,{}); circled=rotating(4294967295,{77,origin}) -- TMTRAINER's ids
+            for _,deletes in ipairs({false,true}) do
+                MagicConch.API.Config.deleteMode=deletes
+                entities=deletes and {empty} or {empty,glitched,circled}
+                actualConchResult({type='negative'})
+                for tick=1,220 do event(1) end
+                assert(#errors==0, tostring(errors[1]))
+                assert(#ConchBlessing._upgradeJobs==0 and records()==0 and #morphs==0)
+                assert(empty.removals==nil, 'an empty pedestal is no item to delete')
+            end
+        ''')
+
     def test_only_the_copy_on_show_evolves(self):
         self.lua.execute('''
             p=rotating(origin,{77,origin})
