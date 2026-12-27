@@ -10,11 +10,11 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- holder's damage instead of 3x; every lightning roll comes up (Mjolnir asks
 -- `always`: swings, spins, weak hits); Mjolnir's chain without Jacob's Ladder
 -- (`mjolnir_chain.lua` asks `active`); and the surge: lightning damage fills a gauge, and a full gauge
--- drains in 3 s while every bolt strikes twice, lightning damage meanwhile
--- filling it again, and lightning falls on every enemy in the room three
--- times a second (a volley that fills no gauge). During the surge the holder
--- cannot die; one left with no health when it ends dies then (Berserk!'s
--- rule, our own code).
+-- drains, faster and faster, while every bolt strikes twice, lightning damage
+-- meanwhile filling it again, and lightning falls on every enemy in the room
+-- three times a second (a volley that fills no gauge). During the surge the
+-- holder cannot die; one left with no health when it ends dies then
+-- (Berserk!'s rule, our own code).
 --
 -- The look, as picked in docs/previews/thor-set/look-preview.html: Mjolnir's
 -- club wears Stormbreaker (Mjolnir's `sheetOf`); the set's costume
@@ -49,17 +49,23 @@ local FIELD_DEPTH = -100000 -- the footprints' field draws before every other en
 T.data = {
     boltDamage = 5,           -- of the holder's damage, instead of Mjolnir's 3 (user: "번개 5배피해")
     range = 1.5,              -- user: "1.5배"
-    -- The gauge: this much lightning damage fills it on a floor, twice
-    -- Berserk!'s charge (240 + 80 x the stage; user: "번개 게이지 좀 더 많이
-    -- 채워야하게 할 수 있나?"); full, it drains in `surgeTicks`. Short of full,
-    -- `gaugeRest` updates after the last lightning damage it starts to fall,
-    -- what is left gone in `gaugeFadeTicks` (user: "서서히 감소되도록", then
-    -- "더 빨리게 줄어들게해줘. 2초간 타격 없으면 2초만에 다 줄어들게").
-    gaugeBase = 240,
-    gaugePerStage = 80,
+    -- The gauge, counted in the holder's own bolts: this many fill it, so what
+    -- it takes grows with their damage (user: "번개데미지가 20이라면 게이지는
+    -- 2000정도로"). Short of full, `gaugeRest` updates after the last lightning
+    -- damage it starts to fall, what is left gone in `gaugeFadeTicks` (user:
+    -- "서서히 감소되도록", then "더 빨리게 줄어들게해줘. 2초간 타격 없으면
+    -- 2초만에 다 줄어들게").
+    gaugeBolts = 100,
     gaugeRest = 60,
     gaugeFadeTicks = 60,
-    surgeTicks = 90,          -- 3 s; it was 5 before the volley (user: "폭주 감소수치를 빠르게 떨구게")
+    -- Full, it is gone in `surgeTicks` if no lightning strikes, 5 s. The drain
+    -- grows evenly, to `drainGrowth` times what it began with by then, and on
+    -- at that pace to `drainMost` times (user: "점점 소모폭이 커지게", then "좀
+    -- 더 빡세게"), where a full gauge is gone in 1 s: only who strikes faster
+    -- than that goes on forever (user, of the choices: "많이 때리면 무한").
+    surgeTicks = 150,
+    drainGrowth = 3,
+    drainMost = 10,
     -- In the surge a bolt falls on every enemy in the room every `volleyEvery`
     -- updates, 3 a second (user: "방 전체에 폭주시간동안 번개를 무자비하게"; they
     -- thought of 5 and asked for advice: Mjolnir's bolt shows 14 updates, so at
@@ -75,7 +81,8 @@ T.data = {
     -- (user: "동시에 번개 몇개가 나한테 치고 충격파 일어나면서 폭주모드
     -- 들어가는건데 번개휘감으면서"). The set's completion plays the same, the
     -- ring touching nothing and the coils for `completeWrap` updates (user:
-    -- "세트 완성 이펙트도 이런식으로 가능한가?").
+    -- "세트 완성 이펙트도 이런식으로 가능한가?"), and one volley falls on the
+    -- room (user: "처음 완성하면 번개치는걸로").
     openBolts = 4,
     openSpread = 14,          -- world units the outer bolts land off the holder's centre
     completeWrap = 45,
@@ -108,7 +115,7 @@ T.data = {
 }
 
 -- ------------------------------------------------------------------ state
-local states = {}     -- player hash -> { gauge, surge, doomed, doomHealth, trail, ... }
+local states = {}     -- player hash -> { gauge, surge, age (updates of the surge), doomed, doomHealth, trail, ... }
 local seconds = {}    -- the surge's second strikes waiting: { owner, target, at, scale }
 local flash = 0       -- render frames of white flash left
 local steps = {}      -- this room's footprints: { at, t, dx }, oldest first
@@ -182,7 +189,9 @@ local function stateOf(player)
         st = { gauge = 0, surge = false, trail = {}, owner = EntityPtr(player) }
         local save = RunSaveCache.player(player, false)
         local saved = save and save[SAVE_KEY]
-        if type(saved) == "table" then st.gauge, st.surge = tonumber(saved.gauge) or 0, saved.surge == true end
+        -- (a row without `bolts` counted damage instead: it starts over)
+        local bolts = type(saved) == "table" and tonumber(saved.bolts)
+        if bolts then st.gauge, st.surge, st.age = bolts, saved.surge == true, tonumber(saved.age) or 0 end
         states[hash] = st
     end
     return st
@@ -193,12 +202,16 @@ local function save(player, st)
     if type(run) ~= "table" then return end
     local row = run[SAVE_KEY]
     if type(row) ~= "table" then row = {}; run[SAVE_KEY] = row end
-    row.gauge, row.surge = st.gauge, st.surge
+    row.gauge, row.bolts, row.surge, row.age = nil, st.gauge, st.surge, st.age
 end
 
-function T.gaugeFull()
-    local stage = Game():GetLevel():GetStage()
-    return T.data.gaugeBase + T.data.gaugePerStage * math.max(1, stage)
+function T.gaugeFull() return T.data.gaugeBolts end
+
+-- What the surge takes from the gauge in its `age`th update.
+function T.drain(age)
+    local d = T.data
+    local first = 2 * T.gaugeFull() / (d.surgeTicks * (1 + d.drainGrowth))
+    return first * math.min(d.drainMost, 1 + (d.drainGrowth - 1) * age / d.surgeTicks)
 end
 
 local function eligible(npc)
@@ -252,9 +265,8 @@ function T.struck(player, npc, spot, damage, scale, second)
     if not T.active(player) then return end
     local d = T.data
     local st = stateOf(player)
-    local full = T.gaugeFull()
     if damage and damage > 0 then
-        st.gauge = math.min(full, st.gauge + damage)
+        st.gauge = math.min(T.gaugeFull(), st.gauge + damage / (player.Damage * d.boltDamage))
         st.dirty, st.gainAt, st.fallStep = true, Game():GetFrameCount(), nil
     end
     if second then return end
@@ -339,13 +351,13 @@ local function opening(player, harmless)
 end
 
 local function startSurge(player, st)
-    st.surge, st.surgeAt, st.dirty = true, Game():GetFrameCount(), true
+    st.surge, st.age, st.dirty = true, 0, true
     opening(player, false)
 end
 
-
--- The surge's volley: a bolt on every enemy in the room, struck once and
--- quietly through Mjolnir's own strike (`volley`), one sound for them all.
+-- The volley, again and again in the surge and once at the set's completion: a
+-- bolt on every enemy in the room, struck once and quietly through Mjolnir's
+-- own strike (`volley`), one sound for them all.
 local function volley(player)
     local mj = mjolnir()
     if not (mj and mj.strike) then return 0 end
@@ -367,7 +379,7 @@ end
 function T.kill(player) player:Kill() end
 
 local function endSurge(player, st)
-    st.surge, st.surgeAt, st.dirty = false, nil, true
+    st.surge, st.age, st.dirty = false, nil, true
     st.gauge = 0
     if st.doomed then
         st.doomed, st.doomHealth = nil, nil
@@ -377,9 +389,8 @@ end
 
 local function updateSurge(player, st, now)
     local d = T.data
-    local full = T.gaugeFull()
     if not st.surge then
-        if st.gauge >= full then startSurge(player, st) return end
+        if st.gauge >= T.gaugeFull() then startSurge(player, st) return end
         -- short of full, once lightning has stopped (`gaugeRest`), what is
         -- left falls away evenly in `gaugeFadeTicks`
         st.gainAt = st.gainAt or now
@@ -390,15 +401,16 @@ local function updateSurge(player, st, now)
         end
         return
     end
-    st.gauge = st.gauge - full / d.surgeTicks
+    st.age = st.age + 1
+    st.gauge = st.gauge - T.drain(st.age)
     st.dirty = true
     if st.doomed then
         local health = healthOf(player)
         if st.doomHealth == nil then st.doomHealth = health
         elseif health > st.doomHealth then st.doomed, st.doomHealth = nil, nil end
     end
-    if (now - (st.surgeAt or now)) % d.callEvery == 0 and now ~= st.surgeAt then call(player) end
-    if (now - (st.surgeAt or now)) % d.volleyEvery == 0 and now ~= st.surgeAt then volley(player) end
+    if st.age % d.callEvery == 0 then call(player) end
+    if st.age % d.volleyEvery == 0 then volley(player) end
     if now % d.darkEvery == 0 then Game():Darken(d.darkness, d.darkEvery + 2) end
     if st.gauge <= 0 then endSurge(player, st) end
 end
@@ -932,12 +944,13 @@ local function onComplete(player, _, isComplete, reason)
             if isComplete and reason == "progress" then
                 stateOf(p).wrapUntil = Game():GetFrameCount() + T.data.completeWrap
                 opening(p, true)
+                volley(p)
             end
         end
     end
     if not isComplete and player then
         local st = states[GetPtrHash(player)]
-        if st and st.surge then st.surge, st.surgeAt, st.doomed, st.dirty = false, nil, nil, true end
+        if st and st.surge then st.surge, st.age, st.doomed, st.dirty = false, nil, nil, true end
     end
 end
 

@@ -31,14 +31,21 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 --   mjolnir thor_surge    a full gauge starts the surge; bolts strike twice;
 --                         a killing blow does not kill; with no health back at
 --                         the end the holder dies, with health back they live
---   mjolnir thor_gauge    the gauge takes 240 + 80 x stage, holds 2 s after
---                         lightning, then what is left falls away in 2 s
+--   mjolnir thor_complete completing the set strikes every enemy in the room
+--                         once for 5x; no surge starts, the gauge stays empty
+--   mjolnir thor_gauge    each of the holder's bolts fills 1 of the gauge's
+--                         100; it holds 2 s after lightning, then what is
+--                         left falls away in 2 s
 --   mjolnir thor_volley   a full gauge opens the surge at once: bolts on the
 --                         holder and the thunder ring, pushing and hurting the
 --                         enemy near; then every enemy in the room, near and
 --                         far, takes a 5x bolt every volley (3 a second), the
 --                         held hammer crackles, and the surge still ends after
---                         its 3 s: the volleys fill no gauge
+--                         its 5 s, the drain grown to 3x: the volleys fill
+--                         no gauge
+--   mjolnir thor_endless  striking slower than the drain's ceiling only
+--                         stretches the surge; faster keeps it going, and it
+--                         ends once the striking stops
 --   mjolnir thor_steps    walking leaves footprints on the room's field, drawn
 --                         under everything; standing, they fade and the field goes
 local S = require("scripts.dev.item_scenarios")
@@ -725,13 +732,47 @@ S.add("MJOLNIR", "thor_empty", { core = true }, function(plan, id)
     end)
 end)
 
+-- user: "토르세트 처음 완성하면 번개치는걸로하고" ("번개 피해만 추가"): the last item
+-- taken with enemies near and far.
+S.add("MJOLNIR", "thor_complete", { core = true }, function(plan, id)
+    start(plan, {})
+    needIsp(plan)
+    plan.act(function(player, ctx)
+        B().give(player, id, 1); B().give(player, own("MEGINGJORD"), 1)
+        B().enemy(player, ctx, "near", Vector(60, 0))
+        B().enemy(player, ctx, "far", Vector(360, -80))
+    end)
+    B().ready(plan, { "near", "far" })
+    plan.act(function(player, ctx)
+        ctx.from, ctx.t = Game():GetFrameCount(), 0
+        B().give(player, own("JARNGREIPR"), 1)
+    end)
+    plan.waitUntil(function(player, ctx)
+        ctx.t = ctx.t + 1
+        B().hold(player, ctx, { "near", "far" })
+        return ctx.t >= 40
+    end, 50, "the completion plays")
+    plan.check("completing the set struck every enemy in the room once for 5x, nothing else", function(player, ctx)
+        local near, far = B().hitsOn("near", ctx.from), B().hitsOn("far", ctx.from)
+        local bolt = 5 * player.Damage
+        return ConchBlessing.thor.active(player) and #near == 1 and #far == 1 and B().count(near, bolt) == 1
+            and B().count(far, bolt) == 1,
+            string.format("Damage %.2f near %s far %s", player.Damage, B().describe(near), B().describe(far))
+    end)
+    plan.check("no surge started and the gauge stayed empty", function(player)
+        local st = thorState(player)
+        return st ~= nil and not st.surge and st.gauge == 0,
+            string.format("surge=%s gauge %.2f", tostring(st and st.surge), st and st.gauge or -1)
+    end)
+end)
+
 S.add("MJOLNIR", "thor_surge", { core = true }, function(plan, id)
     thorStart(plan, id)
     plan.act(function(player, ctx) B().enemy(player, ctx, "near", Vector(36, 0)) end)
     B().ready(plan, { "near" })
     plan.act(function(player)
         local st = thorState(player)
-        st.gauge = ConchBlessing.thor.gaugeFull() - 1
+        st.gauge, st.gainAt = ConchBlessing.thor.gaugeFull() - 0.5, Game():GetFrameCount()
     end)
     B().swing(plan, "a swing fills the gauge", { "near" }, 2, 10)
     plan.check("the gauge filled and the surge started", function(player)
@@ -791,21 +832,33 @@ S.add("MJOLNIR", "thor_surge", { core = true }, function(plan, id)
     end)
 end)
 
--- The gauge takes twice Berserk!'s charge, and short of full it holds 2 s
--- after the last lightning damage, then what is left falls away in 2 s (user:
--- "번개 게이지 좀 더 많이 채워야하게 할 수 있나?", "2초간 타격 없으면 2초만에
--- 다 줄어들게"). Half full, no enemy, nothing struck.
+-- The gauge takes 100 of the holder's bolts (user: "번개데미지가 20이라면
+-- 게이지는 2000정도로"), and short of full it holds 2 s after the last
+-- lightning damage, then what is left falls away in 2 s (user: "2초간 타격
+-- 없으면 2초만에 다 줄어들게"): half full, no enemy, nothing struck.
 S.add("MJOLNIR", "thor_gauge", { core = true }, function(plan, id)
     thorStart(plan, id)
+    plan.act(function(player, ctx) B().enemy(player, ctx, "near", Vector(36, 0)) end)
+    B().ready(plan, { "near" })
+    plan.act(function(player) thorState(player).gauge = 0 end)
+    B().swing(plan, "a swing on an empty gauge", { "near" }, 2, 14)
+    plan.check("each bolt filled 1 of the gauge's 100, whatever its damage", function(player, ctx)
+        local list = B().hitsOn("near", ctx.from)
+        local bolts, st, full = B().count(list, 5 * player.Damage), thorState(player), ConchBlessing.thor.gaugeFull()
+        return full == 100 and bolts >= 1 and math.abs(st.gauge - bolts) < 0.001,
+            string.format("bolts of %.1f: %d, gauge %.2f of %.0f (%.0f damage fills it)", 5 * player.Damage, bolts,
+                st.gauge, full, full * 5 * player.Damage)
+    end)
+    plan.act(function(_, ctx)
+        local npc = B().npcOf(ctx, "near")
+        if npc then npc:Remove() end
+    end)
+    plan.wait(2)
     plan.act(function(player, ctx)
         local st = thorState(player)
         ctx.full = ConchBlessing.thor.gaugeFull()
         ctx.at = Game():GetFrameCount()
-        st.gauge, st.gainAt = ctx.full / 2, ctx.at
-    end)
-    plan.check("it takes 240 + 80 x the stage of lightning damage", function(_, ctx)
-        local stage = Game():GetLevel():GetStage()
-        return ctx.full == 240 + 80 * math.max(1, stage), string.format("full %.0f at stage %d", ctx.full, stage)
+        st.gauge, st.gainAt, st.fallStep = ctx.full / 2, ctx.at, nil
     end)
     plan.wait(50)
     plan.check("it holds for 2 s after lightning", function(player, ctx)
@@ -854,6 +907,13 @@ S.add("MJOLNIR", "thor_volley", { core = true }, function(plan, id)
             ctx.ringHits = B().count(B().hitsOn("near", ctx.from), player.Damage * ConchBlessing.mjolnir.data.ringDamage)
         end
         B().hold(player, ctx, { "near", "far" })
+        if ctx.began and st.surge then
+            if ctx.level and ctx.level > st.gauge then
+                ctx.firstDrain = ctx.firstDrain or ctx.level - st.gauge
+                ctx.lastDrain = ctx.level - st.gauge
+            end
+            ctx.level = st.gauge
+        end
         if ctx.began and not st.surge and not ctx.ended then ctx.ended = now end
         return ctx.ended ~= nil
     end, 260, "the surge runs out")
@@ -863,10 +923,15 @@ S.add("MJOLNIR", "thor_volley", { core = true }, function(plan, id)
             string.format("openings %s push %.1f ring hits %s", tostring(ctx.opened), ctx.pushed or -1, tostring(ctx.ringHits))
     end)
     -- user: "폭주게이지 충전하는데 쓰지말고": were the volleys filling it, the surge would never end
-    plan.check("the surge lasted its 3 s while the volleys struck: they fill no gauge", function(_, ctx)
+    plan.check("the surge lasted its 5 s while the volleys struck: they fill no gauge", function(_, ctx)
         local lasted = ctx.ended - ctx.began
-        return math.abs(lasted - ConchBlessing.thor.data.surgeTicks) <= 2,
-            string.format("lasted %d updates (surgeTicks %d)", lasted, ConchBlessing.thor.data.surgeTicks)
+        return math.abs(lasted - 150) <= 2, string.format("lasted %d updates of 150", lasted)
+    end)
+    -- user: "점점 소모폭이 커지게"
+    plan.check("the drain grew to 3 times its start", function(_, ctx)
+        local grown = ctx.lastDrain and ctx.lastDrain / ctx.firstDrain or 0
+        return grown > 2.8 and grown <= 3.01, string.format("%.3f -> %.3f a update, x%.2f", ctx.firstDrain or -1,
+            ctx.lastDrain or -1, grown)
     end)
     -- user: "폭주중에는 무기에도 번개가 감돌게해줘"
     plan.check("in the surge the held hammer crackled", function(_, ctx)
@@ -881,6 +946,65 @@ S.add("MJOLNIR", "thor_volley", { core = true }, function(plan, id)
         return volleys >= (d.surgeTicks - 1) // d.volleyEvery and near == volleys and far == volleys,
             string.format("volleys %d bolts near=%d far=%d; near %s", volleys, near, far,
                 B().describe(B().hitsOn("near", ctx.from)))
+    end)
+end)
+
+-- user: "게이지 닳는거 번개딜로 채우는데 점점 소모폭이 커지게", "많이 때리면
+-- 무한", "좀 더 빡세게". The drain goes from 0.33 of the gauge's 100 an update
+-- to 3.33 (at 22.5 s). Each bolt is struck again: one every 5 updates fills
+-- 0.4 an update, one an update 2, two an update 4.
+S.add("MJOLNIR", "thor_endless", { core = true }, function(plan, id)
+    thorStart(plan, id)
+    plan.act(function(player, ctx) B().enemy(player, ctx, "near", Vector(120, 0)) end)
+    B().ready(plan, { "near" })
+    local function surge(label, every, bolts, limit, watch)
+        plan.act(function(player, ctx)
+            local st = thorState(player)
+            st.gauge, st.gainAt = ConchBlessing.thor.gaugeFull(), Game():GetFrameCount()
+            ctx.began, ctx.lasted = nil, nil
+        end)
+        plan.waitUntil(function(player, ctx)
+            local st, now = thorState(player), Game():GetFrameCount()
+            B().hold(player, ctx, { "near" })
+            -- thousands of bolts: they outlast even the target's 100000 health
+            local npc = B().npcOf(ctx, "near")
+            if npc then npc.HitPoints = npc.MaxHitPoints end
+            if st.surge and not ctx.began then ctx.began = now end
+            if not ctx.began then return false end
+            ctx.lasted = now - ctx.began
+            if not st.surge or ctx.lasted >= watch then return true end
+            for _ = 1, ctx.lasted % every == 0 and bolts or 0 do
+                ConchBlessing.mjolnir.strike(player, npc, 1)
+            end
+            return false
+        end, limit, label)
+    end
+    surge("a bolt every 5 updates", 5, 1, 320, 300)
+    plan.check("12 bolts a second: the surge outlasts its 5 s, then ends", function(player, ctx)
+        return not thorState(player).surge and ctx.lasted > 180 and ctx.lasted < 240,
+            string.format("lasted %d updates, surge %s", ctx.lasted, tostring(thorState(player).surge))
+    end)
+    plan.wait(10)
+    surge("a bolt every update", 1, 1, 720, 700)
+    plan.check("60 bolts a second, still under the ceiling: it lasts about 20 s, then ends", function(player, ctx)
+        return not thorState(player).surge and ctx.lasted > 540 and ctx.lasted < 640,
+            string.format("lasted %d updates, surge %s", ctx.lasted, tostring(thorState(player).surge))
+    end)
+    plan.wait(10)
+    surge("two bolts every update", 1, 2, 820, 800)
+    plan.check("120 bolts a second, over the ceiling: the surge goes on", function(player, ctx)
+        local st = thorState(player)
+        return st.surge == true and ctx.lasted >= 800 and st.gauge > 90,
+            string.format("after %d updates surge %s gauge %.1f", ctx.lasted, tostring(st.surge), st.gauge)
+    end)
+    plan.act(function(_, ctx) ctx.stopped = Game():GetFrameCount() end)
+    plan.waitUntil(function(player, ctx)
+        B().hold(player, ctx, { "near" })
+        return not thorState(player).surge
+    end, 140, "the striking stopped")
+    plan.check("the striking stopped: at the ceiling a full gauge is gone in about 1 s", function(_, ctx)
+        local lasted = Game():GetFrameCount() - ctx.stopped
+        return lasted >= 28 and lasted <= 42, string.format("ended %d updates after the last bolt", lasted)
     end)
 end)
 

@@ -1252,7 +1252,7 @@ return {
         thor = {
             set_name = "Thor",
             set_flavor = "God of Thunder!!",
-            set_effect = "You can fly, and {{Range}}range is multiplied by «1.5».#Every attack's «light:lightning» chance becomes 100%%, and lightning deals {{Damage}}«5x your damage».#A swing hit chains electricity to the next enemies, and lightning strikes each one.#All tears, including fetuses, shock nearby enemies up to 5 times per second.#Each bolt fills the «light:lightning gauge»; after 2 seconds without lightning it empties over «blue:2 seconds».#A full gauge sets off a «blue:3-second» surge: bolts strike twice, lightning falls across the room, and you cannot die.",
+            set_effect = "You can fly, and {{Range}}range is multiplied by «1.5».#Every attack's «light:lightning» chance becomes 100%%, and lightning deals {{Damage}}«5x your damage».#A swing hit chains electricity to the next enemies, and lightning strikes each one.#All tears, including fetuses, shock nearby enemies up to 5 times per second.#Each bolt fills the «light:lightning gauge»; after 2 seconds without lightning it empties over «blue:2 seconds».#A full gauge sets off a «blue:5-second» surge: bolts strike twice, lightning falls across the room, and you cannot die.#Your bolts refill the gauge during the surge, but it drains faster and faster.",
             isp_missing = "#{{Warning}} Install the ISP mod to add the Thor set",
         },
         rabbit = {
