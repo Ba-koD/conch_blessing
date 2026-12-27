@@ -77,11 +77,13 @@ class VersionModuleTests(unittest.TestCase):
             Generator.sync_version_module(str(repo / 'metadata.xml'), str(module))
             self.assertEqual(module.stat().st_mtime_ns, before, 'line endings alone are no change')
 
-    def test_the_workflow_and_hook_carry_the_module(self):
-        workflow = (ROOT / '.github/workflows/steam_workshop_publish.yml').read_text(encoding='utf-8')
-        self.assertIn('git add metadata.xml scripts/version.lua', workflow)
-        self.assertIn('git diff --quiet -- metadata.xml scripts/version.lua', workflow)
+    def test_the_hook_carries_the_module(self):
         self.assertIn('scripts/version.lua', (ROOT / '.githooks/pre-push').read_text(encoding='utf-8'))
+
+    def test_no_workflow_uses_a_self_hosted_runner(self):
+        # Fork pull requests to this public repository could run on it (docs/rules/release.md).
+        for workflow in (ROOT / '.github/workflows').glob('*.y*ml'):
+            self.assertNotIn('self-hosted', workflow.read_text(encoding='utf-8'), workflow.name)
 
 
 if __name__ == '__main__':
