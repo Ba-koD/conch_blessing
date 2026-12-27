@@ -419,7 +419,10 @@ local function updateRumble(held)
 end
 
 -- Flood the live room without setting the permanent Flush flag or changing
--- the backdrop. The engine loads the next room's own water on entry.
+-- the backdrop. The engine loads the next room's own water on entry, before
+-- MC_POST_NEW_ROOM, and draws the room all through the transition, when no
+-- update runs: the room is flooded in that callback, not in the first update
+-- (user: "처음 들어가면 안찬걸로 살짝보이는거").
 local waterBeforeRain
 local function supportsWater(room)
     return room and type(room.GetWaterAmount) == "function" and type(room.SetWaterAmount) == "function"
@@ -754,7 +757,6 @@ ConchBlessing.dragon.onRender = function()
 end
 
 local function clearEffects()
-    waterBeforeRain = nil
     ConchBlessing.dragon._bolts = {}
     ConchBlessing.dragon._scorches = {}
     ConchBlessing.dragon._twisters = {}
@@ -766,6 +768,8 @@ end
 
 ConchBlessing.dragon.onNewRoom = function()
     clearEffects()
+    waterBeforeRain = nil
+    updateWater(anyHolder())
 end
 
 -- A twister of `player`'s at `position`, exactly as 진's own (five seconds, the

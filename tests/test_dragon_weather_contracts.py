@@ -453,6 +453,21 @@ class DragonWeatherContracts(unittest.TestCase):
             room.water=1.5; tick(); b.items=0; tick(); near(room.water,1.5)
         ''')
 
+    def test_a_room_is_flooded_as_it_is_entered_before_any_update(self):
+        # User: "드래곤 물차는거 처음 들어가면 안찬걸로 살짝보이는거": the room is drawn
+        # all through the transition, when no update runs.
+        self.run_lua('''
+            local p=makePlayer()
+            function room:GetWaterAmount() return self.water end
+            function room:SetWaterAmount(n) self.water=n end
+            room.water=0.25; D.onNewRoom()
+            assert(room.water==1)
+            -- a run's start and Continue fire after the first room's entry: its own water is kept
+            D.onGameStarted(); assert(room.water==1)
+            p.items=0; tick(); near(room.water,0.25)
+            room.water=0; D.onNewRoom(); assert(room.water==0, 'no holder, no water')
+        ''')
+
     def test_crawlspaces_stay_dry_without_losing_rain_or_draining_foreign_water(self):
         self.run_lua('''
             RoomType={ROOM_DEFAULT=1,ROOM_DUNGEON=16,ROOM_BLACK_MARKET=22}
