@@ -276,7 +276,16 @@ ConchBlessing:AddCallback(ModCallbacks.MC_EXECUTE_CMD, function(_, command, para
             for _, line in ipairs(Morph.list()) do out(line) end
             return
         end
-        if #words > 2 then out("Usage: cb test morph [ITEM | default | cycle | list]"); return end
+        if #words > 2 then out("Usage: cb test morph [ITEM | default | cycle | return | blocked | suite | list]"); return end
+        if case == "suite" then
+            if not singleRun() then out("Start a single-player test run first."); return end
+            local commands = { "cb test morph", "cb test evolution", "cb test locale" }
+            for _, name in ipairs(commands) do
+                if not TestBench.get(name) then out("Missing bench: " .. name); return end
+            end
+            TestBench.startSuite("cb test morph suite", commands)
+            return
+        end
         local command = Morph.commandFor(case)
         if not command then out("No applied presentation for " .. tostring(case) .. "; use cb test morph list."); return end
         if not singleRun() then out("Start a single-player test run first."); return end

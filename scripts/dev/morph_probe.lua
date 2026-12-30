@@ -875,10 +875,10 @@ local function earlyTurns(trail, n)
     return turns
 end
 
-local function stageReturn(plan)
+local function stageReturn(plan, blocked)
     local key = CYCLE_KEY
     local item = ConchBlessing.ItemData[key]
-    plan.section("leaving before the change (" .. string.lower(key) .. ")")
+    plan.section((blocked and "exclude while away" or "leaving before the change") .. " (" .. string.lower(key) .. ")")
     plan.require("REPENTOGON cycle API and a neighbouring room", function(_, ctx)
         local room, level = Game():GetRoom(), Game():GetLevel()
         ctx.home = level:GetCurrentRoomIndex()
@@ -891,6 +891,8 @@ local function stageReturn(plan)
     plan.act(function(player, ctx)
         removeFixture(ctx)
         local _, id = Visuals.origin(item)
+        ctx.ringBack, ctx.plainBack = nil, nil
+        ctx.expectedChoice = blocked and id or item.id
         local room = Game():GetRoom()
         player.Position = room:GetCenterPos() + Vector(0, 110)
         local function spawn(offset)
@@ -918,7 +920,7 @@ local function stageReturn(plan)
             assert(control:AddCollectibleCycle(extra), "AddCollectibleCycle refused " .. extra)
         end
         ctx.controlAt = { seed = control.InitSeed, pos = Vector(control.Position.X, control.Position.Y) }
-        ctx.ringTarget = { item.id, CollectibleType.COLLECTIBLE_SAD_ONION, CollectibleType.COLLECTIBLE_INNER_EYE }
+        ctx.ringTarget = { ctx.expectedChoice, CollectibleType.COLLECTIBLE_SAD_ONION, CollectibleType.COLLECTIBLE_INNER_EYE }
         returnWatch = { seed = ring.InitSeed, pos = ctx.ringAt.pos, controlAt = ctx.controlAt }
         local jobs = ConchBlessing.upgrade._test.queueResult({ type = item.flag }, { ring, ctx.plain }) or {}
         ctx.returnJobs = jobs
@@ -945,6 +947,15 @@ local function stageReturn(plan)
         for _, job in ipairs(ctx.returnJobs) do if job.endReason == "room-change" then ended = ended + 1 end end
         return ended == 2 and #ConchBlessing._upgradeJobs == 0, ended .. " jobs ended by the room change"
     end)
+    if blocked then
+        plan.require("the exclusion takes effect outside the recorded room", function(_, ctx)
+            local api = ConchBlessing.upgrade
+            ctx.exclusionOwner = {}
+            local ok, why = api.setExclusions(ctx.exclusionOwner, { collectibles = { [item.id] = true } })
+            return ok and api.isExcluded("collectibles", item.id) and Game():GetLevel():GetCurrentRoomIndex() == ctx.away,
+                "target=" .. item.id .. " result=" .. tostring(why)
+        end)
+    end
     plan.wait(30)
     plan.act(function(player, ctx)
         Game():StartRoomTransition(ctx.home, Direction.NO_DIRECTION, RoomTransitionAnim.FADE, player)
@@ -972,26 +983,26 @@ local function stageReturn(plan)
     plan.wait(40)
     plan.note("the shown choice on each update after arrival", function(_, ctx)
         local w = returnWatch or {}
-        return "from load frame " .. tostring(w.frame) .. ": evolved " .. table.concat(w.trail or {}, " ")
+        return "from load frame " .. tostring(w.frame) .. ": returning " .. table.concat(w.trail or {}, " ")
             .. " | untouched " .. table.concat(w.control or {}, " ")
     end)
-    plan.check("as the room loads the evolved circle turns like an untouched one", function()
+    plan.check("as the room loads the returning circle turns like an untouched one", function()
         local w = returnWatch or {}
         local mine, native = earlyTurns(w.trail or {}, 10), earlyTurns(w.control or {}, 10)
         if #(w.control or {}) < 10 then return nil, "the untouched pedestal was not seen" end
-        return mine == native, string.format("turns in the first 10 updates: evolved %d, untouched %d", mine, native)
+        return mine == native, string.format("turns in the first 10 updates: returning %d, untouched %d", mine, native)
     end)
-    plan.check("the room loads the rotating pedestal as Live Eye with its queue back in order", function(_, ctx)
+    plan.check("the room loads the expected choice with its queue back in order", function(_, ctx)
         local atLoad = returnWatch and returnWatch.atLoad or { "unseen" }
         return sameOrder(atLoad, ctx.ringTarget),
             "at load " .. table.concat(atLoad, ",") .. "; want " .. table.concat(ctx.ringTarget, ",")
     end)
-    plan.check("the rotating pedestal turns through the evolved circle", function(_, ctx)
+    plan.check("the rotating pedestal turns through the expected circle", function(_, ctx)
         return sameCircle(ctx.ringBack, ctx.ringTarget),
             "back " .. table.concat(ctx.ringBack, ",") .. "; want " .. table.concat(ctx.ringTarget, ",")
     end)
-    plan.check("the plain pedestal is Live Eye", function(_, ctx)
-        return ctx.plainBack == item.id, "back " .. tostring(ctx.plainBack) .. "; want " .. item.id
+    plan.check(blocked and "the plain pedestal stays Dead Eye" or "the plain pedestal is Live Eye", function(_, ctx)
+        return ctx.plainBack == ctx.expectedChoice, "back " .. tostring(ctx.plainBack) .. "; want " .. ctx.expectedChoice
     end)
     plan.check("no presentation replays and no record is left", function(_, ctx)
         local records = ConchBlessing.upgrade._test.records() or {}
@@ -999,13 +1010,17 @@ local function stageReturn(plan)
             "animating=" .. tostring(ctx.backAnimating) .. " records=" .. tostring(next(records) ~= nil)
     end)
     plan.wait(70)
-    plan.check("the evolved circle turns again", function(_, ctx)
+    plan.check("the returning circle turns again", function(_, ctx)
         local ring = findAt(ctx.ringAt.seed, ctx.ringAt.pos)
         local now = ring and circleOf(ring) or {}
-        return ring ~= nil and sameCircle(now, ctx.ringTarget) and ring.SubType ~= item.id, "now " .. table.concat(now, ",")
+        return ring ~= nil and sameCircle(now, ctx.ringTarget) and ring.SubType ~= ctx.expectedChoice, "now " .. table.concat(now, ",")
     end)
     plan.act(function(_, ctx)
         returnWatch = nil
+        if ctx.exclusionOwner then
+            ConchBlessing.upgrade.clearExclusions(ctx.exclusionOwner)
+            ctx.exclusionOwner = nil
+        end
         for _, at in ipairs({ ctx.ringAt, ctx.plainAt, ctx.controlAt }) do
             local p = at and findAt(at.seed, at.pos)
             if p then p:Remove() end
@@ -1034,6 +1049,7 @@ local function build(plan, only)
     end
     if not only or only == "cycle" then stageCycle(plan) end
     if not only or only == "return" then stageReturn(plan) end
+    if not only or only == "blocked" then stageReturn(plan, true) end
 end
 
 -- Measurement (by name only): how often each backdrop render hook runs in the
@@ -1080,13 +1096,14 @@ local function stageFloorHooks(plan)
 end
 
 local function cleanup(ctx)
+    if ctx.exclusionOwner then ConchBlessing.upgrade.clearExclusions(ctx.exclusionOwner) end
     morphWatch = nil
     returnWatch = nil
     dropFloorHooks(ctx)
     removeFixture(ctx)
 end
 
-TestBench.register({ command = "cb test morph", tag = "MorphProbe", duration = "about 75 seconds",
+TestBench.register({ command = "cb test morph", tag = "MorphProbe", duration = "about 90 seconds",
     cleanup = cleanup, build = function(plan) build(plan) end })
 TestBench.register({ command = "cb test morph default", tag = "MorphProbe", duration = "about 15 seconds",
     cleanup = cleanup, build = function(plan) build(plan, "default") end })
@@ -1094,6 +1111,8 @@ TestBench.register({ command = "cb test morph cycle", tag = "MorphProbe", durati
     cleanup = cleanup, build = function(plan) build(plan, "cycle") end })
 TestBench.register({ command = "cb test morph return", tag = "MorphProbe", duration = "about 15 seconds",
     cleanup = cleanup, build = function(plan) build(plan, "return") end })
+TestBench.register({ command = "cb test morph blocked", tag = "MorphProbe", duration = "about 15 seconds",
+    cleanup = cleanup, build = function(plan) build(plan, "blocked") end })
 TestBench.register({ command = "cb test morph floor_hooks", tag = "MorphProbe", duration = "about 3 seconds",
     cleanup = cleanup, build = function(plan) stageFloorHooks(plan) end })
 for _, row in ipairs(Visuals.catalog) do
@@ -1109,6 +1128,7 @@ function Probe.commandFor(word)
     if word == "default" then return "cb test morph default" end
     if word == "cycle" then return "cb test morph cycle" end
     if word == "return" then return "cb test morph return" end
+    if word == "blocked" then return "cb test morph blocked" end
     if word == "floor_hooks" then return "cb test morph floor_hooks" end
     local key = Visuals.resolveKey(word)
     if key and Visuals.isApplied(key) then return "cb test morph " .. string.lower(key) end
@@ -1117,6 +1137,8 @@ function Probe.list()
     local lines = { "cb test morph [all applied presentations + default flags + rotating pedestal]",
         "cb test morph default", "cb test morph cycle (a rotating pedestal held on its evolving choice)",
         "cb test morph return (leaving the room before the change)",
+        "cb test morph blocked (exclude the result while in another room)",
+        "cb test morph suite (morph, evolution preview and locale)",
         "cb test morph floor_hooks (measurement: how often each backdrop render hook runs)" }
     for _, row in ipairs(Visuals.catalog) do
         if row.effect then lines[#lines + 1] = "cb test morph " .. string.lower(row.key) .. " (" .. row.effect .. ")" end

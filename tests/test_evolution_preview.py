@@ -133,6 +133,43 @@ class EvolutionPreviewTests(unittest.TestCase):
             H=require('scripts.conch_blessing_highlight')
         ''')
 
+    def test_api_refreshes_existing_trees_hud_and_eid_cache(self):
+        self.lua.execute('''
+            local cb=ConchBlessing
+            local raw=cb.ItemMaps
+            cb.printDebug=function() end
+            ModCallbacks.MC_PRE_PICKUP_COLLISION=10
+            require('scripts.conch_blessing_upgrade')
+            cb.ItemMaps=raw
+            cb._itemMapsReady=true
+            cb.SaveManager={IsLoaded=function() return true end,GetRoomSave=function() return {} end}
+            local resets=0
+            EID={ResetDescCache=function() resets=resets+1 end}
+            cb._conchDescCache={old=true}
+            local p=spawn(100,304)
+            local t=spawn(350,32768+145)
+            function p:GetData() return {} end
+            function t:GetData() return {} end
+            player(320,200)
+            H.ScanRoom()
+            assert(#H.previewFor(p).layout.icons==3 and #H.previewFor(t).layout.icons==2)
+            local api=cb.upgrade
+            assert(api.setExclusions('mod',{collectibles={[802]=true},trinkets={[91]=true}}))
+            assert(resets==1 and not cb._conchDescCache.old)
+            local ok,changed=api.setExclusions('mod',{trinkets={[32768+91]=true},
+                collectibles={[801]=false,[802]=true}})
+            assert(ok and changed==false and resets==1,'an identical filter restarted the preview')
+            local icons=H.previewFor(p).layout.icons
+            assert(#icons==2 and icons[1].id==801 and icons[2].id==803)
+            assert(#H.previewFor(t).layout.icons==1 and H.previewFor(t).layout.icons[1].id==92)
+            assert(api.setExclusions('mod',{collectibles={[801]=true,[802]=true,[803]=true},
+                trinkets={[91]=true,[92]=true}}))
+            assert(not H.previewFor(p) and not H.previewFor(t) and not H._roomHasUpgradeable)
+            assert(api.clearExclusions('mod'))
+            assert(#H.previewFor(p).layout.icons==3 and #H.previewFor(t).layout.icons==2)
+            assert(H._roomUpgradeableCount==2 and resets==3 and #errors==0)
+        ''')
+
     # ------------------------------------------------------------- layout
     def test_plain_tree_is_centred_axis_aligned_in_answer_order(self):
         self.lua.execute('''

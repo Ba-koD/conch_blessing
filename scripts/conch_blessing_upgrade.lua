@@ -3,6 +3,8 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 -- Conch's Blessing - Upgrade System
 -- Item conversion system using Magic Conch API
 
+local Exclusions = require("scripts.lib.upgrade_exclusions")
+
 ConchBlessing.printDebug("Upgrade system loaded!")
 
 -- Upgrade job queue (ensures BEFORE fully completes before AFTER)
@@ -413,7 +415,8 @@ local function _readCollectibleCycle(pickup)
 end
 
 local function _mapCycleItem(itemId, resultType)
-    local mappings = ConchBlessing.ItemMaps and ConchBlessing.ItemMaps["C:" .. tostring(itemId)] or nil
+    local maps = Exclusions.maps()
+    local mappings = maps and maps["C:" .. tostring(itemId)]
     return mappings and mappings[resultType] or nil
 end
 
@@ -827,8 +830,11 @@ end
 _thawCycle = function(job, pickup, proven)
     if not job.frozenTail or job.committed or job.thawed then return false end
     if not (pickup and pickup:Exists()) then return false end
-    if not proven and (GetPtrHash(pickup) ~= job.pickupHash or pickup.InitSeed ~= job.sourceInitSeed
-        or pickup.Variant ~= job.sourceVariant or pickup.SubType ~= job.frozenShown
+    -- A reroll rebinds the live pointer before the next update. An immediate
+    -- cancellation must still reject the new choice at that address.
+    if pickup.InitSeed ~= job.sourceInitSeed or pickup.Variant ~= job.sourceVariant
+        or pickup.SubType ~= job.frozenShown then return false end
+    if not proven and (GetPtrHash(pickup) ~= job.pickupHash
         or not _near(pickup.Position, job.pos.X, job.pos.Y)) then
         return false
     end
@@ -902,6 +908,19 @@ end
 -- Finish a recorded upgrade at once, with no presentation: the room was left
 -- (or the game closed) before the change. Returns true, or false and why.
 local function _completeRecord(record, pickup)
+    if not Exclusions.matches(record.variant, record.subtype, record.itemKey, record.upgradeId) then
+        -- The saved room may contain the frozen head only, or the full,
+        -- possibly rotated circle. Never Morph a rejected result into either
+        -- the head or a queued slot, and never append a second copy.
+        if type(record.tail) == "table" and pickup.Variant == record.variant and pickup.SubType == record.shown then
+            local live = _readCollectibleCycle(pickup)
+            if live and live.supported and #live.queue == 0 then
+                local restored, why = _appendCycle(pickup, record.tail)
+                if not restored then ConchBlessing.printError("[Upgrade] Restoring a blocked cycle failed: " .. tostring(why)) end
+            end
+        end
+        return false, "the saved evolution is no longer available"
+    end
     local itemData = record.itemKey and ConchBlessing.ItemData and ConchBlessing.ItemData[record.itemKey]
     local isTrinket = record.targetVariant == PickupVariant.PICKUP_TRINKET
     local config = Isaac.GetItemConfig()
@@ -914,14 +933,14 @@ local function _completeRecord(record, pickup)
         local live = _readCollectibleCycle(pickup)
         if not live or not live.supported then return false, "collectible cycle unreadable" end
         local ok, finishError
-        if pickup.SubType == record.shown then
-            ok, finishError = _finishFrozenCycle(pickup, record.shown, record.tail, record.upgradeId, nil)
-        elseif type(record.circle) == "table" and _cyclesMatch(record.circle, live.items) then
+        if type(record.circle) == "table" and _cyclesMatch(record.circle, live.items) then
             -- The game saved the room before the queue was held: change the
-            -- choice where the circle has it now and keep the rest.
+            -- choice in place even if the original head is still showing.
             local target = _copySequence(live.items)
             target[_shownChoicePosition(record.circle, live.items)] = record.upgradeId
             ok, finishError = _rebuildCollectibleCycle(pickup, target, nil)
+        elseif pickup.SubType == record.shown then
+            ok, finishError = _finishFrozenCycle(pickup, record.shown, record.tail, record.upgradeId, nil)
         elseif pickup.SubType == record.upgradeId then
             return true, "already evolved"
         else
@@ -1049,6 +1068,10 @@ local function _processUpgradeJobs()
             elseif job.phase == 1 then
                 job.counter = job.counter - 1
                 if job.counter <= 0 then
+                    if not Exclusions.matches(job.sourceVariant, job.sourceSubType, job.itemKey, job.upgradeId) then
+                        _removeUpgradeJob(i, job, true, "excluded")
+                        goto continue
+                    end
                     if not _sourceStillMatches(job, pickup) then
                         ConchBlessing.printDebug("[Upgrade] Source pickup changed before morph; cancelling " .. tostring(job.itemKey or job.upgradeId))
                         _removeUpgradeJob(i, job, true, "source-changed")
@@ -1415,7 +1438,7 @@ local function queueResult(result, explicitPickups)
 
                 -- find item in conversion map by type + id (trinket/collectible 구분)
                 local originKey = (isTrinketPickup and "T:" or "C:") .. tostring(baseId)
-                local originMappings = ConchBlessing.ItemMaps[originKey]
+                local originMappings = Exclusions.maps()[originKey]
 
                 if originMappings then
                     -- This item HAS evolution possibilities
@@ -1615,7 +1638,7 @@ function ConchBlessing.upgrade.queuePickup(pickup, itemKey, visualOwner)
     if not ConchBlessing._itemMapsReady and not generateItemMaps() then return nil, "conversion map unavailable" end
     local isTrinket = pickup.Variant == PickupVariant.PICKUP_TRINKET
     local id = isTrinket and pickup.SubType % 32768 or pickup.SubType
-    local mappings = ConchBlessing.ItemMaps[(isTrinket and "T:" or "C:") .. tostring(id)]
+    local mappings = Exclusions.maps()[(isTrinket and "T:" or "C:") .. tostring(id)]
     local mapping = mappings and mappings[item.flag]
     if not mapping or mapping.itemKey ~= itemKey then return nil, "source does not map to " .. tostring(itemKey) end
     local jobs = queueResult({ type = item.flag }, { pickup })
@@ -1715,6 +1738,33 @@ end
 -- (a Continue can enter its room before SaveManager holds this run's save).
 local lifecycleOpen = false
 
+-- Public integration API. Providers own independent snapshots of target IDs.
+-- Changing a list never undoes a committed transformation.
+function ConchBlessing.upgrade.setExclusions(owner, ids)
+    local ok, changed = Exclusions.replace(owner, ids)
+    if not ok or not changed then return ok, changed end
+    if ConchBlessing._itemMapsReady then
+        for i = #ConchBlessing._upgradeJobs, 1, -1 do
+            local job = ConchBlessing._upgradeJobs[i]
+            if not job.committed and not job.morphing
+                and not Exclusions.matches(job.sourceVariant, job.sourceSubType, job.itemKey, job.upgradeId) then
+                _removeUpgradeJob(i, job, true, "excluded")
+            end
+        end
+    end
+    ConchBlessing._conchDescCache = {}
+    if EID and type(EID.ResetDescCache) == "function" then EID:ResetDescCache() end
+    local highlight = ConchBlessing.UpgradeHighlight
+    if highlight and highlight.refresh and (lifecycleOpen or _saveManager()) then highlight.refresh() end
+    return true, true
+end
+
+function ConchBlessing.upgrade.clearExclusions(owner)
+    return ConchBlessing.upgrade.setExclusions(owner, nil)
+end
+
+ConchBlessing.upgrade.isExcluded = Exclusions.isExcluded
+
 -- A reload drops this module's jobs: finish every gameplay upgrade at once so
 -- no pedestal is left held, and put a preview's queue back.
 local function finishJobsNow(reason)
@@ -1767,21 +1817,27 @@ local function apiRegistrationCallback()
     end
 end
 
-local function onGameStarted()
+local awaitingStart = false
+local function finishGameStart()
+    if not awaitingStart then return end
+    awaitingStart = false
+    lifecycleOpen = true
+    _completeRoomRecords("continue")
+end
+
+local priorityStart = type(ConchBlessing.AddPriorityCallback) == "function"
+local function onGameStarted(_, continued)
     _dropJobsAtBoundary("game-start")
     ConchBlessing.magicConchApiRegistered = false
     resetRegistrationAttempts()
-    lifecycleOpen = true
-    _completeRoomRecords("continue")
+    lifecycleOpen, awaitingStart = false, true
 
     if not generateItemMaps() then
         unregisterMagicConchAPI()
-        return
-    end
-
-    if isMagicConchAPIReady() then
+    elseif isMagicConchAPIReady() then
         registerMagicConchAPI()
     end
+    if not priorityStart and not continued then finishGameStart() end
 end
 
 local function onNewLevel()
@@ -1800,8 +1856,15 @@ local function onNewLevel()
 end
 
 ConchBlessing:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onGameStarted)
+-- Publish the map at normal priority. Item Pool Manager 1.7 filters it at
+-- LATE, so restore only after that callback, before the first native turn.
+if priorityStart then
+    local late = CallbackPriority and CallbackPriority.LATE or 100
+    ConchBlessing:AddPriorityCallback(ModCallbacks.MC_POST_GAME_STARTED, late + 1, finishGameStart)
+end
 
 ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, function()
+    if awaitingStart then finishGameStart() end
     apiRegistrationCallback()
     _processUpgradeJobs()
 end)
@@ -1823,13 +1886,18 @@ ConchBlessing:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, function()
 end)
 ConchBlessing:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, function()
     _dropJobsAtBoundary("game-exit")
-    lifecycleOpen = false
+    lifecycleOpen, awaitingStart = false, false
+    Exclusions.reset()
+    ConchBlessing._conchDescCache = {}
 end)
 -- A reload (luamod) drops this module's state: restore every pedestal it was
 -- converting and let the next load register with Magic Conch afresh.
 if ModCallbacks.MC_PRE_MOD_UNLOAD then
     ConchBlessing:AddCallback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, unloaded)
-        if unloaded ~= ConchBlessing and unloaded ~= ConchBlessing.originalMod then return end
+        if unloaded ~= ConchBlessing and unloaded ~= ConchBlessing.originalMod then
+            ConchBlessing.upgrade.clearExclusions(unloaded)
+            return
+        end
         finishJobsNow("unload")
         local template = ConchBlessing.template
         if template and type(template.clearAnimations) == "function" then template.clearAnimations() end

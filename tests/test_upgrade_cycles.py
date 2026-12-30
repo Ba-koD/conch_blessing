@@ -20,6 +20,29 @@ class RotatingPedestalUpgradeTests(unittest.TestCase):
     def setUp(self):
         harness = viewer_harness.MorphVisualTests
         harness.setUp(self)
+        if getattr(self, 'priority_callbacks', False):
+            self.lua.execute('''
+                CallbackPriority={LATE=100}
+                startSteps={}
+                function ConchBlessing:AddPriorityCallback(id,priority,fn)
+                    if id==ModCallbacks.MC_POST_GAME_STARTED then
+                        startSteps[priority]=fn
+                    else
+                        self:AddCallback(id,fn)
+                    end
+                end
+                local dispatch=event
+                function event(id,...)
+                    local result=dispatch(id,...)
+                    if id==ModCallbacks.MC_POST_GAME_STARTED then
+                        local order={}
+                        for priority in pairs(startSteps) do order[#order+1]=priority end
+                        table.sort(order)
+                        for _,priority in ipairs(order) do startSteps[priority](nil,...) end
+                    end
+                    return result
+                end
+            ''')
         self.lua.execute(f'''
             ModCallbacks.MC_PRE_PICKUP_MORPH={MORPH_PRE}
             ModCallbacks.MC_POST_PICKUP_MORPH={MORPH_POST}
@@ -231,6 +254,29 @@ class RotatingPedestalUpgradeTests(unittest.TestCase):
             assert(#morphs==0 and #errors==0)
         ''')
 
+    def test_excluding_immediately_after_a_reroll_preserves_only_the_new_choices(self):
+        for mode in ('cancel', 'exclude'):
+            with self.subTest(mode=mode):
+                self.lua.globals().mode = mode
+                self.lua.execute(f'''
+                    local p=rotating(origin,{{77,88}})
+                    actualConchResult({{type='positive'}})
+                    for i=1,10 do event(1) end
+                    event({MORPH_PRE},p,5,100,555,true,false,false)
+                    p.SubType=555; p.cycle={{99}}; p.data={{}}; p.generation=p.generation+1
+                    event({MORPH_POST},p,5,100,555,true,false,false)
+                    -- The native pointer was rebound, but the next update has not run.
+                    local cb=ConchBlessing
+                    if mode=='cancel' then
+                        cb.upgrade.cancel(cb._upgradeJobs[1])
+                    else
+                        assert(cb.upgrade.setExclusions('mod',{{collectibles={{[target]=true}}}}))
+                    end
+                    assert(same(circle(p),{{555,99}}),table.concat(circle(p),','))
+                    assert(records()==0 and #ConchBlessing._upgradeJobs==0 and event(10,p,player)==nil)
+                    assert(p.sprite:GetLayer(1):IsVisible() and #morphs==0 and #titles==0 and #errors==0)
+                ''')
+
     def test_a_reference_lost_without_proof_gives_the_queue_back_and_keeps_the_answer(self):
         self.lua.execute('''
             p=rotating(origin,{77,88})
@@ -342,6 +388,106 @@ class RotatingPedestalUpgradeTests(unittest.TestCase):
             assert(records()==0 and #errors==0)
         ''')
 
+    def test_allowed_unchanged_circle_restores_the_tail_only_once(self):
+        self.lua.execute('''
+            local p=rotating(origin,{77,88,77})
+            actualConchResult({type='positive'})
+            leave()
+            local q=comeBack(p,origin,{77,88,77})
+            assert(same(circle(q),{target,77,88,77}),table.concat(circle(q),','))
+            assert(records()==0 and #titles==1 and titles[1]==target and #errors==0)
+        ''')
+
+    def test_late_exclusion_preserves_the_saved_circle_and_plain_pedestal(self):
+        for state in ('held', 'rotated', 'full', 'plain', 'replaced'):
+            with self.subTest(state=state):
+                self.lua.globals().state = state
+                self.lua.execute('''
+                    local api=ConchBlessing.upgrade
+                    local p=rotating(origin,state=='plain' and {} or {77,88})
+                    p.Price=15; p.ShopItemId=3
+                    actualConchResult({type='positive'})
+                    assert(records()==1 and #p.cycle==0)
+                    leave()
+                    assert(#ConchBlessing._upgradeJobs==0)
+                    assert(api.setExclusions('provider',{collectibles={[target]=true}}))
+                    local q,expected
+                    if state=='rotated' then
+                        q=comeBack(p,77,{88,origin}); expected={77,88,origin}
+                    elseif state=='replaced' then
+                        q=comeBack(p,555,{}); expected={555}
+                    elseif state=='plain' then
+                        q=comeBack(p); expected={origin}
+                    else
+                        q=comeBack(p,origin,state=='full' and {77,88} or {})
+                        expected={origin,77,88}
+                    end
+                    assert(q:Exists() and same(circle(q),expected),table.concat(circle(q),','))
+                    assert(q.Price==15 and q.ShopItemId==3 and #morphs==0 and #titles==0)
+                    assert(records()==0 and #errors==0)
+                    assert(api.clearExclusions('provider'))
+                    event(3)
+                    assert(same(circle(q),expected) and #morphs==0,'rejected record replayed')
+                ''')
+
+    def test_legacy_filtered_map_also_protects_a_non_displayed_choice(self):
+        self.lua.execute('''
+            local p=rotating(origin,{77,88})
+            actualConchResult({type='positive'})
+            leave()
+            -- A legacy provider replaces the map without calling the API.
+            ConchBlessing.ItemMaps={}
+            local q=comeBack(p,77,{88,origin})
+            assert(same(circle(q),{77,88,origin}) and records()==0)
+            assert(#morphs==0 and #titles==0 and #errors==0)
+        ''')
+
+    def test_exclusion_snapshots_are_independent_atomic_and_typed(self):
+        self.lua.execute('''
+            local api=ConchBlessing.upgrade
+            local p=rotating(origin,{77,88})
+            local owner={}
+            local ids={collectibles={[target]=true},trinkets={[55+32768]=true}}
+            assert(api.setExclusions(owner,ids))
+            ids.collectibles[target]=nil
+            assert(api.isExcluded('collectibles',target) and not api.isExcluded('trinkets',target))
+            assert(api.isExcluded('trinkets',55) and api.isExcluded('trinkets',55+32768))
+            assert(not api.setExclusions(owner,{trinkets={[0]=true}}))
+            assert(not api.setExclusions(owner,{typo={[target]=true}}))
+            assert(not api.setExclusions('',{}))
+            assert(api.isExcluded('collectibles',target))
+            assert(api.setExclusions('other',{collectibles={[target]=true}}))
+            event(13,owner)
+            assert(not api.isExcluded('trinkets',55) and api.isExcluded('collectibles',target))
+            assert(not api.queuePickup(p,'DRAGON'))
+            actualConchResult({type='positive'})
+            assert(#ConchBlessing._upgradeJobs==0 and records()==0)
+            assert(api.setExclusions('other',{}))
+            actualConchResult({type='positive'})
+            assert(#p.cycle==0 and records()==1)
+            assert(api.setExclusions('other',{collectibles={[target]=true}}))
+            assert(same(circle(p),{origin,77,88}) and records()==0 and event(10,p,player)==nil)
+            for i=1,220 do event(1) end
+            assert(#morphs==0 and #titles==0 and #errors==0)
+            event(5)
+            assert(not api.isExcluded('collectibles',target))
+        ''')
+
+    def test_continue_without_priority_support_waits_for_startup_filters(self):
+        self.lua.execute('''
+            local p=rotating(origin,{77,88})
+            actualConchResult({type='positive'})
+            event(5)
+            p.alive=false
+            local q=comeBack(p,origin,{})
+            event(4,true)
+            assert(records()==1 and #morphs==0)
+            assert(ConchBlessing.upgrade.setExclusions('late',{collectibles={[target]=true}}))
+            event(1)
+            assert(same(circle(q),{origin,77,88}) and records()==0)
+            assert(#morphs==0 and #titles==0 and #errors==0)
+        ''')
+
     def test_a_changed_pedestal_drops_its_record(self):
         self.lua.execute('''
             p=rotating(origin,{77,88})
@@ -385,6 +531,44 @@ class RotatingPedestalUpgradeTests(unittest.TestCase):
             assert(#ConchBlessing._upgradeJobs==1 and ConchBlessing._upgradeJobs[1].preview)
             assert(records()==0)
         ''')
+
+
+class ContinueExclusionTests(unittest.TestCase):
+    priority_callbacks = True
+    setUp = RotatingPedestalUpgradeTests.setUp
+
+    def test_late_start_filter_precedes_restore_on_continue(self):
+        for mode in ('api', 'legacy', 'allow'):
+            with self.subTest(mode=mode):
+                self.lua.globals().mode = mode
+                self.lua.execute('''
+                    local cb=ConchBlessing
+                    startSteps[100]=nil
+                    event(4,false)
+                    local p=rotating(origin,{77,88})
+                    actualConchResult({type='positive'})
+                    assert(records()==1)
+                    event(5)
+                    p.alive=false
+                    local q=comeBack(p,origin,{})
+                    local called=false
+                    cb:AddPriorityCallback(4,CallbackPriority.LATE,function()
+                        assert(cb._itemMapsReady and cb.ItemMaps['C:'..origin].positive)
+                        assert(records()==1 and #morphs==0 and q.SubType==origin)
+                        if mode=='api' then
+                            assert(cb.upgrade.setExclusions('late',{collectibles={[target]=true}}))
+                        elseif mode=='legacy' then
+                            cb.ItemMaps={}
+                        end
+                        called=true
+                    end)
+                    event(4,true)
+                    assert(called and records()==0)
+                    local allowed=mode=='allow'
+                    assert(same(circle(q),{allowed and target or origin,77,88}),table.concat(circle(q),','))
+                    assert(#titles==(allowed and 1 or 0) and #morphs==#titles and #errors==0)
+                    event(5)
+                ''')
 
 
 if __name__ == '__main__':

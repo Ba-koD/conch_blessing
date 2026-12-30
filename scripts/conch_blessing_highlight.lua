@@ -11,6 +11,7 @@ local require = ConchBlessingRequire or require -- reloadable loader, see main.l
 local UpgradeHighlight = ConchBlessing.UpgradeHighlight or {}
 ConchBlessing.UpgradeHighlight = UpgradeHighlight
 local Preview = require("scripts.lib.upgrade_branch_preview")
+local Exclusions = require("scripts.lib.upgrade_exclusions")
 local Config = require("scripts.conch_blessing_config")
 
 local FLAG_ORDER = { "positive", "neutral", "negative" }
@@ -161,7 +162,7 @@ local function getPickupOriginInfo(pickup, maps)
 end
 
 local function getPickupUpgradeInfo(pickup)
-    local maps = ConchBlessing.ItemMaps
+    local maps = Exclusions.maps()
     if not tableHasEntries(maps) then
         return nil
     end
@@ -263,7 +264,7 @@ end
 -- One group per evolvable origin, its results in answer order. A rotating
 -- pedestal lists each evolvable choice once, in its canonical circle order.
 local function previewGroups(info)
-    local maps = ConchBlessing.ItemMaps
+    local maps = Exclusions.maps()
     local function results(originKey)
         local list = {}
         for _, flag in ipairs(FLAG_ORDER) do
@@ -680,7 +681,7 @@ function UpgradeHighlight.ranges() return Config.GetPreviewRanges() end
 function UpgradeHighlight.ScanRoom(frame)
     frame = frame or getFrame()
 
-    if not tableHasEntries(ConchBlessing.ItemMaps) then
+    if not tableHasEntries(Exclusions.maps()) then
         UpgradeHighlight._roomUpgradeableCount = 0
         UpgradeHighlight._roomHasUpgradeable = false
         UpgradeHighlight._lastScanFrame = frame
@@ -856,6 +857,10 @@ local function onRoomChanged()
     UpgradeHighlight._roomHasUpgradeable = false
     UpgradeHighlight.ScanRoom(getFrame())
 end
+
+-- A partially hidden tree still has the same origin. Rebuild its layout,
+-- restoring any borrowed item layer before scanning the new results.
+UpgradeHighlight.refresh = onRoomChanged
 
 if not UpgradeHighlight._callbacksRegistered then
     ConchBlessing:AddCallback(ModCallbacks.MC_POST_UPDATE, onUpdate)

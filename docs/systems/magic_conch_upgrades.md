@@ -4,6 +4,22 @@ Conversion transactions, upgrade presentations, the evolution preview, the `conc
 
 Binding project memory for this subject: user decisions, verbatim-copy rules, engine facts and bench cases. Read it before changing the subject and record new decisions here as rules, not history.
 
+## Evolution exclusions
+
+Use `ConchBlessing.upgrade.setExclusions(owner, ids)` with the provider's mod object or a stable, nonempty name. The call replaces only that provider's target IDs. It returns `true` and a change indicator on success, or `false` and a reason without replacing the last valid snapshot. Supply the current run's lists by `MC_POST_GAME_STARTED` at `CallbackPriority.LATE` or earlier, again on preset changes and after Conch reloads. Check for the method first. Do not change Conch's registration tables.
+
+```lua
+local api = ConchBlessing and ConchBlessing.upgrade
+if api and api.setExclusions then
+    api.setExclusions(mod, {collectibles = {[collectibleId] = true}, trinkets = {[trinketId] = true}})
+end
+```
+
+- `clearExclusions(owner)` removes one provider's list. Lists are copied and combined by union. `isExcluded("collectibles", id)` and `isExcluded("trinkets", id)` query those lists. A golden trinket shares its base ID. The mod object is released on its unload when that callback exists. Named providers clear their own lists on unload. All lists expire on game exit.
+- Exclusions filter the existing origin/answer map, including replacements from older providers such as Item Pool Manager 1.7. They hide unavailable results in EID, trees and the HUD. An unavailable answer follows the usual Delete Mode rules when the answer is given. Changing the list later cancels only uncommitted jobs and never rolls back a completed evolution.
+- A saved choice is checked against the current map after startup filters and on room entry, before any Morph or cycle insertion. Discard a blocked record without replaying the answer, title or hook. Preserve the original displayed choice and the full circle in its current rotation. Restore a held tail once when only its original head remains. An allowed answer keeps its usual instant restoration.
+- `cb test morph blocked` excludes a plain and rotating pedestal's shared target while the player is away. `cb test morph return` is the allowed control. `cb test morph suite` runs the full presentation, evolution preview and locale benches. A real save, exit and Continue remains a separate live check.
+
 ## Providers and architecture
 
 - Upgrade presentation is cosmetic: render the default Holy Light from its vanilla ANM2 as a standalone Sprite, never spawn a combat effect and rely on zero damage. Clear visual state on completion, cancellation, room change, and game exit/start. Item-specific presentation proposals remain previews until the user asks to apply them. When the user excludes a proposal, revert its catalog entry to pending and synchronize HTML labels; keep its concept preview without running that effect in either real upgrades or `conch_morph`.

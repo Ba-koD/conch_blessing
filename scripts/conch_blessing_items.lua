@@ -2534,7 +2534,9 @@ local function loadAllItems()
                                 for _, f in ipairs(order) do
                                     for _, dynKey in ipairs(itemKeys) do
                                         local d = ConchBlessing.ItemData[dynKey]
-                                        if d and d.flag == f then
+                                        local upgrade = ConchBlessing.upgrade
+                                        if d and d.flag == f and not (upgrade and upgrade.isExcluded
+                                            and upgrade.isExcluded(d.type == "trinket" and "trinkets" or "collectibles", d.id)) then
                                             local name = (type(d.name) == "table" and (d.name[lang] or d.name.en)) or d.name or dynKey
                                             local tmpl = templates[lang] and templates[lang][f]
                                             if tmpl then

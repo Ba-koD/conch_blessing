@@ -309,6 +309,22 @@ class DeleteModeDebrisTests(unittest.TestCase):
             function fresh() entities={}; drops={}; poofs=0 end
         ''')
 
+    def test_exclusions_leave_debris_only_if_an_evolution_remains(self):
+        self.lua.execute('''
+            local cb=ConchBlessing
+            local positive=cb.ItemMaps['C:'..origin].positive
+            cb.ItemMaps['C:'..origin].negative={flag='negative',upgradeId=7001,itemKey='FUTURE',
+                itemData={type='passive',id=7001,flag='negative'}}
+            for _,all in ipairs({false,true}) do
+                fresh()
+                local p=Isaac.Spawn(5,100,origin,Vector(80,90),Vector(0,0),nil)
+                assert(cb.upgrade.setExclusions('provider',{collectibles={[7001]=true,[positive.upgradeId]=all}}))
+                actualConchResult({type='negative'})
+                assert(not p:Exists() and #cb._upgradeJobs==0)
+                assert(#drops==(all and 0 or 1) and #errors==0)
+            end
+        ''')
+
     def test_a_failed_evolution_leaves_debris_where_it_stood(self):
         self.lua.execute('''
             fresh()
